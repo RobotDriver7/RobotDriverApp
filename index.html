@@ -574,7 +574,7 @@
       <section id="tab-checks" class="tab hidden">
         <div class="card">
           <h2>Hardware checks</h2>
-          <p class="note">These checks never send G28.</p>
+          <p class="note">These checks never send G28 or M1008 A5. Position is read with M1008 A3. Pose reads, camera snapshots, and these checks need USB when Bluetooth sends commands but the arm returns no replies.</p>
           <button id="run-checks" class="primary" type="button">Run checks</button>
           <div class="row">
             <button id="check-m122" type="button">Check M122 driver status</button>

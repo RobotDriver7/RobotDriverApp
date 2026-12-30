@@ -66,7 +66,7 @@ Confirmed from manufacturer `robot.py`, official docs, LAB, and firmware strings
 
 - USB serial, 115200 8N1, line feed, wait for `ok`
 - `G90` / `G91` / `G21`, `G0` / `G1`, `M400`
-- `M1008 A5` pose query
+- `M1008 A3` pose read. `M1008 A5` is the official home move and is not sent automatically.
 - Laser `M1601` from official LAB
 - Bluetooth Nordic UART UUIDs from firmware 2.1.0
 

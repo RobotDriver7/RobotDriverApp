@@ -1,5 +1,5 @@
 import type { GcodeCommand } from "./gcode";
-import { isG28Command, isMotionCommand } from "./gcode";
+import { isG28Command, isMotionCommand, isOfficialHomeCommand } from "./gcode";
 import { CMD_WAIT_MOTION, timeoutForCommand } from "./protocol";
 import { CommandError, type CommandResult } from "./session";
 
@@ -15,6 +15,7 @@ export interface StreamProgress {
 
 export interface CommandSender {
   command(line: string, timeoutMs: number): Promise<CommandResult>;
+  readonly repliesExpected?: boolean;
 }
 
 export interface StreamOptions {
@@ -98,11 +99,16 @@ export class GcodeStreamer {
             `Line ${item.sourceLine} is G28, which is blocked because the HUENIT arm has no limit switches.`,
           );
         }
+        if (isOfficialHomeCommand(item.command)) {
+          throw new CommandError(
+            `Line ${item.sourceLine} is M1008 A5, which homes the arm. Use G0 X0 Y180 Z0 instead.`,
+          );
+        }
 
         this.emit(item, `Sending line ${item.sourceLine}`);
         await this.sender.command(item.command, timeoutForCommand(item.command));
 
-        if (waitForMotion && isMotionCommand(item.command)) {
+        if (waitForMotion && isMotionCommand(item.command) && this.sender.repliesExpected !== false) {
           await this.sender.command(CMD_WAIT_MOTION, timeoutForCommand(CMD_WAIT_MOTION));
         }
 

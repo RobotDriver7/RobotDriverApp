@@ -15,8 +15,13 @@ export const CMD_RELATIVE = "G91";
 export const CMD_MILLIMETERS = "G21";
 export const CMD_WAIT_MOTION = "M400";
 export const CMD_QUERY_OFFSETS = "M1008 A1";
-export const CMD_QUERY_POSE = "M1008 A5";
+/** XYZ position read. Does not move the arm. */
+export const CMD_QUERY_POSE = "M1008 A3";
 export const CMD_QUERY_POSE_ALT = "M1008 A3";
+/** Joint angles in degrees. Does not move the arm. */
+export const CMD_QUERY_JOINTS = "M1008 A2";
+/** Official HUENIT home. This moves the arm. Never use it as a pose query. */
+export const CMD_OFFICIAL_HOME = "M1008 A5";
 export const CMD_QUERY_MODULE = "M114";
 /** Firmware asks for this before Bluetooth G-code is accepted. */
 export const CMD_ENABLE_BLUETOOTH = "M1711";
@@ -88,6 +93,56 @@ export function jogCommands(
 
 export function formatPose(pose: Pose): string {
   return `X ${pose.x.toFixed(2)}   Y ${pose.y.toFixed(2)}   Z ${pose.z.toFixed(2)}`;
+}
+
+export function isOfficialHomeCommand(command: string): boolean {
+  return /^M1008\s+A5\b/i.test(command.trim());
+}
+
+const FEED_RE = /\bF\s*(-?\d*\.?\d+)/i;
+const AXIS_RE = { x: /\bX\s*(-?\d*\.?\d+)/i, y: /\bY\s*(-?\d*\.?\d+)/i, z: /\bZ\s*(-?\d*\.?\d+)/i };
+
+/** Blind Bluetooth pacing when the arm sends no replies. Feed is mm/min. */
+export function noAckPaceMs(command: string, pose: Pose | null, lastFeed = DEFAULT_FEED): number {
+  const text = command.trim();
+  const feedMatch = text.match(FEED_RE);
+  const feed = feedMatch ? Number(feedMatch[1]) : lastFeed;
+  const safeFeed = Number.isFinite(feed) && feed > 0 ? feed : DEFAULT_FEED;
+  if (!/^(G0|G00|G1|G01|G2|G02|G3|G03)\b/i.test(text)) {
+    if (/^M400\b/i.test(text)) return 400;
+    return 120;
+  }
+  const target = {
+    x: axisOr(text, "x", pose?.x ?? 0),
+    y: axisOr(text, "y", pose?.y ?? HOME_POSE.y),
+    z: axisOr(text, "z", pose?.z ?? 0),
+  };
+  const from = pose ?? HOME_POSE;
+  const distance = Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z);
+  const travelMm = pose ? distance : Math.max(distance, 40);
+  const moveMs = (travelMm / safeFeed) * 60_000;
+  return Math.max(180, Math.ceil(moveMs + 250));
+}
+
+export function applyMotionPose(command: string, pose: Pose, absolute: boolean): Pose {
+  const text = command.trim();
+  if (!/^(G0|G00|G1|G01)\b/i.test(text)) return pose;
+  const next = { ...pose };
+  for (const axis of ["x", "y", "z"] as const) {
+    const match = text.match(AXIS_RE[axis]);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (!Number.isFinite(value)) continue;
+    next[axis] = absolute ? value : pose[axis] + value;
+  }
+  return next;
+}
+
+function axisOr(command: string, axis: "x" | "y" | "z", fallback: number): number {
+  const match = command.match(AXIS_RE[axis]);
+  if (!match) return fallback;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : fallback;
 }
 
 export function timeoutForCommand(command: string): number {

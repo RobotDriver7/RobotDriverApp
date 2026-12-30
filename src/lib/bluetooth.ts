@@ -10,7 +10,7 @@ export const DEFAULT_BLE_CHUNK = 20;
 export const BLE_CONNECT_SETTLE_MS = 400;
 export const BLE_RECONNECT_TRIES = 3;
 const REMEMBER_KEY = "huenit-ble-device";
-const DIAG_LIMIT = 240;
+const DIAG_LIMIT = 800;
 
 export interface BleCharacteristic extends EventTarget {
   readonly uuid: string;
@@ -154,7 +154,7 @@ export function classifyArmFailure(message: string): ArmFailureKind {
   if (isBleDisconnectError(message) || /bluetooth disconnected|gatt server is disconnected/i.test(message)) {
     return "bluetooth-disconnected";
   }
-  if (/timed out|no reply|did not answer|raw reply: none/i.test(message)) return "no-reply";
+  if (/timed out|no reply|did not answer|raw reply: none|no replies over bluetooth/i.test(message)) return "no-reply";
   return "other";
 }
 
@@ -163,6 +163,9 @@ export const BLUETOOTH_DISCONNECTED_HINT =
 
 export const NO_REPLY_HINT =
   "The arm did not answer. Another program may be holding it, such as HUENIT LAB, HUENIT Studio, or a firmware update. Close that program, power-cycle the arm, wait 5 seconds, then reconnect.";
+
+export const BLE_NO_REPLY_HINT =
+  "Commands reach the arm but no replies over Bluetooth. Jobs can still run by pacing each move. Position reads, camera snapshots, and checks need USB.";
 
 const diagnostics: string[] = [];
 const diagnosticListeners = new Set<() => void>();
@@ -215,6 +218,8 @@ export class BluetoothSerialPort implements BytePort {
   private pendingDrop: string | null = null;
   private recoverPromise: Promise<void> | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
+  private pendingChunks: Uint8Array[] = [];
+  notificationCount = 0;
   private readonly settleMs: number;
   private readonly backoffMs: readonly number[];
   private readonly chunkSize: number;
@@ -226,10 +231,17 @@ export class BluetoothSerialPort implements BytePort {
   };
   private readonly onNotify = (event: Event): void => {
     const value = (event.target as BleCharacteristic).value;
-    if (!value) return;
-    const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    logBle(`notify ${bytesPreview(chunk)}`);
-    this.onChunk?.(chunk);
+    if (!value) {
+      logBle("notify 0 bytes");
+      return;
+    }
+    const chunk = new Uint8Array(value.byteLength);
+    chunk.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    this.notificationCount += 1;
+    const hex = Array.from(chunk, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
+    logBle(`notify ${chunk.byteLength} bytes ${hex} ${bytesPreview(chunk)}`);
+    if (this.onChunk) this.onChunk(chunk);
+    else this.pendingChunks.push(chunk);
   };
   scan: BleScanRow[] = [];
 
@@ -294,6 +306,8 @@ export class BluetoothSerialPort implements BytePort {
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
     this.onChunk = onChunk;
     this.onClose = onClose;
+    const queued = this.pendingChunks.splice(0);
+    for (const chunk of queued) onChunk(chunk);
     if (this.pendingDrop && !this.linkUp) {
       const reason = this.pendingDrop;
       this.pendingDrop = null;
@@ -329,6 +343,7 @@ export class BluetoothSerialPort implements BytePort {
     this.writeChar = null;
     this.notifyChar = null;
     this.onChunk = null;
+    this.pendingChunks = [];
     this.emitLink("disconnected", "closed");
   }
 
@@ -365,10 +380,10 @@ export class BluetoothSerialPort implements BytePort {
     this.writeChar = await service.getCharacteristic(NUS_RX);
     this.notifyChar = await service.getCharacteristic(NUS_TX);
     this.notifyChar.removeEventListener("characteristicvaluechanged", this.onNotify);
-    await this.notifyChar.startNotifications();
     this.notifyChar.addEventListener("characteristicvaluechanged", this.onNotify);
+    await this.notifyChar.startNotifications();
     logBle(
-      `uart rx ${this.writeChar.uuid} ${propsOf(this.writeChar)}; tx ${this.notifyChar.uuid} ${propsOf(this.notifyChar)}; notifications on`,
+      `uart write ${this.writeChar.uuid} ${propsOf(this.writeChar)}; notify ${this.notifyChar.uuid} ${propsOf(this.notifyChar)}; listener attached before subscribe`,
     );
   }
 

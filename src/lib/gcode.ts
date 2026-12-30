@@ -72,3 +72,7 @@ export function isMotionCommand(command: string): boolean {
 export function isG28Command(command: string): boolean {
   return UNSAFE_G28.test(command);
 }
+
+export function isOfficialHomeCommand(command: string): boolean {
+  return /^M1008\s+A5\b/i.test(command.trim());
+}

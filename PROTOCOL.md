@@ -11,8 +11,10 @@ Confirmed from manufacturer `robot.py`, official docs, and serial captures:
 - Wait for `ok` before the next line
 - `G21`, `G90` / `G91`, `G0` / `G1`, `M400`
 - Home is `G0 X0 Y180 Z0`, not `G28`
-- `M1008 A5` returns `COORD` and is a pose query
-- `M1008 A3` is an alternate pose query
+- `M1008 A3` reads XYZ and does not move the arm
+- `M1008 A2` reads joint angles
+- `M1008 A1` re-syncs encoders after free mode
+- `M1008 A5` is the official home move. It is not a pose query. The app never sends it automatically. Home in this app is `G0 X0 Y180 Z0`.
 - `M17` / `M84` motors, `M1400` vacuum, `M1401` valve
 - FTDI USB id `0403:6015` reported by community detectors
 
@@ -85,7 +87,9 @@ Confirmed from HUENIT arm firmware 2.1.0 strings, including the gganada update i
 
 Pairing: hold the arm button 3 seconds until the blue light blinks. The official Android package `com.huenit.app` uses Bluetooth. The APK is still unavailable here. Desktop LAB uses USB and does not need these UUIDs.
 
-The browser cannot read the ATT MTU, so writes are framed as complete lines and chunked to 20 bytes. The write uses `writeWithoutResponse` only when the characteristic advertises that property; otherwise it uses write with response. After connect, the app waits briefly before the first write, because Android Chrome can report GATT connected before the link is ready. Notifications are enabled before any G-code write. `M1711` is sent after the UART characteristics are open.
+The browser cannot read the ATT MTU, so writes are framed as complete lines and chunked to 20 bytes. The write uses `writeWithoutResponse` only when the characteristic advertises that property; otherwise it uses write with response. After connect, the app waits briefly before the first write, because Android Chrome can report GATT connected before the link is ready. The notify listener is attached to `6E400003` before `startNotifications`, and again after reconnect. Writes go to `6E400002`. Replies are decoded with TextDecoder, including partial chunks, `\n`, and `\r\n`. A reply with no trailing newline is accepted after a short idle. Every raw notification byte is logged in Bluetooth diagnostics. `M1711` is sent after the UART characteristics are open. Firmware asks for `M1711` before Bluetooth G-code is accepted. No separate BLE reply handshake was found in firmware 2.1.0 strings. The official phone APK is still unavailable, and desktop LAB uses USB.
+
+A real Android session showed writes reaching the arm, including motion, while every command timed out with no reply. If Bluetooth writes succeed and no notification bytes arrive, the app switches to no-ack mode: it paces each line from feedrate and distance, keeps one line in flight, and marks position reads, camera snapshots, and checks as USB only.
 
 A real Android drop was reported as `writeValueWithoutResponse` while the GATT server was already disconnected, with the status pill still showing the last pose. The app now listens for `gattserverdisconnected`, checks `device.gatt.connected` before every write, reconnects with backoff, reopens the UART characteristics, and resubscribes to notifications. Tools includes Bluetooth diagnostics: services, characteristic properties, connect and disconnect times, the MTU note, and raw notifications, with Copy log.
 

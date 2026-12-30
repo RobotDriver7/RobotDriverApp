@@ -72,6 +72,12 @@ export class MockArmPort implements BytePort {
       if (y !== null) this.y = this.absolute ? y : this.y + y;
       if (z !== null) this.z = this.absolute ? z : this.z + z;
     }
+    if (/^M1008\s+A5\b/.test(upper)) {
+      this.x = 0;
+      this.y = 180;
+      this.z = 0;
+      return "ok\n";
+    }
     if (upper.startsWith("M1008")) {
       return `COORD- X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\nok\n`;
     }

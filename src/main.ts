@@ -1,4 +1,5 @@
 import {
+  BLE_NO_REPLY_HINT,
   BLUETOOTH_DISCONNECTED_HINT,
   BluetoothSerialPort,
   NO_REPLY_HINT,
@@ -138,6 +139,7 @@ const session = new GcodeSession({
   onLog: (entry) => logLine(`${entry.kind === "tx" ? ">" : entry.kind === "rx" ? "<" : "!"} ${entry.text}`),
   onPose: (pose) => {
     currentPose = pose;
+    session.notePose(pose);
     $("pose").textContent = formatPose(pose);
     scene?.setPose(pose, laser.on, laser.power);
     updatePill();
@@ -440,6 +442,11 @@ function showArmFailure(error: unknown, fallback: string): void {
     return;
   }
   if (kind === "no-reply") {
+    if (lastLink === "ble" && session.isOpen && session.receivedBytes === 0) {
+      enableBleNoAck();
+      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
+      return;
+    }
     showBusyBanner("No reply from the arm.", NO_REPLY_HINT);
     return;
   }
@@ -497,9 +504,27 @@ async function testConnection(): Promise<void> {
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
     const message = error instanceof Error ? error.message : "no reply";
+    if (lastLink === "ble" && session.receivedBytes === 0 && /timed out|no reply/i.test(message)) {
+      enableBleNoAck();
+      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
+      $("test-status").textContent = "Commands reach the arm but no replies over Bluetooth.";
+      return;
+    }
     showArmFailure(error, "no reply");
     $("test-status").textContent = `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}`;
   }
+}
+
+function enableBleNoAck(): void {
+  session.setNoAck(true);
+  setLink("Bluetooth no-ack mode. Commands are paced because the arm is not sending replies.");
+}
+
+function usbOnlyNote(): string | null {
+  if (lastLink === "ble" && !session.repliesExpected) {
+    return "USB only. Bluetooth is sending commands without replies, so this needs a USB connection.";
+  }
+  return null;
 }
 
 async function laserOff(reason: string): Promise<void> {
@@ -539,8 +564,17 @@ async function connectPort(
     await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
+    if (kindBleNoReply()) {
+      enableBleNoAck();
+      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
+      return;
+    }
     showArmFailure(error, "Handshake failed");
   }
+}
+
+function kindBleNoReply(): boolean {
+  return lastLink === "ble" && session.isOpen && session.receivedBytes === 0;
 }
 
 function bindBlePort(port: BluetoothSerialPort): void {
@@ -1598,6 +1632,11 @@ $("snap-arm").addEventListener("click", () => {
       $("camera-status").textContent = "Connect the arm first. The camera is reached through that same link.";
       return;
     }
+    const usbOnly = usbOnlyNote();
+    if (usbOnly) {
+      $("camera-status").textContent = usbOnly;
+      return;
+    }
     if (!capturePose) {
       $("camera-status").textContent = "Move to the capture pose before snapping.";
       return;
@@ -2185,6 +2224,12 @@ $("run-checks").addEventListener("click", () => {
       add("Connect the arm or mock arm to query pose, module, and camera.");
       return;
     }
+    const usbOnly = usbOnlyNote();
+    if (usbOnly) {
+      add(usbOnly);
+      add("Pose reads use M1008 A3. M1008 A5 is the official home move and is never sent by checks.");
+      return;
+    }
     try {
       const pose = await session.command(CMD_QUERY_POSE, 5000);
       add(`Pose: ${pose.lines.join(" | ")}`);
@@ -2387,6 +2432,8 @@ function drawDiagram(): void {
 }
 
 async function readPoseA3(): Promise<Pose> {
+  const blocked = usbOnlyNote();
+  if (blocked) throw new Error(blocked);
   const result = await session.command(CMD_QUERY_POSE_ALT, INTERACTIVE_TIMEOUT_MS);
   const pose = result.pose ?? parsePose(result.lines.join("\n"));
   if (!pose) throw new Error("M1008 A3 did not return a pose.");
@@ -2934,6 +2981,11 @@ async function frameThenBurn(): Promise<void> {
 async function runDriverCheck(command: "M122" | "M914"): Promise<void> {
   if (!session.isOpen) {
     $("driver-verdict").textContent = "Connect the arm first.";
+    return;
+  }
+  const usbOnly = usbOnlyNote();
+  if (usbOnly) {
+    $("driver-verdict").textContent = usbOnly;
     return;
   }
   try {

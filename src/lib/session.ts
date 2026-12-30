@@ -1,8 +1,17 @@
 import { isBleDisconnectError } from "./bluetooth";
-import { decodeAscii, encodeAscii, type BytePort } from "./bytes";
-import { isG28Command } from "./gcode";
+import { createByteDecoder, encodeAscii, type BytePort } from "./bytes";
+import { isG28Command, isOfficialHomeCommand } from "./gcode";
 import { JpegAssembler } from "./jpeg";
-import { isAckLine, isBusyLine, isErrorLine, parsePose, type Pose } from "./protocol";
+import {
+  applyMotionPose,
+  HOME_POSE,
+  isAckLine,
+  isBusyLine,
+  isErrorLine,
+  noAckPaceMs,
+  parsePose,
+  type Pose,
+} from "./protocol";
 
 export type SessionLogKind = "tx" | "rx" | "info" | "error";
 
@@ -39,9 +48,16 @@ interface Pending {
 export class GcodeSession {
   private port: BytePort | null = null;
   private buffer = "";
+  private decoder = createByteDecoder();
+  private idleFlush: ReturnType<typeof setTimeout> | null = null;
   private pending: Pending | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private closed = true;
+  private noAck = false;
+  private rxBytes = 0;
+  private absolute = true;
+  private lastFeed = 2400;
+  private poseHint: Pose = { ...HOME_POSE };
   private jpegWait: {
     assembler: JpegAssembler;
     resolve: (frame: Uint8Array | null) => void;
@@ -66,11 +82,30 @@ export class GcodeSession {
     return this.port !== null && !this.closed;
   }
 
+  get repliesExpected(): boolean {
+    return !this.noAck;
+  }
+
+  get receivedBytes(): number {
+    return this.rxBytes;
+  }
+
+  setNoAck(enabled: boolean): void {
+    this.noAck = enabled;
+  }
+
+  notePose(pose: Pose): void {
+    this.poseHint = { ...pose };
+  }
+
   async attach(port: BytePort): Promise<void> {
     if (this.port) await this.detach();
     this.port = port;
     this.closed = false;
     this.buffer = "";
+    this.decoder = createByteDecoder();
+    this.rxBytes = 0;
+    this.noAck = false;
     await port.start(
       (chunk) => this.ingestBytes(chunk),
       (reason) => this.handleClose(reason),
@@ -144,8 +179,32 @@ export class GcodeSession {
     if (isG28Command(command)) {
       throw new CommandError("G28 is blocked. The HUENIT arm has no limit switches.");
     }
+    if (isOfficialHomeCommand(command)) {
+      throw new CommandError("M1008 A5 homes the arm and is blocked. Use Home X0 Y180 Z0.");
+    }
 
     this.onLog({ kind: "tx", text: command });
+    if (/^G90\b/i.test(command)) this.absolute = true;
+    if (/^G91\b/i.test(command)) this.absolute = false;
+    const feedMatch = command.match(/\bF\s*(-?\d*\.?\d+)/i);
+    if (feedMatch) {
+      const feed = Number(feedMatch[1]);
+      if (Number.isFinite(feed) && feed > 0) this.lastFeed = feed;
+    }
+
+    if (this.noAck) {
+      try {
+        await port.write(encodeAscii(`${command}\n`));
+      } catch (error) {
+        const failure = error instanceof Error ? error : new CommandError("Serial write failed");
+        if (isBleDisconnectError(failure)) this.handleClose(failure.message);
+        throw failure;
+      }
+      const pace = noAckPaceMs(command, this.poseHint, this.lastFeed);
+      await new Promise((resolve) => setTimeout(resolve, pace));
+      this.poseHint = applyMotionPose(command, this.poseHint, this.absolute);
+      return { ok: true, lines: [], pose: this.poseHint };
+    }
 
     // Arm the waiter before writing. A fast device, including the mock arm, can
     // answer before the write promise settles.
@@ -186,11 +245,12 @@ export class GcodeSession {
   }
 
   private ingestBytes(chunk: Uint8Array): void {
+    this.rxBytes += chunk.byteLength;
     if (this.jpegWait) {
       const frames = this.jpegWait.assembler.push(chunk);
       if (frames[0]) this.finishJpeg(frames[0]);
     }
-    this.ingest(decodeAscii(chunk));
+    this.ingest(this.decoder.push(chunk));
   }
 
   private ingest(text: string): void {
@@ -203,6 +263,19 @@ export class GcodeSession {
       this.buffer = this.buffer.slice(newline + skip);
       if (line.trim()) this.handleLine(line);
     }
+    this.armIdleFlush();
+  }
+
+  /** Some Bluetooth replies arrive without a trailing newline. */
+  private armIdleFlush(): void {
+    if (this.idleFlush) clearTimeout(this.idleFlush);
+    if (!this.buffer.trim()) return;
+    this.idleFlush = setTimeout(() => {
+      this.idleFlush = null;
+      const line = this.buffer;
+      this.buffer = "";
+      if (line.trim()) this.handleLine(line);
+    }, 80);
   }
 
   private handleLine(line: string): void {
@@ -211,6 +284,7 @@ export class GcodeSession {
     for (const listener of this.lineListeners) listener(text);
     const pose = parsePose(text);
     if (pose) {
+      this.poseHint = pose;
       if (this.pending) this.pending.pose = pose;
       this.onPose(pose);
     }

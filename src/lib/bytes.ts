@@ -15,7 +15,14 @@ export function encodeAscii(text: string): Uint8Array {
 }
 
 export function decodeAscii(chunk: Uint8Array): string {
-  let text = "";
-  for (const byte of chunk) text += String.fromCharCode(byte);
-  return text;
+  return new TextDecoder("utf-8", { fatal: false }).decode(chunk);
+}
+
+export function createByteDecoder(): { push(chunk: Uint8Array): string } {
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  return {
+    push(chunk: Uint8Array): string {
+      return decoder.decode(chunk, { stream: true });
+    },
+  };
 }
