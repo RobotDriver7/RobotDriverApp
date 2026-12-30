@@ -72,6 +72,7 @@
           <p id="pose" class="pose">X — Y — Z —</p>
           <p id="camera-bridge-status" class="note">Stock camera. No install needed.</p>
           <button id="connect-next" class="primary hidden" type="button">Choose a design</button>
+          <button id="setup-open-connect" type="button">Move setup to another device</button>
           <details class="help">
             <summary>Getting started</summary>
             <ol>
@@ -80,6 +81,7 @@
               <li>On Preview, register the mat if asked. Jog onto each outer ruler corner, then save. Check the top-down map, drag to move, use the rotate handle, then Confirm.</li>
               <li>If no camera picture is available, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
               <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
+              <li>Calibrate on one device, then use Move setup to another device. Scan the code with the other phone or computer. Importing does not move the arm. Trace the frame before the next burn.</li>
             </ol>
             <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Register the four outer ruler corners once in Tools if the mat has moved. Add this page to the home screen to use it offline after the first visit.</p>
           </details>
@@ -263,6 +265,14 @@
             <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
           </div>
           <pre id="ble-diag-out" class="code"></pre>
+        </div>
+        <div class="card" id="setup-card">
+          <div class="title-row">
+            <h2>Move setup</h2>
+            <button class="help-btn" type="button" data-help="Calibration stays in this browser. Move setup copies the mat registration, pointer, height, reference, and skew to the other device with a QR code or a file. Nothing is uploaded. Mock setup stays separate from the real arm." aria-label="About moving setup">?</button>
+          </div>
+          <p class="note">Calibrate once, then open the same setup on the phone or the computer.</p>
+          <button id="setup-open-tools" class="primary" type="button">Move setup to another device</button>
         </div>
         <div class="card" id="help-card">
           <h2>Help</h2>
@@ -670,6 +680,52 @@
       <button type="button" data-tab="settings">Settings</button>
       <button type="button" data-tab="manual">Commands and reference</button>
       <button type="button" data-tab="tools">Mat and laser tools</button>
+      <button type="button" id="setup-open-more">Move setup to another device</button>
+    </div>
+
+    <div id="setup-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="setup-sheet-title">
+      <div class="title-row">
+        <h2 id="setup-sheet-title">Move setup</h2>
+        <button class="help-btn" type="button" data-help="Show the code on this device and scan it with the other device. The phone camera can open the link. The in-app scanner also works. A file or the share sheet is the fallback. Import checks the version and checksum, then asks you to trace the frame. It never moves the arm or turns the laser on." aria-label="How setup transfer works">?</button>
+      </div>
+      <p id="setup-scope" class="note">Real arm setup</p>
+      <div class="seg" role="tablist" aria-label="Send or receive">
+        <button type="button" id="setup-mode-send" aria-pressed="true">Send</button>
+        <button type="button" id="setup-mode-receive" aria-pressed="false">Receive</button>
+      </div>
+      <div id="setup-send">
+        <label class="check"><input id="setup-include-presets" type="checkbox" /> Include my presets</label>
+        <label class="check"><input id="setup-include-jobs" type="checkbox" /> Include saved jobs</label>
+        <canvas id="setup-qr" width="280" height="280" aria-label="Setup QR code"></canvas>
+        <p id="setup-qr-status" class="note">Preparing the code…</p>
+        <div class="row hidden" id="setup-chunk-nav">
+          <button id="setup-chunk-prev" type="button">Previous code</button>
+          <button id="setup-chunk-next" type="button">Next code</button>
+        </div>
+        <details>
+          <summary>Setup code</summary>
+          <textarea id="setup-code" readonly rows="3"></textarea>
+        </details>
+        <div class="row">
+          <button id="setup-download" class="primary" type="button">Download file</button>
+          <button id="setup-share" type="button">Share</button>
+          <button id="setup-copy" type="button">Copy code</button>
+        </div>
+      </div>
+      <div id="setup-receive" class="hidden">
+        <video id="setup-scan-video" playsinline muted hidden></video>
+        <div class="row">
+          <button id="setup-scan" class="primary" type="button">Scan with this camera</button>
+          <button id="setup-scan-stop" type="button">Stop camera</button>
+        </div>
+        <label class="filebtn">Import file <input id="setup-file" type="file" accept="application/json,.json,text/plain" /></label>
+        <label>Or paste a setup code <textarea id="setup-paste" rows="3"></textarea></label>
+        <button id="setup-paste-go" type="button">Read pasted code</button>
+        <p id="setup-import-summary" class="note"></p>
+        <button id="setup-import" class="primary hidden" type="button">Import this setup</button>
+      </div>
+      <p id="setup-status" class="status" aria-live="polite"></p>
+      <button id="setup-close" type="button">Done</button>
     </div>
 
     <div id="help-sheet" class="help-sheet hidden" role="dialog" aria-modal="true" aria-label="Help">

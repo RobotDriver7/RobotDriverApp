@@ -247,7 +247,7 @@ dialog { border-radius: 22px; }
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 8;
+  z-index: 13;
   backdrop-filter: blur(20px);
 }
 .filebtn { display: inline-flex; align-items: center; justify-content: center; }
@@ -259,7 +259,7 @@ dialog { border-radius: 22px; }
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.38);
-  z-index: 5;
+  z-index: 7;
 }
 #reg-panel .jog { margin-top: 4px; }
 #reg-step { margin: 8px 0; }
@@ -305,11 +305,42 @@ dialog { border-radius: 22px; }
   border: 1px solid var(--line);
   border-radius: 22px;
   padding: 10px;
-  z-index: 6;
+  z-index: 8;
   box-shadow: var(--shadow);
   backdrop-filter: blur(18px);
 }
 .more-sheet button { width: 100%; text-align: left; }
+.setup-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  max-height: min(88vh, 760px);
+  overflow: auto;
+  border-radius: 22px 22px 0 0;
+  padding: 14px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px);
+}
+.setup-sheet .seg { margin: 10px 0; }
+.setup-sheet canvas, #setup-scan-video {
+  display: block;
+  width: min(320px, 100%);
+  height: auto;
+  margin: 6px auto;
+  background: #fff;
+  border-radius: 16px;
+}
+#setup-scan-video { background: #111; }
+#setup-scan-video[hidden] { display: none; }
+.setup-sheet textarea { width: 100%; min-height: 72px; resize: vertical; }
+.setup-sheet .check { margin: 6px 0; }
+#setup-open-connect { width: 100%; margin-top: 8px; }
+body:has(#setup-sheet:not(.hidden)) .flow,
+body:has(#help-sheet:not(.hidden)) .flow { visibility: hidden; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; }
 .warn { color: var(--danger); font-weight: 650; }
 .steps { margin: 0 0 10px; padding-left: 1.2rem; }
@@ -344,7 +375,7 @@ summary { cursor: pointer; color: var(--ink); font-weight: 650; }
   .status-pill { grid-column: auto; }
   .estop { grid-column: auto; grid-row: auto; }
   .sim { height: 520px; }
-  .help-sheet { left: 50%; right: auto; width: min(520px, 92vw); transform: translateX(-50%); border-radius: 22px; bottom: 24px; }
+  .help-sheet, .setup-sheet { left: 50%; right: auto; width: min(520px, 92vw); transform: translateX(-50%); border-radius: 22px; bottom: 24px; }
   .more-sheet { left: auto; right: 16px; width: 280px; }
   #reg-save { width: auto; min-width: 220px; }
 }

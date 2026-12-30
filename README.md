@@ -15,6 +15,8 @@ Connect, Design, Preview, Burn.
 
 Material presets, the test grid, corner registration, pointer calibration, height, jog, console, and checks live in Tools.
 
+Calibration stays in the browser that saved it. **Move setup to another device** copies the mat registration, pointer, height, reference, and skew with a QR code, a file, or the share sheet. The other device scans the code or opens the link. Nothing is uploaded. Mock setup stays separate from the real arm. Importing never moves the arm or turns the laser on. Trace the frame before the next burn.
+
 ## Use
 
 1. Open the app in Chrome or Edge.

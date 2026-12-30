@@ -88,6 +88,20 @@ import {
 import { fitDesignToShape } from "./lib/lineup";
 import { BUILTIN_PRESETS, CLEAR_ACRYLIC_NOTE, clampPreset, findPreset, newPresetId, type MaterialPreset } from "./lib/materials";
 import { MockArmPort } from "./lib/mock-arm";
+import { calibrationKey, type CalibrationField, type SetupScope } from "./lib/setup-store";
+import {
+  applySetupPayload,
+  buildSetupPayload,
+  calibrationSummary,
+  decodeSetupWire,
+  encodeSetupWire,
+  SETUP_FILE_NAME,
+  setupShareCodes,
+  SetupChunkBag,
+  wireFromScan,
+  type SetupPayload,
+} from "./lib/setup-transfer";
+import { decodeQrImage, drawSetupQr } from "./lib/setup-qr";
 import { countPasses } from "./lib/multipass";
 import { designPointToArm, fitPlacementInside, placementCorners, snapRotation, type JobPlacement } from "./lib/placement";
 import {
@@ -156,8 +170,13 @@ for (const baud of HUENIT_BAUD_CHOICES) {
 if (!serialSupported() && !bluetoothSupported()) $("unsupported").classList.remove("hidden");
 
 const WATCHDOG_MS = 8000;
-const REFERENCE_KEY = "huenit-reference";
-const SKEW_KEY = "huenit-skew";
+function activeScope(): SetupScope {
+  return session.isOpen && lastLink === "mock" ? "mock" : "real";
+}
+
+function calKey(field: CalibrationField): string {
+  return calibrationKey(activeScope(), field);
+}
 
 const session = new GcodeSession({
   onLog: (entry) => logLine(`${entry.kind === "tx" ? ">" : entry.kind === "rx" ? "<" : "!"} ${entry.text}`),
@@ -170,6 +189,7 @@ const session = new GcodeSession({
   },
   onClosed: (reason) => {
     haltMotion("link closed");
+    reloadCalibration();
     watchdog.stop();
     laser = emptyLaser();
     const bleDrop = lastLink === "ble" || /bluetooth|gatt/i.test(reason ?? "");
@@ -244,8 +264,8 @@ let cameraLink: CameraSerialLink | null = null;
 let webcamStream: MediaStream | null = null;
 let dragStart: { x: number; y: number; cx: number; cy: number } | null = null;
 let taughtCorners: Point2[] = [];
-let reference: ReferenceMark | null = loadJson<ReferenceMark>(REFERENCE_KEY);
-let skew: SkewCalibration | null = loadJson<SkewCalibration>(SKEW_KEY);
+let reference: ReferenceMark | null = loadJson<ReferenceMark>(calibrationKey("real", "reference"));
+let skew: SkewCalibration | null = loadJson<SkewCalibration>(calibrationKey("real", "skew"));
 let sessionBurnConfirmed = false;
 let intentionalClose = false;
 let lastLink: "usb" | "ble" | "mock" | null = null;
@@ -258,7 +278,8 @@ let envelopeBlock = "";
 let matDetection: MatDetection | null = null;
 let workpieceOnMat: WorkpieceOnMat | null = null;
 let workpieceArmOutline: Point2[] = [];
-let matFit: MatFit | null = loadJson<MatFit>("huenit-mat-fit");
+let matFit: MatFit | null = loadJson<MatFit>(calibrationKey("real", "mat-fit"));
+if (matFit && !Array.isArray(matFit.pose?.points)) matFit = null;
 let matPlane: MatPlane | null = matFit ? fitMatPlane(matFit.pose.points) : null;
 let regPoints: MatTeachPoint[] = [];
 let regIndex = 0;
@@ -266,8 +287,8 @@ let registering = false;
 let autoConfirm: ((ok: boolean) => void) | null = null;
 let pointerConfirmed = false;
 let scrapConfirmed = false;
-let heightCal: HeightCalibration | null = loadJson<HeightCalibration>("huenit-dot-cal");
-let bareDotPixel: { x: number; y: number } | null = loadJson("huenit-dot-bare");
+let heightCal: HeightCalibration | null = loadJson<HeightCalibration>(calibrationKey("real", "dot-cal"));
+let bareDotPixel: { x: number; y: number } | null = loadJson(calibrationKey("real", "dot-bare"));
 let stallguardReady = false;
 let previewView: "map" | "photo" = "map";
 let rectifiedCache: RgbaImage | null = null;
@@ -649,6 +670,7 @@ async function connectPort(
   if ("open" in port) await port.open();
   await session.attach(port);
   lastLink = kind;
+  reloadCalibration();
   syncCameraRunDefault();
   linkPhase = "connected";
   delete document.documentElement.dataset.fault;
@@ -908,6 +930,7 @@ $("disconnect").addEventListener("click", () => {
     await laserOff("disconnect");
     await session.detach();
     linkPhase = "offline";
+    reloadCalibration();
     setLink("Not connected");
     $("disconnect").setAttribute("disabled", "true");
     updatePill();
@@ -1422,8 +1445,30 @@ $("laser-guide").addEventListener("click", () => {
 function closeSheets(): void {
   $("more-sheet").classList.add("hidden");
   $("help-sheet").classList.add("hidden");
+  $("setup-sheet").classList.add("hidden");
   $("sheet-backdrop").classList.add("hidden");
   $("more-toggle").setAttribute("aria-expanded", "false");
+  stopSetupScan();
+}
+
+function reloadCalibration(): void {
+  reference = loadJson<ReferenceMark>(calKey("reference"));
+  skew = loadJson<SkewCalibration>(calKey("skew"));
+  matFit = loadJson<MatFit>(calKey("mat-fit"));
+  if (matFit && !Array.isArray(matFit.pose?.points)) matFit = null;
+  matPlane = matFit ? fitMatPlane(matFit.pose.points) : null;
+  heightCal = loadJson<HeightCalibration>(calKey("dot-cal"));
+  bareDotPixel = loadJson(calKey("dot-bare"));
+  const pointer = localStorage.getItem(calKey("pointer-s"));
+  const threshold = localStorage.getItem(calKey("pointer-threshold"));
+  if (pointer) {
+    $<HTMLInputElement>("pointer-s").value = pointer;
+    $("pointer-status").textContent = `Pointer saved at level ${pointer}.`;
+  } else {
+    $("pointer-status").textContent = "Pointer not calibrated.";
+  }
+  if (threshold) $<HTMLInputElement>("pointer-threshold").value = threshold;
+  refreshReferenceStatus();
 }
 
 function showTab(name: string, flow = ""): void {
@@ -2482,7 +2527,7 @@ function refreshReferenceStatus(): void {
 
 $("save-reference").addEventListener("click", () => {
   reference = { x: currentPose.x, y: currentPose.y, z: currentPose.z };
-  saveJson(REFERENCE_KEY, reference);
+  saveJson(calKey("reference"), reference);
   refreshReferenceStatus();
 });
 
@@ -2498,7 +2543,7 @@ $("save-skew").addEventListener("click", () => {
   };
   const expected = { x: num("skew-ex"), y: num("skew-ey") };
   skew = { measured, expected };
-  saveJson(SKEW_KEY, skew);
+  saveJson(calKey("skew"), skew);
   refreshReferenceStatus();
 });
 
@@ -2512,7 +2557,7 @@ $("save-skew-b").addEventListener("click", () => {
     measuredB: { x: currentPose.x, y: currentPose.y },
     expectedB: { x: num("skew-ex"), y: num("skew-ey") },
   };
-  saveJson(SKEW_KEY, skew);
+  saveJson(calKey("skew"), skew);
   refreshReferenceStatus();
 });
 
@@ -2699,7 +2744,7 @@ function flowStatus(text: string): void {
 }
 
 function pointerReady(): boolean {
-  return Number(localStorage.getItem("huenit-pointer-s") || 0) >= 1;
+  return Number(localStorage.getItem(calKey("pointer-s")) || 0) >= 1;
 }
 
 async function confirmPointer(): Promise<boolean> {
@@ -2767,7 +2812,7 @@ function applySurfaceZ(center: Point2): void {
   const focus = num("focus-distance") || 0;
   let surface = num("work-z") || 0;
   if (matPlane) surface = planeZ(matPlane, center);
-  const stored = Number(localStorage.getItem("huenit-surface-z"));
+  const stored = Number(localStorage.getItem(calKey("surface-z")));
   if (!matPlane && Number.isFinite(stored)) surface = stored;
   const work = workZFromSurface(surface, height, focus);
   $<HTMLInputElement>("work-z").value = work.toFixed(2);
@@ -2869,7 +2914,7 @@ async function runPlacement(): Promise<void> {
     return;
   }
   if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
-    if (!matFit) matFit = loadJson<MatFit>("huenit-mat-fit");
+    if (!matFit) matFit = loadJson<MatFit>(calKey("mat-fit"));
     if (!matFit) {
       needUser("Register the mat once over USB so the camera can store that pose. Then Bluetooth can start a camera-run job.", "reg");
       return;
@@ -3006,7 +3051,7 @@ async function saveCorner(): Promise<void> {
     }
     matFit = fit;
     matPlane = fitMatPlane(fit.pose.points);
-    saveJson("huenit-mat-fit", fit);
+    saveJson(calKey("mat-fit"), fit);
     if (session.repliesExpected) {
       void session.command(cameraRegLine(fit.pose), 4000).catch(() => {
         logLine("! Camera did not store the mat registration. Camera-run jobs need that pose on the camera.");
@@ -3029,7 +3074,7 @@ async function saveCorner(): Promise<void> {
     } else {
       await sendLines(["G90", `G0 X${arm.x.toFixed(2)} Y${arm.y.toFixed(2)} Z${pose.z.toFixed(2)} F1800`, "M400"]);
       if (pointerReady()) {
-        try { await pulsePointerLevel(Number(localStorage.getItem("huenit-pointer-s"))); } catch { /* pointer stays optional during the first registration */ }
+        try { await pulsePointerLevel(Number(localStorage.getItem(calKey("pointer-s")))); } catch { /* pointer stays optional during the first registration */ }
       }
     }
   }
@@ -3043,12 +3088,12 @@ async function runCameraJob(): Promise<void> {
     $("progress-text").textContent = "Camera-run job needs a path design.";
     return;
   }
-  if (!matFit) matFit = loadJson<MatFit>("huenit-mat-fit");
+  if (!matFit) matFit = loadJson<MatFit>(calKey("mat-fit"));
   if (!matFit) {
     $("progress-text").textContent = "Register the mat over USB first so the camera has the mat-to-arm pose.";
     return;
   }
-  const pointerS = Number(localStorage.getItem("huenit-pointer-s") || 5);
+  const pointerS = Number(localStorage.getItem(calKey("pointer-s")) || 5);
   const lines = [
     cameraRegLine(matFit.pose),
     ...cameraJobUploadLines(
@@ -3192,7 +3237,7 @@ function wireSimpleFlow(): void {
     void runPlacement();
   });
   $("mat-unmoved").addEventListener("click", () => {
-    const saved = loadJson<MatFit>("huenit-mat-fit");
+    const saved = loadJson<MatFit>(calKey("mat-fit"));
     if (!saved) {
       $("reg-status").textContent = "No saved mat pose yet.";
       return;
@@ -3227,7 +3272,7 @@ function wireSimpleFlow(): void {
       if (!matFit || !workpieceOnMat) return;
       const arm = matMmToArm(matFit.pose, workpieceOnMat.centerMatMm);
       await sendLines(["G90", `G0 X${arm.x.toFixed(2)} Y${arm.y.toFixed(2)} F1800`, "M400"]);
-      if (pointerReady()) await pulsePointerLevel(Number(localStorage.getItem("huenit-pointer-s")));
+      if (pointerReady()) await pulsePointerLevel(Number(localStorage.getItem(calKey("pointer-s"))));
     })();
   });
   $("pointer-cal").addEventListener("click", () => {
@@ -3264,8 +3309,8 @@ function wireSimpleFlow(): void {
       $("pointer-status").textContent = "Pulse at least the lowest pointer level before marking the dot visible.";
       return;
     }
-    localStorage.setItem("huenit-pointer-s", String(pointerRampS));
-    localStorage.setItem("huenit-pointer-threshold", String(pointerRampS));
+    localStorage.setItem(calKey("pointer-s"), String(pointerRampS));
+    localStorage.setItem(calKey("pointer-threshold"), String(pointerRampS));
     $<HTMLInputElement>("pointer-s").value = String(pointerRampS);
     $<HTMLInputElement>("pointer-threshold").value = String(pointerRampS);
     $("pointer-status").textContent = `Pointer saved at level ${pointerRampS} for every job.`;
@@ -3273,7 +3318,7 @@ function wireSimpleFlow(): void {
   });
   $("pointer-save").addEventListener("click", () => {
     const level = Math.max(1, Math.min(5, num("pointer-s") || 1));
-    localStorage.setItem("huenit-pointer-s", String(level));
+    localStorage.setItem(calKey("pointer-s"), String(level));
     $("pointer-status").textContent = `Pointer S${level} saved.`;
   });
   $("pointer-off").addEventListener("click", () => void laserOff("pointer"));
@@ -3284,7 +3329,7 @@ function wireSimpleFlow(): void {
     void sendLines(session.repliesExpected ? ["G90", `G0 Z${next.toFixed(2)} F80`, "M400", CMD_QUERY_POSE_ALT] : ["G90", `G0 Z${next.toFixed(2)} F80`, "M400"]);
   });
   $("paper-save").addEventListener("click", () => {
-    localStorage.setItem("huenit-surface-z", String(currentPose.z));
+    localStorage.setItem(calKey("surface-z"), String(currentPose.z));
     $("touch-status").textContent = `Paper surface Z ${currentPose.z.toFixed(2)} saved.`;
   });
   $("touch-run").addEventListener("click", () => {
@@ -3303,7 +3348,7 @@ function wireSimpleFlow(): void {
       if (!ok) return;
       const start = currentPose.z;
       let commanded = start;
-      const limits = { ...DEFAULT_TOUCH_LIMITS, expectedSurfaceZ: Number(localStorage.getItem("huenit-surface-z") || start - 2) };
+      const limits = { ...DEFAULT_TOUCH_LIMITS, expectedSurfaceZ: Number(localStorage.getItem(calKey("surface-z")) || start - 2) };
       try {
         await session.command("M906", 4000).catch(() => undefined);
         for (let step = 0; step < 80; step++) {
@@ -3319,7 +3364,7 @@ function wireSimpleFlow(): void {
           if (decision.kind === "continue") continue;
           if (decision.kind === "contact") {
             await sendLines(["G90", `G0 Z${(decision.surfaceZ + limits.backoffMm).toFixed(2)} F120`, "M400"]);
-            localStorage.setItem("huenit-surface-z", String(decision.surfaceZ));
+            localStorage.setItem(calKey("surface-z"), String(decision.surfaceZ));
             $("touch-status").textContent = `Contact at Z ${decision.surfaceZ.toFixed(2)}. ${decision.reason}`;
             return;
           }
@@ -3427,7 +3472,7 @@ function applyManualPlacement(): void {
 
 async function frameThenBurn(): Promise<void> {
   const corners = placementCorners(placementFromInputs());
-  const pointerS = Number(localStorage.getItem("huenit-pointer-s") || 0);
+  const pointerS = Number(localStorage.getItem(calKey("pointer-s")) || 0);
   const blocked = corners.map((corner) => pointerBlockReason({ pose: { x: corner.x, y: corner.y, z: num("work-z") }, mat: matFit?.pose ?? null, scrapConfirmed })).find(Boolean);
   if (blocked) {
     $("progress-text").textContent = blocked;
@@ -3489,10 +3534,10 @@ async function saveDotSample(which: 1 | 2): Promise<void> {
   if (which === 1) {
     heightCal = { z1: z, pixel1: dot.pixel, z2: z, pixel2: dot.pixel, capture: { ...currentPose } };
     bareDotPixel = dot.pixel;
-    saveJson("huenit-dot-bare", bareDotPixel);
+    saveJson(calKey("dot-bare"), bareDotPixel);
   } else if (heightCal) {
     heightCal = { ...heightCal, z2: z, pixel2: dot.pixel };
-    saveJson("huenit-dot-cal", heightCal);
+    saveJson(calKey("dot-cal"), heightCal);
   }
   $("dot-status").textContent = `Saved dot sample ${which} at Z ${z.toFixed(2)}.`;
 }
@@ -3532,10 +3577,279 @@ function wireHelp(): void {
   });
 }
 
+let setupScanStream: MediaStream | null = null;
+let setupScanTimer = 0;
+let setupChunkTimer = 0;
+let setupCodes: string[] = [];
+let setupCodeIndex = 0;
+let pendingSetup: SetupPayload | null = null;
+const setupChunks = new SetupChunkBag();
+
+function stopSetupScan(): void {
+  window.clearTimeout(setupScanTimer);
+  setupScanTimer = 0;
+  setupScanStream?.getTracks().forEach((track) => track.stop());
+  setupScanStream = null;
+  const video = document.getElementById("setup-scan-video") as HTMLVideoElement | null;
+  if (video) {
+    video.srcObject = null;
+    video.hidden = true;
+  }
+}
+
+function stopSetupCycle(): void {
+  window.clearInterval(setupChunkTimer);
+  setupChunkTimer = 0;
+}
+
+function showSetupCode(index: number): void {
+  if (!setupCodes.length) return;
+  setupCodeIndex = (index + setupCodes.length) % setupCodes.length;
+  const code = setupCodes[setupCodeIndex]!;
+  drawSetupQr($<HTMLCanvasElement>("setup-qr"), code);
+  $<HTMLTextAreaElement>("setup-code").value = code;
+  const many = setupCodes.length > 1;
+  $("setup-chunk-nav").classList.toggle("hidden", !many);
+  $("setup-qr-status").textContent = many
+    ? `Code ${setupCodeIndex + 1} of ${setupCodes.length}. Keep scanning until every code is read.`
+    : "Scan this code with the other device.";
+}
+
+async function refreshSetupSend(): Promise<void> {
+  const scope = activeScope();
+  $("setup-scope").textContent = scope === "mock"
+    ? "Mock arm setup. This stays separate from the real arm."
+    : "Real arm setup. Use this on the computer and the phone.";
+  try {
+    const payload = await buildSetupPayload(localStorage, {
+      scope,
+      includePresets: $<HTMLInputElement>("setup-include-presets").checked,
+      includeJobs: $<HTMLInputElement>("setup-include-jobs").checked,
+      presets: customPresets,
+      jobs: $<HTMLInputElement>("setup-include-jobs").checked ? await listJobs() : [],
+    });
+    const wire = await encodeSetupWire(payload);
+    setupCodes = setupShareCodes(location.origin, wire, payload.checksum);
+    showSetupCode(0);
+    stopSetupCycle();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (setupCodes.length > 1 && !reduce) {
+      setupChunkTimer = window.setInterval(() => showSetupCode(setupCodeIndex + 1), 1800);
+    }
+    $("setup-status").textContent = calibrationSummary(payload);
+  } catch (error) {
+    $("setup-status").textContent = error instanceof Error ? error.message : "Could not prepare the setup code.";
+  }
+}
+
+function openSetupSheet(mode: "send" | "receive" = "send"): void {
+  $("more-sheet").classList.add("hidden");
+  $("help-sheet").classList.add("hidden");
+  $("setup-sheet").classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+  setSetupMode(mode);
+  if (mode === "send") void refreshSetupSend();
+}
+
+function setSetupMode(mode: "send" | "receive"): void {
+  const send = mode === "send";
+  if (!send) {
+    $("setup-scope").textContent = "Scan the other device, or import a file. The arm will not move.";
+  }
+  $("setup-send").classList.toggle("hidden", !send);
+  $("setup-receive").classList.toggle("hidden", send);
+  $("setup-mode-send").setAttribute("aria-pressed", String(send));
+  $("setup-mode-receive").setAttribute("aria-pressed", String(!send));
+  $("setup-mode-send").classList.toggle("active", send);
+  $("setup-mode-receive").classList.toggle("active", !send);
+  if (!send) stopSetupCycle();
+}
+
+async function considerSetupText(text: string): Promise<void> {
+  const progress = setupChunks.add(text);
+  if (progress.error) {
+    $("setup-status").textContent = progress.error;
+    return;
+  }
+  if (!progress.done || !progress.wire) {
+    $("setup-status").textContent = `Read ${progress.received} of ${progress.total} codes. Scan the next one.`;
+    return;
+  }
+  const decoded = await decodeSetupWire(progress.wire.startsWith("RD1") || progress.wire.startsWith("{") ? progress.wire : wireFromScan(progress.wire));
+  if (!decoded.ok) {
+    pendingSetup = null;
+    $("setup-import").classList.add("hidden");
+    $("setup-import-summary").textContent = "";
+    $("setup-status").textContent = decoded.error;
+    return;
+  }
+  pendingSetup = decoded.payload;
+  $("setup-import-summary").textContent = calibrationSummary(decoded.payload);
+  $("setup-import").classList.remove("hidden");
+  $("setup-status").textContent = "Check the summary, then import. The arm will not move.";
+  stopSetupScan();
+}
+
+async function importPendingSetup(): Promise<void> {
+  if (!pendingSetup) return;
+  const payload = pendingSetup;
+  try {
+    await applySetupPayload(payload, {
+      store: localStorage,
+      savePreset: (preset) => saveCustomPreset(preset),
+      saveJob: (job) => saveJob(job),
+    });
+  } catch (error) {
+    $("setup-status").textContent = error instanceof Error ? error.message : "Import failed. Saved settings were left unchanged.";
+    return;
+  }
+  pendingSetup = null;
+  $("setup-import").classList.add("hidden");
+  if (payload.scope === activeScope()) reloadCalibration();
+  if (payload.presets?.length) {
+    customPresets = await listCustomPresets();
+    renderPresetSelect();
+  }
+  const where = payload.scope === activeScope()
+    ? "Setup imported. Trace the frame before the next burn."
+    : payload.scope === "mock"
+      ? "Mock setup saved. It is used the next time the mock arm is connected."
+      : "Real arm setup saved. It is used when the real arm is connected.";
+  $("setup-status").textContent = where;
+  flowStatus(where);
+  if (location.hash.startsWith("#rd=")) history.replaceState(null, "", location.pathname + location.search);
+}
+
+function wireSetupTransfer(): void {
+  for (const id of ["setup-open-connect", "setup-open-tools", "setup-open-more"]) {
+    $(id).addEventListener("click", () => openSetupSheet("send"));
+  }
+  $("setup-close").addEventListener("click", () => closeSheets());
+  $("setup-mode-send").addEventListener("click", () => {
+    setSetupMode("send");
+    void refreshSetupSend();
+  });
+  $("setup-mode-receive").addEventListener("click", () => setSetupMode("receive"));
+  $("setup-include-presets").addEventListener("change", () => void refreshSetupSend());
+  $("setup-include-jobs").addEventListener("change", () => void refreshSetupSend());
+  $("setup-chunk-prev").addEventListener("click", () => {
+    stopSetupCycle();
+    showSetupCode(setupCodeIndex - 1);
+  });
+  $("setup-chunk-next").addEventListener("click", () => {
+    stopSetupCycle();
+    showSetupCode(setupCodeIndex + 1);
+  });
+  $("setup-download").addEventListener("click", () => {
+    void (async () => {
+      const payload = await buildSetupPayload(localStorage, {
+        scope: activeScope(),
+        includePresets: $<HTMLInputElement>("setup-include-presets").checked,
+        includeJobs: $<HTMLInputElement>("setup-include-jobs").checked,
+        presets: customPresets,
+        jobs: $<HTMLInputElement>("setup-include-jobs").checked ? await listJobs() : [],
+      });
+      const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = SETUP_FILE_NAME;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      $("setup-status").textContent = "Setup file downloaded. It stays on this device until you move the file.";
+    })();
+  });
+  $("setup-share").addEventListener("click", () => {
+    void (async () => {
+      const payload = await buildSetupPayload(localStorage, {
+        scope: activeScope(),
+        includePresets: $<HTMLInputElement>("setup-include-presets").checked,
+        includeJobs: $<HTMLInputElement>("setup-include-jobs").checked,
+        presets: customPresets,
+        jobs: $<HTMLInputElement>("setup-include-jobs").checked ? await listJobs() : [],
+      });
+      const file = new File([JSON.stringify(payload)], SETUP_FILE_NAME, { type: "application/json" });
+      try {
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "robotdriver setup" });
+        else if (navigator.share) await navigator.share({ title: "robotdriver setup", text: $<HTMLTextAreaElement>("setup-code").value });
+        else {
+          $("setup-download").click();
+          return;
+        }
+        $("setup-status").textContent = "Setup shared from this device.";
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        $("setup-status").textContent = "Share is not available here. Download the file instead.";
+      }
+    })();
+  });
+  $("setup-copy").addEventListener("click", () => {
+    void navigator.clipboard.writeText($<HTMLTextAreaElement>("setup-code").value).then(
+      () => { $("setup-status").textContent = "Setup code copied."; },
+      () => { $("setup-status").textContent = "Copy failed. Select the code and copy it."; },
+    );
+  });
+  $("setup-paste-go").addEventListener("click", () => {
+    void considerSetupText($<HTMLTextAreaElement>("setup-paste").value);
+  });
+  $("setup-file").addEventListener("change", () => {
+    const file = $<HTMLInputElement>("setup-file").files?.[0];
+    if (!file) return;
+    void file.text().then((text) => considerSetupText(text)).catch(() => {
+      $("setup-status").textContent = "Could not read that file. Saved settings were left unchanged.";
+    });
+  });
+  $("setup-import").addEventListener("click", () => void importPendingSetup());
+  $("setup-scan-stop").addEventListener("click", () => stopSetupScan());
+  $("setup-scan").addEventListener("click", () => {
+    void (async () => {
+      stopSetupScan();
+      try {
+        setupScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      } catch {
+        $("setup-status").textContent = "Camera scan needs permission. Import the file or paste the code instead.";
+        return;
+      }
+      const video = $<HTMLVideoElement>("setup-scan-video");
+      video.srcObject = setupScanStream;
+      video.hidden = false;
+      await video.play();
+      const canvas = document.createElement("canvas");
+      const tick = () => {
+        if (!setupScanStream) return;
+        if (video.videoWidth) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(video, 0, 0);
+            const text = decodeQrImage(ctx.getImageData(0, 0, canvas.width, canvas.height));
+            if (text) {
+              void considerSetupText(text);
+              if (pendingSetup) return;
+            }
+          }
+        }
+        setupScanTimer = window.setTimeout(tick, 250);
+      };
+      tick();
+      $("setup-status").textContent = "Point the camera at the setup code.";
+    })();
+  });
+  const openHashSetup = () => {
+    if (!location.hash.startsWith("#rd=")) return;
+    openSetupSheet("receive");
+    void considerSetupText(location.hash);
+  };
+  window.addEventListener("hashchange", openHashSetup);
+  openHashSetup();
+}
+
 ensureScene();
 wireChrome();
 wireSimpleFlow();
 wireHelp();
+wireSetupTransfer();
+reloadCalibration();
 updateStopButton();
 updateAppState();
 refreshBleDiagnostics();
