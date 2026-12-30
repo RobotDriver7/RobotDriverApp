@@ -1,5 +1,4 @@
 import {
-  BLE_NO_REPLY_HINT,
   BLUETOOTH_DISCONNECTED_HINT,
   BluetoothSerialPort,
   NO_REPLY_HINT,
@@ -55,7 +54,7 @@ import {
   ingestCameraLine,
   isCameraHeartbeat,
 } from "./lib/camera-bridge";
-import { envelopeMessage, firstUnreachable, poseReachable } from "./lib/envelope";
+import { envelopeMessage, firstUnreachable, poseReachable, reachPenalty } from "./lib/envelope";
 import {
   cameraJobStopLines,
   cameraJobUploadLines,
@@ -128,6 +127,7 @@ import {
   CMD_QUERY_POSE,
   CMD_QUERY_POSE_ALT,
   CMD_QUICKSTOP,
+  applyMotionPose,
   formatPose,
   homeCommands,
   parsePose,
@@ -158,8 +158,6 @@ import {
   jogSegmentMs,
   jogSpeedMmS,
   jogRefuseReason,
-  PARK_POSE,
-  parkCommands,
   jogTapCommands,
   jogTargetReachable,
   jogVectorLength,
@@ -167,8 +165,14 @@ import {
   nextJogPose,
   type JogFeel,
 } from "./lib/jog";
+import { MotionDiscarded, MotionQueue, assertAbsoluteMotionLine, isMotionLine } from "./lib/motion-queue";
 import { drawReachMap } from "./lib/reach-map";
 import { previouslyGrantedPorts, requestArmPort, serialSupported, WebSerialPort } from "./lib/web-serial";
+import { FtdiPort, previouslyGrantedArmUsb, requestArmUsbDevice, webUsbSupported } from "./lib/ftdi";
+import { CameraUsbLink } from "./lib/camera-usb";
+import { setTaughtBands } from "./lib/envelope";
+import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
+import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -186,7 +190,12 @@ for (const baud of HUENIT_BAUD_CHOICES) {
   baudSelect.append(option);
 }
 
-if (!serialSupported() && !bluetoothSupported()) $("unsupported").classList.remove("hidden");
+if (!serialSupported() && !bluetoothSupported() && !webUsbSupported()) $("unsupported").classList.remove("hidden");
+if (!serialSupported()) $("connect").classList.add("hidden");
+if (!webUsbSupported()) {
+  $("connect-usb-phone").classList.add("hidden");
+  $("connect-camera-usb").classList.add("hidden");
+}
 
 const WATCHDOG_MS = 8000;
 function activeScope(): SetupScope {
@@ -233,7 +242,14 @@ const session = new GcodeSession({
 let jobSeconds = 0;
 let jobStartedAt = 0;
 
-const streamer = new GcodeStreamer(session, (progress) => {
+let streamAbsolute = true;
+
+const streamer = new GcodeStreamer({
+  command: (line, timeoutMs) => sendStreamLine(line, timeoutMs),
+  get repliesExpected() {
+    return session.repliesExpected;
+  },
+}, (progress) => {
   const pct = progress.total ? Math.round((progress.sent / progress.total) * 100) : 0;
   $("bar").style.width = `${pct}%`;
   streamSent = progress.sent;
@@ -295,7 +311,7 @@ let pendingPixel: Point2 | null = null;
 let capturePose: Pose | null = null;
 let placement: JobPlacement = { centerX: 0, centerY: 200, widthMm: 40, heightMm: 40, rotationDeg: 0 };
 let cameraJobRunning = false;
-let cameraLink: CameraSerialLink | null = null;
+let cameraLink: { latestFrame(): Uint8Array | null; close(): Promise<void> } | null = null;
 let webcamStream: MediaStream | null = null;
 let dragStart: { x: number; y: number; cx: number; cy: number } | null = null;
 let taughtCorners: Point2[] = [];
@@ -451,9 +467,21 @@ function renderPose(): void {
   }
   const map = document.getElementById("reach-map") as HTMLCanvasElement | null;
   if (map) drawReachMap(map, currentPose, poseIsEstimated());
+  scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
+  updateReachCaption();
   const regPose = document.getElementById("reg-pose");
   if (regPose) regPose.textContent = $("pose").textContent;
   updateLinkQuality();
+}
+
+function updateReachCaption(): void {
+  const caption = document.getElementById("reach-caption");
+  if (!caption) return;
+  const burnZ = num("work-z") || 0;
+  const same = Math.abs(currentPose.z - burnZ) < 0.05;
+  caption.textContent = same
+    ? `Orange ring: reachable at Z ${currentPose.z.toFixed(1)} mm. The shaded area is outside the arm.`
+    : `Orange ring: reachable at the current Z ${currentPose.z.toFixed(1)} mm. Green ring: reachable at burn height Z ${burnZ.toFixed(1)} mm.`;
 }
 
 function updateLinkQuality(): void {
@@ -484,11 +512,59 @@ function updateStopButton(): void {
   syncWakeLock();
 }
 
+const motion = new MotionQueue();
+let motionToken = 0;
+
 function haltMotion(reason: string): void {
+  jogEpoch += 1;
+  heldJog.clear();
+  jogReleaseRequested = true;
+  motion.discard();
   streamer.stop();
-  session.abortWait(reason);
+  session.dropQueued(reason);
   motionBusy = false;
   updateStopButton();
+}
+
+async function withMotion<T>(task: (token: number) => Promise<T>): Promise<T> {
+  // Always queue. A second tap must not run inside the tap that is already sending,
+  // or both taps read the same pose and the later G90 can land between them.
+  return motion.run(async (token) => {
+    motionToken = token;
+    return await task(token);
+  });
+}
+
+function motionTargetAllowed(next: Pose): boolean {
+  if (poseReachable(next)) return true;
+  if (poseReachable(currentPose)) return false;
+  return reachPenalty(next) < reachPenalty(currentPose) - 0.05;
+}
+
+/** Recheck the target from the pose tracked at send time. */
+function guardMotionLine(line: string, absolute: boolean): void {
+  assertAbsoluteMotionLine(line, absolute);
+  if (!isMotionLine(line)) return;
+  const next = applyMotionPose(line, currentPose, true);
+  if (!motionTargetAllowed(next)) throw new Error(envelopeMessage(next));
+}
+
+function noteMotionLine(line: string, absolute: boolean): void {
+  if (!isMotionLine(line) || !absolute) return;
+  currentPose = applyMotionPose(line, currentPose, true);
+  session.notePose(currentPose);
+}
+
+async function sendStreamLine(line: string, timeoutMs: number) {
+  if (/^G90\b/i.test(line.trim())) streamAbsolute = true;
+  guardMotionLine(line, streamAbsolute);
+  const result = await session.command(line, timeoutMs);
+  noteMotionLine(line, streamAbsolute);
+  return result;
+}
+
+function assertMotionAlive(token: number): void {
+  if (!motion.alive(token)) throw new MotionDiscarded();
 }
 
 function num(id: string): number {
@@ -525,7 +601,10 @@ function wireChrome(): void {
   for (const id of ["power", "feed", "margin"]) {
     $(id).addEventListener("input", () => syncSliderLabels());
   }
-  $("work-z").addEventListener("change", () => scene?.setEnvelopeZ(num("work-z") || 0));
+  $("work-z").addEventListener("change", () => {
+    scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
+    updateReachCaption();
+  });
   const mode = $<HTMLSelectElement>("raster-mode");
   const syncSeg = () => {
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
@@ -606,6 +685,24 @@ function showBusyBanner(detail: string, hint = ""): void {
   $("busy-hint").textContent = hint;
 }
 
+function timedChipKey(): string {
+  return `huenit-timed-chip:${rememberedBleDevice()?.id || "bluetooth"}`;
+}
+
+function showTimedChip(): void {
+  const chip = document.getElementById("timed-chip");
+  if (!chip) return;
+  if (localStorage.getItem(timedChipKey()) === "1") {
+    chip.classList.add("hidden");
+    return;
+  }
+  chip.classList.remove("hidden");
+}
+
+function hideTimedChip(): void {
+  document.getElementById("timed-chip")?.classList.add("hidden");
+}
+
 function showArmFailure(error: unknown, fallback: string): void {
   const message = error instanceof Error ? error.message : fallback;
   const kind = classifyArmFailure(message);
@@ -619,7 +716,7 @@ function showArmFailure(error: unknown, fallback: string): void {
   if (kind === "no-reply") {
     if (lastLink === "ble" && session.isOpen) {
       enableBleNoAck();
-      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
+      showTimedChip();
       return;
     }
     showBusyBanner("No reply from the arm.", NO_REPLY_HINT);
@@ -637,7 +734,11 @@ function replyText(lines: readonly string[] | undefined, fallback: string): stri
   return text || fallback;
 }
 
-async function sendLines(lines: string[], timeoutMs?: number): Promise<string[]> {
+async function sendLines(lines: string[], timeoutMs?: number, checkReach = true): Promise<string[]> {
+  return withMotion((token) => sendLinesNow(lines, timeoutMs, token, checkReach));
+}
+
+async function sendLinesNow(lines: string[], timeoutMs: number | undefined, token: number, checkReach = true): Promise<string[]> {
   const replies: string[] = [];
   const moving = lines.some((line) => /^G0\b|^G1\b|^M400\b/i.test(line.trim()));
   if (moving) {
@@ -645,11 +746,18 @@ async function sendLines(lines: string[], timeoutMs?: number): Promise<string[]>
     updateStopButton();
   }
   try {
+    let absolute = true;
     for (const line of lines) {
+      assertMotionAlive(token);
+      if (/^G90\b/i.test(line.trim())) absolute = true;
+      if (checkReach) guardMotionLine(line, absolute);
+      else assertAbsoluteMotionLine(line, absolute);
       try {
         const result = await session.command(line, timeoutMs ?? timeoutForCommand(line));
+        noteMotionLine(line, absolute);
         replies.push(...result.lines);
       } catch (error) {
+        if (error instanceof MotionDiscarded || (error instanceof Error && /discarded/i.test(error.message))) throw error;
         showArmFailure(error, `No ok after ${line}`);
         throw error;
       }
@@ -689,8 +797,8 @@ async function testConnection(): Promise<void> {
     if (!sawReply && (session.receivedBytes === 0 || !session.repliesExpected)) {
       if (lastLink === "ble") enableBleNoAck();
       else session.setNoAck(true);
-      showBusyBanner(BLE_NO_REPLY_HINT, BLE_NO_REPLY_HINT);
-      const timed = `${BLE_NO_REPLY_HINT} ${bleReplySummary()}`;
+      showTimedChip();
+      const timed = bleReplySummary();
       $("test-status").textContent = timed;
       const diag = document.getElementById("diag-test-status");
       if (diag) diag.textContent = timed;
@@ -728,7 +836,8 @@ async function testConnection(): Promise<void> {
 
 function enableBleNoAck(): void {
   session.setNoAck(true);
-  setLink(BLE_NO_REPLY_HINT);
+  setLink("Bluetooth connected");
+  showTimedChip();
 }
 
 function bleReplySummary(): string {
@@ -743,7 +852,7 @@ function bleReplySummary(): string {
 
 function usbOnlyNote(): string | null {
   if (lastLink === "ble" && !session.repliesExpected) {
-    return "USB only. Bluetooth can stream timed moves, but position reads, hardware checks, camera snapshots, touch-off, and corner teaching need USB.";
+    return "USB only. Bluetooth can stream timed moves, but position reads, hardware checks, camera snapshots, touch-off, and corner teaching need USB, including USB (phone).";
   }
   return null;
 }
@@ -779,7 +888,7 @@ async function laserOff(reason: string): Promise<void> {
 }
 
 async function connectPort(
-  port: WebSerialPort | MockArmPort | BluetoothSerialPort,
+  port: WebSerialPort | MockArmPort | BluetoothSerialPort | FtdiPort,
   label: string,
   kind: "usb" | "ble" | "mock",
 ): Promise<void> {
@@ -799,6 +908,7 @@ async function connectPort(
   $("disconnect").removeAttribute("disabled");
   setLink(label);
   hideBusyBanner();
+  if (kind !== "ble" && !(port instanceof MockArmPort && !port.replies)) hideTimedChip();
   try {
     if (kind === "ble") {
       session.setNoAck(false);
@@ -811,9 +921,9 @@ async function connectPort(
         enableBleNoAck();
         syncCameraRunDefault();
         await sendLines(["G21", "G90"], INTERACTIVE_TIMEOUT_MS);
-        showBusyBanner(BLE_NO_REPLY_HINT, BLE_NO_REPLY_HINT);
+        showTimedChip();
       }
-      await applyJogMotion();
+      await queueJogMotion();
       return;
     }
     if (kind === "usb") {
@@ -824,7 +934,7 @@ async function connectPort(
       }
     }
     await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
-    await applyJogMotion();
+    await queueJogMotion();
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
     showArmFailure(error, "Handshake failed");
@@ -907,7 +1017,15 @@ async function autoReconnect(reason?: string): Promise<void> {
       if (lastLink === "usb") {
         const ports = await previouslyGrantedPorts();
         const serialPort = ports[0];
-        if (!serialPort) continue;
+        if (!serialPort) {
+          const usb = await previouslyGrantedArmUsb();
+          if (!usb) continue;
+          const baud = rememberedUsb()?.baud ?? (Number(baudSelect.value) || 115200);
+          await connectPort(new FtdiPort(usb, baud), `USB phone reconnected at ${baud} baud`, "usb");
+          await laserOff("reconnect");
+          reconnecting = false;
+          return;
+        }
         const baud = rememberedUsb()?.baud ?? Number(baudSelect.value);
         await connectPort(new WebSerialPort(serialPort, baud), `USB reconnected at ${baud} baud`, "usb");
         await laserOff("reconnect");
@@ -942,12 +1060,34 @@ $("connect").addEventListener("click", () => {
   })();
 });
 
+$("connect-usb-phone").addEventListener("click", () => {
+  void (async () => {
+    if (!webUsbSupported()) {
+      setLink("USB (phone) needs Chrome on Android and a USB-C cable to the arm.");
+      return;
+    }
+    try {
+      const device = await requestArmUsbDevice();
+      const baud = Number(baudSelect.value) || 115200;
+      await connectPort(new FtdiPort(device, baud), `USB phone at ${baud} baud`, "usb");
+    } catch (error) {
+      setLink(error instanceof Error ? error.message : "Could not open the arm over USB");
+    }
+  })();
+});
+
 $("reconnect-usb").addEventListener("click", () => {
   void (async () => {
     try {
       const ports = await previouslyGrantedPorts();
       const serialPort = ports[0];
       if (!serialPort) {
+        const usb = await previouslyGrantedArmUsb();
+        if (usb) {
+          const baud = rememberedUsb()?.baud ?? (Number(baudSelect.value) || 115200);
+          await connectPort(new FtdiPort(usb, baud), `USB phone at ${baud} baud`, "usb");
+          return;
+        }
         setLink("No remembered USB port yet. Connect USB once and allow the port.");
         return;
       }
@@ -964,7 +1104,10 @@ $("mock").addEventListener("click", () => {
   const camera = new URLSearchParams(location.search).get("mockCamera");
   const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
   const noreply = new URLSearchParams(location.search).get("mockLink") === "ble-noreply";
-  void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock");
+  void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock").then(() => {
+    if (noreply) showTimedChip();
+  });
+  if (noreply) showTimedChip();
 });
 
 $("bluetooth").addEventListener("click", () => {
@@ -1060,6 +1203,10 @@ $("ble-diag-copy").addEventListener("click", () => {
   })();
 });
 $("banner-dismiss").addEventListener("click", () => hideBusyBanner());
+$("timed-dismiss").addEventListener("click", () => {
+  localStorage.setItem(timedChipKey(), "1");
+  hideTimedChip();
+});
 $("banner-reconnect").addEventListener("click", () => {
   hideBusyBanner();
   if (lastLink === "usb") $("reconnect-usb").click();
@@ -1070,8 +1217,14 @@ onBleDiagnostics(() => refreshBleDiagnostics());
 $("disconnect").addEventListener("click", () => {
   void (async () => {
     intentionalClose = true;
+    jogEpoch += 1;
+    heldJog.clear();
+    jogReleaseRequested = true;
+    motion.discard();
     streamer.stop();
+    session.dropQueued("disconnect");
     await laserOff("disconnect");
+    appliedJogFeel = null;
     await session.detach();
     linkPhase = "offline";
     reloadCalibration();
@@ -1090,9 +1243,11 @@ async function emergencyStop(): Promise<void> {
   jogReleaseRequested = true;
   jogHoldActive = false;
   jogLoop = null;
+  jogEpoch += 1;
   window.clearTimeout(jogHoldTimer);
+  motion.discard();
   streamer.stop();
-  session.abortWait("Stopped");
+  session.dropQueued("Stopped");
   blePort?.abandonHungWrites();
   watchdog.stop();
   cameraJobRunning = false;
@@ -1325,7 +1480,7 @@ $("run").addEventListener("click", () => {
       if (!ok) return;
       sessionBurnConfirmed = true;
     }
-    await restoreBurnMotion();
+    await withMotion(() => restoreBurnMotion());
     const runCommands = runnableCommands();
     jobStartedAt = Date.now();
     jobSeconds = estimateJobSeconds(runCommands).seconds;
@@ -1338,7 +1493,7 @@ $("run").addEventListener("click", () => {
     } finally {
       motionBusy = false;
       await laserOff("job end");
-      await applyJogMotion();
+      await queueJogMotion();
       updateStopButton();
       $("time-left").textContent = jobStartedAt ? `Last job ran in ${formatDuration((Date.now() - jobStartedAt) / 1000)}` : "";
     }
@@ -1364,9 +1519,19 @@ $("manual").addEventListener("submit", (event) => {
     return;
   }
   input.value = "";
-  void session.command(command, timeoutForCommand(command)).catch((error: unknown) => {
-    logLine(`! ${error instanceof Error ? error.message : "Command failed"}`);
-  });
+  void (async () => {
+    try {
+      await withMotion(async (token) => {
+        assertMotionAlive(token);
+        guardMotionLine(command, true);
+        await session.command(command, timeoutForCommand(command));
+        noteMotionLine(command, true);
+        renderPose();
+      });
+    } catch (error) {
+      logLine(`! ${error instanceof Error ? error.message : "Command failed"}`);
+    }
+  })();
 });
 
 function currentJogFeel(): JogFeel {
@@ -1386,12 +1551,23 @@ async function applyMotionProfile(commands: readonly string[]): Promise<void> {
   }
 }
 
+let appliedJogFeel: JogFeel | null = null;
+
 async function applyJogMotion(): Promise<void> {
-  await applyMotionProfile(jogMotionCommands(currentJogFeel()));
+  const feel = currentJogFeel();
+  if (appliedJogFeel === feel) return;
+  await applyMotionProfile(jogMotionCommands(feel));
+  appliedJogFeel = feel;
+}
+
+async function queueJogMotion(): Promise<void> {
+  await withMotion(() => applyJogMotion());
 }
 
 async function restoreBurnMotion(): Promise<void> {
+  appliedJogFeel = null;
   await applyMotionProfile(BURN_MOTION_COMMANDS);
+  if (session.isOpen) await session.command("G90", INTERACTIVE_TIMEOUT_MS);
 }
 
 const heldJog = new Set<string>();
@@ -1408,9 +1584,13 @@ function jogStepMm(): number {
   return Number.isFinite(step) && step > 0 ? step : 1;
 }
 
-async function sendJogLines(lines: readonly string[], paceNoAck = true): Promise<string[]> {
+async function sendJogLines(lines: readonly string[], paceNoAck = true, token = motionToken): Promise<string[]> {
   const replies: string[] = [];
+  let absolute = true;
   for (const line of lines) {
+    assertMotionAlive(token);
+    if (/^G90\b/i.test(line.trim())) absolute = true;
+    guardMotionLine(line, absolute);
     const timeout = /^M400\b/i.test(line) ? 20000 : INTERACTIVE_TIMEOUT_MS;
     const result = await session.command(line, timeout, { paceNoAck });
     replies.push(...result.lines);
@@ -1437,8 +1617,9 @@ function resetJogState(message: string): void {
   jogLoop = null;
   motionBusy = false;
   if (activeKind === "jog") activeKind = null;
-  session.abortWait("Jog reset");
+  session.dropQueued("Jog reset");
   blePort?.abandonHungWrites();
+  motion.discard();
   delete document.documentElement.dataset.fault;
   setJogStatus(message);
   updateStopButton();
@@ -1460,6 +1641,7 @@ async function finishJog(message: string, epoch = jogEpoch): Promise<void> {
     setJogStatus(message);
   } catch (error) {
     if (epoch !== jogEpoch) return;
+    if (error instanceof MotionDiscarded || (error instanceof Error && /discarded/i.test(error.message))) return;
     const lines = error instanceof CommandError ? error.lines : [];
     setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`);
     showArmFailure(error, "Jog failed");
@@ -1478,33 +1660,47 @@ async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> 
   const distance = jogStepMm();
   const epoch = jogEpoch;
   if (!jogVectorLength(vector)) return;
-  activeKind = "jog";
-  if (!jogTargetReachable(currentPose, vector, distance)) {
-    setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
-    if (activeKind === "jog") activeKind = null;
+  if (streamer.currentStatus === "running" || cameraJobRunning) {
+    setJogStatus("Stop the job before jogging.");
     return;
   }
-  motionBusy = true;
-  noteJogProgress();
-  updateStopButton();
-  setJogStatus("Sending jog…");
   try {
-    await applyJogMotion();
-    if (epoch !== jogEpoch) return;
-    const lines = await sendJogLines(jogTapCommands(vector, distance, currentJogFeel(), currentPose, session.repliesExpected));
-    if (epoch !== jogEpoch) return;
-    noteJogProgress();
-    currentPose = nextJogPose(currentPose, vector, distance);
-    if (session.repliesExpected) {
-      const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
-      if (pose.pose) currentPose = pose.pose;
-    }
-    poseEstimated = !session.repliesExpected;
-    renderPose();
-    updatePill();
-    hideBusyBanner();
-    setJogStatus(session.repliesExpected ? `Jog reply: ${replyText(lines, "ok")}` : "Jog sent. Bluetooth is in timed mode, so the arm does not reply.");
+    await withMotion(async (token) => {
+      if (epoch !== jogEpoch) return;
+      assertMotionAlive(token);
+      // Reach is checked from the pose left by the previous queued move, not from the pose at tap time.
+      if (!jogTargetReachable(currentPose, vector, distance)) {
+        setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
+        return;
+      }
+      activeKind = "jog";
+      motionBusy = true;
+      noteJogProgress();
+      updateStopButton();
+      setJogStatus("Sending jog…");
+      await applyJogMotion();
+      if (epoch !== jogEpoch) return;
+      assertMotionAlive(token);
+      if (!jogTargetReachable(currentPose, vector, distance)) {
+        setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
+        return;
+      }
+      const lines = await sendJogLines(jogTapCommands(vector, distance, currentJogFeel(), currentPose, session.repliesExpected), true, token);
+      if (epoch !== jogEpoch) return;
+      noteJogProgress();
+      currentPose = nextJogPose(currentPose, vector, distance);
+      if (session.repliesExpected) {
+        const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
+        if (pose.pose) currentPose = pose.pose;
+      }
+      poseEstimated = !session.repliesExpected;
+      renderPose();
+      updatePill();
+      hideBusyBanner();
+      setJogStatus(session.repliesExpected ? `Jog reply: ${replyText(lines, "ok")}` : "Jog sent. Bluetooth is in timed mode, so the arm does not reply.");
+    });
   } catch (error) {
+    if (error instanceof MotionDiscarded || (error instanceof Error && /discarded/i.test(error.message))) return;
     if (epoch !== jogEpoch) return;
     const lines = error instanceof CommandError ? error.lines : [];
     setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`);
@@ -1529,32 +1725,39 @@ async function runJogHold(): Promise<void> {
   const epoch = jogEpoch;
   const ends: number[] = [];
   try {
-    await applyJogMotion();
-    await sendJogLines(jogHoldStartCommands(), false);
-    while (epoch === jogEpoch && !jogReleaseRequested && heldJog.size > 0) {
-      const vector = combineJogSpecs([...heldJog]);
-      if (!jogVectorLength(vector)) break;
-      const feel = currentJogFeel();
-      const distance = jogHoldSegmentMm(feel, jogStepMm());
-      if (!jogTargetReachable(currentPose, vector, distance)) {
-        setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
-        break;
+    await withMotion(async (token) => {
+      await applyJogMotion();
+      await sendJogLines(jogHoldStartCommands(), false, token);
+      while (epoch === jogEpoch && motion.alive(token) && !jogReleaseRequested && heldJog.size > 0) {
+        const vector = combineJogSpecs([...heldJog]);
+        if (!jogVectorLength(vector)) break;
+        const feel = currentJogFeel();
+        const distance = jogHoldSegmentMm(feel, jogStepMm());
+        if (!jogTargetReachable(currentPose, vector, distance)) {
+          setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
+          break;
+        }
+        const depth = lookaheadDepth(lastLink === "ble" || !session.repliesExpected ? "ble" : lastLink);
+        while (epoch === jogEpoch && !jogReleaseRequested && ends.filter((end) => end > Date.now()).length >= depth) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        if (epoch !== jogEpoch || !motion.alive(token) || jogReleaseRequested || heldJog.size === 0) break;
+        const speed = jogSpeedMmS(feel, currentPose, vector);
+        assertMotionAlive(token);
+        const move = jogMoveCommand(currentPose, vector, distance, commandedFeed(speed));
+        guardMotionLine(move, true);
+        await session.command(move, INTERACTIVE_TIMEOUT_MS, { paceNoAck: false });
+        currentPose = nextJogPose(currentPose, vector, distance);
+        ends.push(Date.now() + jogSegmentMs(distance, speed));
+        noteJogProgress();
+        poseEstimated = !session.repliesExpected;
+        renderPose();
       }
-      const depth = lookaheadDepth(lastLink === "ble" || !session.repliesExpected ? "ble" : lastLink);
-      while (epoch === jogEpoch && !jogReleaseRequested && ends.filter((end) => end > Date.now()).length >= depth) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      if (epoch !== jogEpoch || jogReleaseRequested || heldJog.size === 0) break;
-      const speed = jogSpeedMmS(feel, currentPose, vector);
-      await session.command(jogMoveCommand(vector, distance, commandedFeed(speed)), INTERACTIVE_TIMEOUT_MS, { paceNoAck: false });
-      currentPose = nextJogPose(currentPose, vector, distance);
-      ends.push(Date.now() + jogSegmentMs(distance, speed));
-      noteJogProgress();
-      poseEstimated = !session.repliesExpected;
-      renderPose();
-    }
+    });
   } catch (error) {
-    if (epoch === jogEpoch) {
+    if (error instanceof MotionDiscarded || (error instanceof Error && /discarded/i.test(error.message))) {
+      // Stop or Home discarded the rest of this hold.
+    } else if (epoch === jogEpoch) {
       setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}`);
       showArmFailure(error, "Jog failed");
     }
@@ -1572,6 +1775,8 @@ function beginJogHoldWatch(): void {
   }, JOG_HOLD_MS);
 }
 
+const jogGesture = new Set<string>();
+
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]")) {
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
@@ -1584,7 +1789,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     } catch {
       /* Some browsers reject capture. Jog still starts. */
     }
-    heldJog.add(button.dataset.jog ?? "");
+    const spec = button.dataset.jog ?? "";
+    heldJog.add(spec);
+    jogGesture.add(spec);
     noteJogProgress();
     if (!jogHoldActive && !jogLoop) beginJogHoldWatch();
     else if (jogLoop && !jogHoldActive) {
@@ -1598,11 +1805,13 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
     if (heldJog.size > 0) return;
     window.clearTimeout(jogHoldTimer);
+    const specs = [...jogGesture];
+    jogGesture.clear();
     if (jogHoldActive || jogLoop) {
       jogReleaseRequested = true;
       return;
     }
-    void runJogTap(combineJogSpecs([spec]));
+    void runJogTap(combineJogSpecs(specs.length ? specs : [spec]));
   };
   button.addEventListener("pointerup", release);
   button.addEventListener("pointercancel", release);
@@ -1622,28 +1831,33 @@ window.setInterval(() => {
 
 $("jog-feel").addEventListener("change", () => {
   localStorage.setItem("huenit-jog-feel", currentJogFeel());
-  if (session.isOpen) void applyJogMotion();
+  if (session.isOpen) void queueJogMotion();
 });
 if (localStorage.getItem("huenit-jog-feel") === "normal") $<HTMLSelectElement>("jog-feel").value = "normal";
 
 $("home").addEventListener("click", () => {
-  if (session.isOpen) void sendLines(homeCommands());
-});
-
-$("park").addEventListener("click", () => {
   void (async () => {
     if (!session.isOpen) {
-      setJogStatus("Connect the arm before parking.");
+      setJogStatus("Connect the arm before Home.");
       return;
     }
-    if (!localStorage.getItem("huenit-park-asked")) {
-      const ok = await confirmAction("Park moves the arm to a safe mid-reach pose, X0 Y220 Z30. It does not home or look for limit switches. Continue?");
-      if (!ok) return;
-      localStorage.setItem("huenit-park-asked", "1");
-    }
     try {
-      await sendLines(parkCommands(session.repliesExpected));
-      currentPose = { ...PARK_POSE };
+      const loop = jogLoop;
+      jogEpoch += 1;
+      heldJog.clear();
+      jogGesture.clear();
+      jogReleaseRequested = true;
+      jogHoldActive = false;
+      window.clearTimeout(jogHoldTimer);
+      jogLoop = null;
+      motion.discard();
+      streamer.stop();
+      session.dropQueued("Home");
+      blePort?.abandonHungWrites();
+      if (loop) await loop.catch(() => undefined);
+      await motion.whenIdle();
+      await sendLines(homeCommands(currentPose, session.repliesExpected), undefined, false);
+      currentPose = { ...HOME_SAFE_POSE, z: Math.max(currentPose.z, HOME_SAFE_POSE.z) };
       poseEstimated = !session.repliesExpected;
       if (session.repliesExpected) {
         const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
@@ -1654,15 +1868,15 @@ $("park").addEventListener("click", () => {
         }
       }
       renderPose();
-      setJogStatus("Parked at the safe mid-reach pose.");
+      setJogStatus("Home raised Z, then moved to X0 Y180.");
     } catch (error) {
-      setJogStatus(`Park failed: ${error instanceof Error ? error.message : "no reply"}`);
+      setJogStatus(`Home failed: ${error instanceof Error ? error.message : "no reply"}`);
     }
   })();
 });
 
 $("reset-estimate").addEventListener("click", () => {
-  const pose = lastConfirmedPose ?? PARK_POSE;
+  const pose = lastConfirmedPose ?? HOME_SAFE_POSE;
   currentPose = { ...pose };
   session.notePose(currentPose);
   poseEstimated = true;
@@ -1670,6 +1884,104 @@ $("reset-estimate").addEventListener("click", () => {
   updatePill();
   setJogStatus(`Position estimate reset to X${pose.x.toFixed(1)} Y${pose.y.toFixed(1)} Z${pose.z.toFixed(1)}. The arm was not moved.`);
 });
+function limitsDeviceKey(): string {
+  return rememberedBleDevice()?.id || lastLink || "local";
+}
+
+let taughtDraft: { z: number; inner?: number; outer?: number } | null = null;
+
+function applyTaughtLimits(): void {
+  const bands = loadTaughtLimits(limitsDeviceKey());
+  setTaughtBands(bands);
+  const status = document.getElementById("teach-status");
+  if (!status) return;
+  if (!bands.length) {
+    status.textContent = "Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.";
+    return;
+  }
+  status.textContent = `Using taught limits at ${bands.map((band) => `Z${band.z.toFixed(0)} ${band.inner.toFixed(0)}–${band.outer.toFixed(0)} mm`).join(", ")}.`;
+}
+
+function teachDraftKey(): string {
+  return `huenit-taught-draft:${limitsDeviceKey()}`;
+}
+
+function loadTeachDraft(): { z: number; inner?: number; outer?: number } | null {
+  try {
+    const raw = localStorage.getItem(teachDraftKey());
+    return raw ? JSON.parse(raw) as { z: number; inner?: number; outer?: number } : null;
+  } catch {
+    return null;
+  }
+}
+
+function teachLimit(which: "inner" | "outer"): void {
+  const radius = Math.hypot(currentPose.x, currentPose.y);
+  const z = currentPose.z;
+  const draft = loadTeachDraft();
+  taughtDraft = draft && Math.abs(draft.z - z) <= 0.5 ? draft : { z };
+  taughtDraft[which] = radius;
+  localStorage.setItem(teachDraftKey(), JSON.stringify(taughtDraft));
+  if (taughtDraft.inner && taughtDraft.outer && taughtDraft.outer > taughtDraft.inner) {
+    const next = upsertTaughtBand(loadTaughtLimits(limitsDeviceKey()), {
+      z: taughtDraft.z,
+      inner: taughtDraft.inner,
+      outer: taughtDraft.outer,
+    });
+    saveTaughtLimits(limitsDeviceKey(), next);
+    localStorage.removeItem(teachDraftKey());
+    taughtDraft = null;
+    applyTaughtLimits();
+    renderPose();
+    setJogStatus(`Saved taught limits at Z${z.toFixed(1)}.`);
+    return;
+  }
+  setJogStatus(`Saved ${which} radius ${radius.toFixed(1)} mm at Z${z.toFixed(1)}. Teach the other limit at this height.`);
+}
+
+$("teach-inner").addEventListener("click", () => teachLimit("inner"));
+$("teach-outer").addEventListener("click", () => teachLimit("outer"));
+$("teach-clear").addEventListener("click", () => {
+  saveTaughtLimits(limitsDeviceKey(), []);
+  localStorage.removeItem(teachDraftKey());
+  taughtDraft = null;
+  applyTaughtLimits();
+  renderPose();
+  setJogStatus("Taught limits cleared. The arm model is in use again.");
+});
+applyTaughtLimits();
+
+$("connect-camera-usb").addEventListener("click", () => {
+  void (async () => {
+    if (!webUsbSupported()) {
+      setLink("Camera USB on a phone needs Chrome on Android.");
+      return;
+    }
+    try {
+      await cameraLink?.close();
+      const link = new CameraUsbLink();
+      const label = await link.connect();
+      cameraLink = link;
+      setLink(label);
+      $("camera-status").textContent = `${label}. Waiting for a picture. If none arrives, hold the camera button so the stock script starts streaming.`;
+      const started = Date.now();
+      const timer = window.setInterval(() => {
+        const frame = cameraLink?.latestFrame();
+        if (frame) {
+          window.clearInterval(timer);
+          void showJpeg(frame);
+          $("camera-status").textContent = `Picture received from ${label}.`;
+        } else if (Date.now() - started > 6000) {
+          window.clearInterval(timer);
+          $("camera-status").textContent = `${label} is open, but no picture arrived. Hold the camera button and try again.`;
+        }
+      }, 200);
+    } catch (error) {
+      setLink(error instanceof Error ? error.message : "Could not open the camera USB port");
+    }
+  })();
+});
+
 $("motors-off").addEventListener("click", () => {
   if (session.isOpen) void session.command(CMD_MOTORS_OFF, 5000);
 });
@@ -1877,7 +2189,8 @@ function showTab(name: string, flow = ""): void {
   if (name === "preview") {
     ensureScene();
     scene?.resize();
-    scene?.setEnvelopeZ(num("work-z") || 0);
+    scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
+    updateReachCaption();
     scene?.render();
   }
   if (name === "jobs") void renderJobs();
@@ -2475,8 +2788,9 @@ $("use-phone-camera").addEventListener("click", () => {
 $("cam-serial").addEventListener("click", () => {
   void (async () => {
     try {
-      cameraLink = new CameraSerialLink();
-      await cameraLink.connect(num("cam-baud"));
+      const serialCamera = new CameraSerialLink();
+      cameraLink = serialCamera;
+      await serialCamera.connect(num("cam-baud"));
       $("camera-status").textContent = "Advanced camera serial is open. Waiting for a JPEG frame.";
       const started = Date.now();
       const timer = window.setInterval(() => {
@@ -3017,6 +3331,7 @@ $("run-checks").addEventListener("click", () => {
       lines.push(text);
       $("check-out").textContent = lines.join("\n");
     };
+    await motion.whenIdle();
     add(`Serial: ${serialSupported() ? "available" : "not in this browser"}`);
     add(`Bluetooth: ${bluetoothSupported() ? "available" : "not in this browser"}`);
     add("G28: blocked in the app, including the console");
@@ -3578,11 +3893,14 @@ async function runCameraJob(): Promise<void> {
   streamTotal = lines.length;
   updateStopButton();
   try {
-    for (const line of lines) {
-      if (!cameraJobRunning) break;
-      await session.command(line, 4000);
-      streamSent += 1;
-    }
+    await withMotion(async (token) => {
+      for (const line of lines) {
+        if (!cameraJobRunning) break;
+        assertMotionAlive(token);
+        await session.command(line, 4000);
+        streamSent += 1;
+      }
+    });
     if (cameraJobRunning) {
       $("progress-text").textContent = "Camera job uploaded. The camera finds the workpiece and streams the job. Stop turns the laser off on the arm and cancels the camera job.";
     }
@@ -3618,7 +3936,7 @@ async function runBurn(): Promise<void> {
       needUser("One-time pointer calibration on the reference mat. Pulse from zero, stop at the first clearly visible dot. A strip of masking tape or paper on the mat corner is safer than bare PVC.", "pointer");
       return;
     }
-    await restoreBurnMotion();
+    await withMotion(() => restoreBurnMotion());
     await runCameraJob();
     await applyJogMotion();
     return;
@@ -3730,7 +4048,19 @@ function wireSimpleFlow(): void {
   $("reg-redo").addEventListener("click", () => startRegistration());
   const nudge = (dx: number, dy: number) => {
     if (!session.isOpen) return;
-    void sendLines(["G91", `G1 X${dx} Y${dy} F${commandedFeed(12)}`, "M400", "G90", CMD_QUERY_POSE_ALT]);
+    void withMotion(async (token) => {
+      const next = { x: currentPose.x + dx, y: currentPose.y + dy, z: currentPose.z };
+      if (!poseReachable(next)) {
+        $("reg-status").textContent = "That nudge would leave the reachable sector.";
+        return;
+      }
+      await sendLinesNow(["G90", `G1 X${next.x.toFixed(3)} Y${next.y.toFixed(3)} Z${next.z.toFixed(3)} F${commandedFeed(12)}`, "M400", CMD_QUERY_POSE_ALT], undefined, token);
+      currentPose = next;
+      renderPose();
+    }).catch((error: unknown) => {
+      if (error instanceof MotionDiscarded) return;
+      $("reg-status").textContent = error instanceof Error ? error.message : "Nudge failed";
+    });
   };
   $("nudge-x-").addEventListener("click", () => nudge(-0.5, 0));
   $("nudge-x+").addEventListener("click", () => nudge(0.5, 0));
@@ -3950,7 +4280,7 @@ async function frameThenBurn(): Promise<void> {
     return;
   }
   if (!(await confirmPointer())) return;
-  await restoreBurnMotion();
+  await withMotion(() => restoreBurnMotion());
   const text = frameGcode(corners, { z: num("work-z"), feed: 1800, minimalPower: false, power: 0, scale: currentScale(), pointerS });
   $("progress-text").textContent = "Pointer frame…";
   motionBusy = true;
@@ -4393,6 +4723,7 @@ async function runGuardedStream(
   kind: InterruptKind,
 ): Promise<void> {
   rememberStream(commands);
+  streamAbsolute = true;
   activeKind = kind;
   streamSent = 0;
   streamTotal = commands.length;
@@ -4400,7 +4731,7 @@ async function runGuardedStream(
   rememberStream(commands);
   syncWakeLock();
   try {
-    await streamer.run(commands, options);
+    await withMotion(() => streamer.run(commands, options));
   } finally {
     if (activeKind === kind) activeKind = null;
     syncWakeLock();
@@ -4561,8 +4892,16 @@ function wireJobGuard(): void {
       motionBusy = true;
       updateStopButton();
       try {
-        await session.command("M1601 S0", 3000);
-        await session.command(`G0 X${plan.x.toFixed(2)} Y${plan.y.toFixed(2)} Z${plan.z.toFixed(2)} F1800`, 8000);
+        await withMotion(async (token) => {
+          assertMotionAlive(token);
+          await session.command("M1601 S0", 3000);
+          const resume = `G0 X${plan.x.toFixed(2)} Y${plan.y.toFixed(2)} Z${plan.z.toFixed(2)} F1800`;
+          guardMotionLine("G90", true);
+          guardMotionLine(resume, true);
+          await session.command("G90", 3000);
+          await session.command(resume, 8000);
+          noteMotionLine(resume, true);
+        });
         await runGuardedStream(streamedCommands.slice(plan.startIndex), { waitForMotion: true }, record?.kind === "frame" ? "frame" : "burn");
       } catch (error) {
         $("progress-text").textContent = error instanceof Error ? error.message : "Resume failed";

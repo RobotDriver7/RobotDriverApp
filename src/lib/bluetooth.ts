@@ -368,15 +368,27 @@ export class BluetoothSerialPort implements BytePort {
    * M115 asks for a reply without moving the arm.
    */
   async probeForReplies(): Promise<boolean> {
-    logBle("probe: official sequence, write with response, LF, M115; no M1711");
+    logBle("probe: official sequence, write with response, LF; no M1711");
     this.lineEnding = "\n";
-    await this.write(new TextEncoder().encode("M115\n"));
-    await sleep(500);
-    if (this.notificationCount > 0) {
-      logBle(`probe: ${this.notificationCount} notification(s) after M115 LF`);
-      return true;
+    const writeSize = (this.writeChar as BleCharacteristic & { maxWriteWithoutResponseSize?: number } | null)
+      ?.maxWriteWithoutResponseSize;
+    logBle(
+      writeSize
+        ? `probe: browser reports max write-without-response ${writeSize} bytes; Web Bluetooth cannot request MTU`
+        : "probe: browser does not expose negotiated MTU; Chrome Android still requests a larger MTU on its own",
+    );
+    logBle(
+      `probe: notify props ${this.notifyChar ? propsOf(this.notifyChar) : "missing"}; CCCD is notifications, same as the official app`,
+    );
+    for (const command of ["M115", "M1008 A3", "M1008 A2", "M1114"]) {
+      const before = this.notificationCount;
+      await this.write(new TextEncoder().encode(`${command}\n`));
+      await sleep(500);
+      const gained = this.notificationCount - before;
+      logBle(`probe: ${command} -> ${gained} notification(s)`);
+      if (this.notificationCount > 0) return true;
     }
-    logBle("probe: no notifications after M115");
+    logBle("probe: no notifications after M115, M1008 A3, M1008 A2, or M1114");
     return false;
   }
 
@@ -524,30 +536,27 @@ export class BluetoothSerialPort implements BytePort {
   private async writeNow(data: Uint8Array): Promise<void> {
     if (this.intentional) throw new Error("Bluetooth is not connected.");
     if (!this.gattConnected() || !this.writeChar) {
-      logBle("write saw gatt disconnected; reconnecting before send");
+      logBle("write saw gatt disconnected; reconnecting without replaying the old move");
       this.handleDrop("write found GATT disconnected");
       await this.recover();
+      throw new Error("Bluetooth disconnected");
     }
-    if (!this.writeChar || !this.gattConnected()) throw new Error("Bluetooth disconnected");
     try {
       await this.writeChunks(data);
     } catch (error) {
       const timedOut = error instanceof Error && /timed out/i.test(error.message);
       if (timedOut && this.gattConnected()) {
-        logBle("write timed out; reconnecting to free the Bluetooth queue");
+        logBle("write timed out; reconnecting without replaying the old move");
         this.abandonHungWrites();
         this.handleDrop("Bluetooth write timed out");
         await this.recover();
-        if (!this.writeChar || !this.gattConnected()) throw new Error("Bluetooth disconnected");
-        await this.writeChunks(data);
-        return;
+        throw error instanceof Error ? error : new Error("Bluetooth write timed out");
       }
       if (!isBleDisconnectError(error) && this.gattConnected()) throw error;
-      logBle(`write failed: ${error instanceof Error ? error.message : "unknown"}; reconnecting and resending`);
+      logBle(`write failed: ${error instanceof Error ? error.message : "unknown"}; reconnecting without replaying the old move`);
       this.handleDrop("write failed because GATT disconnected");
       await this.recover();
-      if (!this.writeChar || !this.gattConnected()) throw new Error("Bluetooth disconnected");
-      await this.writeChunks(data);
+      throw error instanceof Error ? error : new Error("Bluetooth disconnected");
     }
   }
 

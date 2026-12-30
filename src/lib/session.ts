@@ -56,6 +56,8 @@ export class GcodeSession {
   private noAck = false;
   private rxBytes = 0;
   private absolute = true;
+  private commandEpoch = 0;
+  private paceCancel: (() => void) | null = null;
   private lastFeed = 2400;
   private poseHint: Pose = { ...HOME_POSE };
   private jpegWait: {
@@ -134,7 +136,11 @@ export class GcodeSession {
 
   /** Queue a command and wait until the arm answers with ok, an error, or a timeout. */
   command(line: string, timeoutMs: number, options: { paceNoAck?: boolean } = {}): Promise<CommandResult> {
-    const run = this.chain.then(() => this.sendAndWait(line, timeoutMs, options.paceNoAck !== false));
+    const epoch = this.commandEpoch;
+    const run = this.chain.then(() => {
+      if (epoch !== this.commandEpoch) throw new CommandError("Command discarded");
+      return this.sendAndWait(line, timeoutMs, options.paceNoAck !== false, epoch);
+    });
     this.chain = run.then(
       () => undefined,
       () => undefined,
@@ -142,8 +148,16 @@ export class GcodeSession {
     return run;
   }
 
+  /** Drop commands that are queued but not yet sent. Stop and a dropped link use this. */
+  dropQueued(reason = "Command discarded"): void {
+    this.commandEpoch += 1;
+    this.abortWait(reason);
+  }
+
   /** Stop waiting for the current acknowledgment. The caller may then send a halt command. */
   abortWait(reason = "Stopped"): void {
+    this.paceCancel?.();
+    this.paceCancel = null;
     this.rejectPending(new CommandError(reason));
     this.finishJpeg(null);
   }
@@ -171,7 +185,7 @@ export class GcodeSession {
     });
   }
 
-  private async sendAndWait(line: string, timeoutMs: number, paceNoAck = true): Promise<CommandResult> {
+  private async sendAndWait(line: string, timeoutMs: number, paceNoAck = true, epoch = this.commandEpoch): Promise<CommandResult> {
     const port = this.port;
     if (!port || this.closed) throw new CommandError("Not connected");
     const command = line.trim();
@@ -202,7 +216,18 @@ export class GcodeSession {
       }
       if (paceNoAck) {
         const pace = noAckPaceMs(command, this.poseHint, this.lastFeed, this.absolute);
-        await new Promise((resolve) => setTimeout(resolve, pace));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            this.paceCancel = null;
+            resolve();
+          }, pace);
+          this.paceCancel = () => {
+            clearTimeout(timer);
+            this.paceCancel = null;
+            resolve();
+          };
+        });
+        if (epoch !== this.commandEpoch) throw new CommandError("Command discarded");
       }
       this.poseHint = applyMotionPose(command, this.poseHint, this.absolute);
       return { ok: true, lines: [], pose: this.poseHint };

@@ -49,6 +49,6 @@ describe("HUENIT work envelope", () => {
       { x: 140, y: 20, z: 0 },
     ]);
     expect(hit).not.toBeNull();
-    expect(Math.hypot(hit!.x, hit!.y)).toBeLessThan(123);
+    expect(Math.hypot(hit!.x, hit!.y)).toBeLessThan(130);
   });
 });

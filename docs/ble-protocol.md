@@ -52,7 +52,7 @@ The app does not wait for `ok` before the next jog. It updates the displayed pos
 Plain G-code lines, LF terminated:
 
 - Move: `G0 X{x} Y{y} Z{z} F{feed}` with one decimal on each axis
-- Home: `M1008 A5`. This moves the arm. This app still homes with `G0 X0 Y180 Z0` and never sends `G28`.
+- Home: `M1008 A5`. This moves the arm. This app homes by raising Z, then `G1 X0 Y180` with Z at least 30 mm, and never sends `G28`.
 - Motors off: `M84`
 - Reset: `M999`, wait 500 ms, `M17`, wait 200 ms, then the position sync above
 - Motor restore also uses `M17`, `M1008 A1`, `G90`
@@ -64,6 +64,22 @@ The Android app has no `M1601`, no `M118`, and no camera command. It does not ta
 ## Replies
 
 The official app expects notifications. It logs each completed line and parses position and angle reports from those lines. A missing reply does not block the next send, but live XYZ in the official app depends on those notifications.
+
+Jeff's Android log on the latest live build showed zero notifications for the whole session, including the `M115` probe, jogs, and Home, even with write-with-response and the official connect order. Writes succeeded and the arm moved. Later the link dropped with `gattserverdisconnected` and reconnected.
+
+What the official app actually does:
+
+- It enables notifications with `setCharacteristicNotification` and a CCCD write of `ENABLE_NOTIFICATION_VALUE`. It does not use indications.
+- After connect it waits 600 ms, requests MTU 247, then discovers services.
+- `_syncRobotPosition` sends `M1008 A7`, waits 100 ms, sends `M1114`, waits 100 ms, then `M1008 A3`. It parses `X: … Y: … Z: …` and `angleRot` / `angleLeft` / `angleRight` from notifications.
+- `M4100` is sent as a command. The app does not wait for `ok`. `sendCommand` returns when the GATT write is accepted.
+- Marlin `ok` is not a special Bluetooth packet. If the firmware writes a reply to the Nordic UART TX characteristic, it arrives as a notification. A short `ok` or `X:` line fits even at the default 23-byte MTU, so a missing MTU 247 does not explain zero notifications.
+
+Chrome on Android has requested a larger ATT MTU by itself since Chrome 98. Web Bluetooth still cannot request or read that MTU. This app logs `maxWriteWithoutResponseSize` when the browser exposes it.
+
+Firmware 2.1.0 contains the Nordic UART UUIDs, NimBLE notify support, and `Bluetooth not enabled. Use M1711 first.` It does not contain `M118` or a serial-port select command. The official app never sends `M1711`, and Jeff's arm already accepts Bluetooth writes without it. This app does not send `M1711` automatically.
+
+The connection probe now sends `M115`, then `M1008 A3`, then `M1008 A2`, then `M1114`, waits for notifications after each, and logs the count. If none arrive, the app stays in timed mode. `M1008 A7` is not probed, because its motion effect is not confirmed.
 
 Firmware receive is still line based: a Bluetooth line longer than 94 characters is dropped, a full receive buffer drops a line, and a busy link drops a command.
 
@@ -88,7 +104,7 @@ This app follows the official sequence as far as the browser allows:
 5. Write each command as one LF-terminated line, with response.
 6. Keep at least 150 ms between Bluetooth writes.
 7. If a notification arrives, use acknowledged mode and allow reply-dependent tools.
-8. If no notification arrives, keep timed streaming and report: Commands reach the arm, but it doesn't send replies over Bluetooth. Streaming works in timed mode; use USB for position reads and camera.
+8. If no notification arrives, keep timed streaming and show the one-line status Bluetooth: timed mode. Position reads stay on USB, including USB (phone).
 
 Web Bluetooth cannot request MTU 247, and the page cannot read the negotiated MTU. The official app relies on that MTU so one write carries the whole line. If the browser rejects a whole-line write, this app falls back to 20-byte chunks. A line that the firmware would accept still has to arrive as one assembled line, so chunking is safe only when the peripheral reassembles the writes. That reassembly is what the earlier HUENIT_94E1 test already showed: chunked writes moved the arm.
 

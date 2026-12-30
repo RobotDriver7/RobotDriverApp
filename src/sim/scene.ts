@@ -143,19 +143,19 @@ export class ArmScene {
     this.clampView();
   }
 
-  setEnvelopeZ(z: number): void {
-    if (Math.abs(z - this.envelopeZ) < 0.05) return;
+  setEnvelopeZ(z: number, burnZ = z): void {
+    if (Math.abs(z - this.envelopeZ) < 0.05 && Math.abs(burnZ - this.burnEnvelopeZ) < 0.05) return;
     this.envelopeZ = z;
+    this.burnEnvelopeZ = burnZ;
     this.clearGroup(this.envelopeGroup);
     const samples = sampleEnvelope(z, 3);
     if (samples.length < 2) return;
-
     const shade = new THREE.Mesh(
       new THREE.CircleGeometry(450, 64),
       new THREE.MeshBasicMaterial({
         color: this.dark ? 0x3a1512 : 0x8d3b32,
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.28,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -163,15 +163,30 @@ export class ArmScene {
     shade.rotation.x = -Math.PI / 2;
     shade.position.y = 0.15;
     this.envelopeGroup.add(shade);
+    this.drawSlice(samples, z, 0xff7a33, 0.42);
+    if (Math.abs(burnZ - z) > 0.5) {
+      const burn = sampleEnvelope(burnZ, 3);
+      if (burn.length > 1) this.drawSlice(burn, burnZ, 0x8fd4a8, 0.22);
+    }
+  }
 
+  private burnEnvelopeZ = Number.NaN;
+
+  private drawSlice(
+    samples: ReturnType<typeof sampleEnvelope>,
+    z: number,
+    color: number,
+    opacity: number,
+  ): void {
+    const height = Math.max(0.4, z);
     const positions: number[] = [];
     const indices: number[] = [];
     samples.forEach((sample, index) => {
       const rad = (sample.azimuthDeg * Math.PI) / 180;
       const sx = Math.sin(rad);
       const sy = Math.cos(rad);
-      positions.push(sample.inner * sx, 0.35, sample.inner * sy);
-      positions.push(sample.outer * sx, 0.35, sample.outer * sy);
+      positions.push(sample.inner * sx, height, sample.inner * sy);
+      positions.push(sample.outer * sx, height, sample.outer * sy);
       if (index > 0) {
         const a = (index - 1) * 2;
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -184,9 +199,9 @@ export class ArmScene {
     const sector = new THREE.Mesh(
       geometry,
       new THREE.MeshBasicMaterial({
-        color: 0xff7a33,
+        color,
         transparent: true,
-        opacity: 0.42,
+        opacity,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -196,17 +211,17 @@ export class ArmScene {
     const outline: THREE.Vector3[] = [];
     for (const sample of samples) {
       const rad = (sample.azimuthDeg * Math.PI) / 180;
-      outline.push(new THREE.Vector3(sample.outer * Math.sin(rad), 0.5, sample.outer * Math.cos(rad)));
+      outline.push(new THREE.Vector3(sample.outer * Math.sin(rad), height + 0.2, sample.outer * Math.cos(rad)));
     }
     for (let i = samples.length - 1; i >= 0; i--) {
       const sample = samples[i]!;
       const rad = (sample.azimuthDeg * Math.PI) / 180;
-      outline.push(new THREE.Vector3(sample.inner * Math.sin(rad), 0.5, sample.inner * Math.cos(rad)));
+      outline.push(new THREE.Vector3(sample.inner * Math.sin(rad), height + 0.2, sample.inner * Math.cos(rad)));
     }
     if (outline[0]) outline.push(outline[0].clone());
     const line = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(outline),
-      new THREE.LineBasicMaterial({ color: 0xffb086 }),
+      new THREE.LineBasicMaterial({ color }),
     );
     this.envelopeGroup.add(line);
   }

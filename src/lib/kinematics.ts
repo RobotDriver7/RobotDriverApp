@@ -1,17 +1,20 @@
 import type { Pose } from "./protocol";
 
 /**
- * Visual model only. HUENIT does not publish link lengths.
- * Proportions are fitted so the official home pose (X0 Y180 Z0) and the
- * official checkXYZ envelope (about 123–377 mm at Z 0, rear limit 0.98) are reachable.
- * The firmware maps Cartesian G-code to joints internally.
+ * Planar model fitted to firmware joint readouts by the community control-center
+ * kinematics (RMS 0.05 mm). Joint limits are not published, so the reachable
+ * sector still comes from the official checkXYZ, not from these lengths alone.
+ *
+ * r = 81.78 + 149.94*cos(B) + 150.09*cos(C - 90)
+ * z = 0.16 + 149.94*sin(B) + 150.09*sin(C - 90)
  */
 export const ARM_MODEL = {
   shoulderHeight: 100,
-  shoulderRadial: 30,
-  upper: 180,
-  forearm: 190,
+  shoulderRadial: 81.779,
+  upper: 149.939,
+  forearm: 150.091,
   toolDrop: 42,
+  z0: 0.162,
 } as const;
 
 export interface JointPose {
@@ -25,9 +28,8 @@ export interface JointPose {
 export function inverseKinematics(pose: Pose): JointPose {
   const yaw = Math.atan2(pose.x, pose.y);
   const radial = Math.hypot(pose.x, pose.y);
-  const wristZ = pose.z + ARM_MODEL.toolDrop;
   const dx = radial - ARM_MODEL.shoulderRadial;
-  const dz = wristZ - ARM_MODEL.shoulderHeight;
+  const dz = pose.z - ARM_MODEL.z0;
   const dist = Math.hypot(dx, dz);
   const maxReach = ARM_MODEL.upper + ARM_MODEL.forearm - 0.5;
   const minReach = Math.abs(ARM_MODEL.upper - ARM_MODEL.forearm) + 0.5;
@@ -47,18 +49,17 @@ export function inverseKinematics(pose: Pose): JointPose {
   const cosShoulder =
     (ARM_MODEL.upper * ARM_MODEL.upper + reach * reach - ARM_MODEL.forearm * ARM_MODEL.forearm) /
     (2 * ARM_MODEL.upper * reach);
-  const shoulder =
-    Math.atan2(tz, tx) + Math.acos(Math.min(1, Math.max(-1, cosShoulder)));
+  const shoulder = Math.atan2(tz, tx) + Math.acos(Math.min(1, Math.max(-1, cosShoulder)));
 
   return {
     yaw,
     shoulder,
     elbow,
     reachable,
-    wrist: { x: pose.x, y: pose.y, z: wristZ },
+    wrist: { x: pose.x, y: pose.y, z: pose.z },
   };
 }
 
 export function homeReachable(): boolean {
-  return inverseKinematics({ x: 0, y: 180, z: 0 }).reachable;
+  return inverseKinematics({ x: 0, y: 180, z: 30 }).reachable;
 }

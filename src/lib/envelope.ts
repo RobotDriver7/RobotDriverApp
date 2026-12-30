@@ -1,4 +1,19 @@
 import type { Pose } from "./protocol";
+import { taughtBandAt, type TaughtBand } from "./teach-limits";
+
+/** Stay this far inside the official software limit unless Jeff has taught the real stops. */
+export const REACH_MARGIN_MM = 4;
+const TAUGHT_MARGIN_MM = 2;
+
+let taughtBands: TaughtBand[] = [];
+
+export function setTaughtBands(bands: readonly TaughtBand[]): void {
+  taughtBands = [...bands];
+}
+
+export function currentTaughtBands(): readonly TaughtBand[] {
+  return taughtBands;
+}
 
 /**
  * Reachable workspace used by HUENIT LAB and firmware 2.1.0.
@@ -42,7 +57,8 @@ export function azimuthDeg(x: number, y: number): number {
   return (Math.atan2(x, y) * 180) / Math.PI;
 }
 
-export function reachable(x: number, y: number, z: number): boolean {
+/** Official LAB / firmware checkXYZ, before the safety margin or taught stops. */
+export function officialReachable(x: number, y: number, z: number): boolean {
   const leng = radialDistance(x, y);
   if (leng <= 213.44 && z >= 2.182) {
     let ok = false;
@@ -63,8 +79,37 @@ export function reachable(x: number, y: number, z: number): boolean {
   return true;
 }
 
+export function reachable(x: number, y: number, z: number): boolean {
+  const leng = radialDistance(x, y);
+  if (y < 0 && leng > 0 && -y / leng > REAR_COS_LIMIT) return false;
+  const taught = taughtBandAt(taughtBands, z);
+  if (taught) {
+    return leng >= taught.inner + TAUGHT_MARGIN_MM && leng <= taught.outer - TAUGHT_MARGIN_MM;
+  }
+  if (!officialReachable(x, y, z)) return false;
+  const band = officialBandAt(z, azimuthDeg(x, y));
+  if (!band) return false;
+  return leng >= band.inner + REACH_MARGIN_MM && leng <= band.outer - REACH_MARGIN_MM;
+}
+
 export function poseReachable(pose: Pose): boolean {
   return reachable(pose.x, pose.y, pose.z);
+}
+
+function officialBandAt(z: number, azimuth: number): RadiusBand | null {
+  const rad = (azimuth * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+  let inner = Infinity;
+  let outer = -Infinity;
+  for (let radius = 1; radius <= 460; radius += 1) {
+    if (officialReachable(radius * sin, radius * cos, z)) {
+      inner = Math.min(inner, radius);
+      outer = Math.max(outer, radius);
+    }
+  }
+  if (!Number.isFinite(inner) || outer < inner) return null;
+  return { inner, outer };
 }
 
 export interface RadiusBand {

@@ -1,6 +1,5 @@
-import { sampleEnvelope } from "./envelope";
-import { PARK_POSE } from "./jog";
-import type { Pose } from "./protocol";
+import { radiusBandAt, sampleEnvelope } from "./envelope";
+import { HOME_SAFE_POSE, type Pose } from "./protocol";
 
 const WIDTH = 320;
 const HEIGHT = 280;
@@ -57,10 +56,17 @@ export function drawReachMap(
   ctx.arc(origin.x, origin.y, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  const park = project(PARK_POSE.x, PARK_POSE.y);
+  const home = project(HOME_SAFE_POSE.x, HOME_SAFE_POSE.y);
   ctx.strokeStyle = "#8fd4a8";
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(park.x - 4, park.y - 4, 8, 8);
+  ctx.strokeRect(home.x - 4, home.y - 4, 8, 8);
+
+  const band = radiusBandAt(pose.z);
+  if (band) {
+    ctx.fillStyle = "#f4f1ea";
+    ctx.font = "600 11px sans-serif";
+    ctx.fillText(`Z ${pose.z.toFixed(1)} reach ${band.inner.toFixed(1)}–${band.outer.toFixed(1)} mm`, 10, HEIGHT - 10);
+  }
 
   const dot = project(pose.x, pose.y);
   ctx.fillStyle = estimated ? "#e2c56a" : "#8fd4a8";

@@ -215,15 +215,15 @@ describe("BLE disconnect and reconnect", () => {
     expect(closed).toBe("");
   });
 
-  it("reconnects before a write when GATT is already down, then resends", async () => {
+  it("reconnects when GATT is already down and does not replay the old move", async () => {
     const { port, device, server } = await openPort();
     await port.start(() => undefined, () => undefined);
     server.written.length = 0;
     device.gatt.connected = false;
-    await port.write(new TextEncoder().encode("M115\n"));
+    await expect(port.write(new TextEncoder().encode("G1 X0 Y170 Z30 F85\n"))).rejects.toThrow(/disconnected/i);
     expect(server.connectCount).toBeGreaterThan(1);
     expect(server.tx.notifyStarted).toBeGreaterThan(1);
-    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("M115");
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).not.toContain("Y170");
     expect(port.connected).toBe(true);
   });
 
@@ -325,8 +325,9 @@ describe("BLE disconnect and reconnect", () => {
       return original(value);
     };
     const started = Date.now();
-    await port.write(new TextEncoder().encode("G1 Z1 F90\n"));
+    await expect(port.write(new TextEncoder().encode("G1 Z1 F90\n"))).rejects.toThrow(/timed out/i);
     expect(Date.now() - started).toBeLessThan(1500);
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).not.toContain("G1 Z1 F90");
     await port.write(new TextEncoder().encode("G1 X1 F90\n"));
     expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 X1 F90");
   });
@@ -351,7 +352,8 @@ describe("BLE disconnect and reconnect", () => {
     const lines: string[] = [];
     await port.start((chunk) => lines.push(new TextDecoder().decode(chunk)), () => undefined);
     device.gatt.connected = false;
-    await port.write(new TextEncoder().encode("M115\n"));
+    await expect(port.write(new TextEncoder().encode("M115\n"))).rejects.toThrow(/disconnected/i);
+    expect(port.connected).toBe(true);
     server.tx.emit("ok\n");
     expect(lines.join("")).toContain("ok");
   });

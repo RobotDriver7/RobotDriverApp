@@ -10,11 +10,11 @@ Confirmed from manufacturer `robot.py`, official docs, and serial captures:
 - Commands end with a line feed
 - Wait for `ok` before the next line
 - `G21`, `G90` / `G91`, `G0` / `G1`, `M400`
-- Home is `G0 X0 Y180 Z0`, not `G28`
+- Home raises Z, then moves to `X0 Y180` with `G1` and Z at least 30 mm. It is not `G28` and not `G0`.
 - `M1008 A3` reads XYZ and does not move the arm
 - `M1008 A2` reads joint angles
 - `M1008 A1` re-syncs encoders after free mode
-- `M1008 A5` is the official home move. It is not a pose query. The app never sends it automatically. Home in this app is `G0 X0 Y180 Z0`.
+- `M1008 A5` is the official home move. It is not a pose query. The app never sends it automatically. Home raises Z, then moves to `X0 Y180` with `G1` and Z at least 30 mm.
 - `M17` / `M84` motors, `M1400` vacuum, `M1401` valve
 - FTDI USB id `0403:6015` reported by community detectors
 
@@ -109,7 +109,7 @@ Firmware 2.1.0 boot script, confirmed in the image strings:
 - No `M665` string. This app does not send `M665`.
 - Firmware 2.1.0 strings do not contain `M410` or `M4100`. HUENIT LAB and the official Android app use `M4100` as quick-stop. This app uses that same stop. It does not send `M410`.
 
-LAB `robot.py` documents `G0` as an arc / endpoint move and `G1` as a straight TCP line. Jog uses `G91` and one `G1` with a moderate `F`. A diagonal is one `G1 X… Y…` and `F` is the path speed. Smooth jog also sends the gentler `M204` / `M205` values above, then burns restore the boot `M204` / `M205`. Hold-to-jog keeps two segments queued on Bluetooth and three on USB, without `M400` between them. Release sends `M4100`. When Bluetooth is in timed mode, a tap also omits `M400`. A write-with-response that does not finish within 2.5 seconds times out, falls back to write without response when that is advertised, and reconnects if the queue is still stuck.
+LAB `robot.py` documents `G0` as an arc / endpoint move and `G1` as a straight TCP line. Jog stays in `G90` and sends one absolute `G1 X… Y… Z…` computed from the tracked pose at send time. A diagonal is one `G1 X… Y…` and `F` is the path speed. Smooth jog also sends the gentler `M204` / `M205` values above, then burns restore the boot `M204` / `M205`. Hold-to-jog keeps two segments queued on Bluetooth and three on USB, without `M400` between them. Release sends `M4100`. When Bluetooth is in timed mode, a tap also omits `M400`. A write-with-response that does not finish within 2.5 seconds times out, falls back to write without response when that is advertised, and reconnects if the queue is still stuck.
 
 ## Bluetooth
 
@@ -130,7 +130,7 @@ The official app waits 600 ms after connect, requests MTU 247, discovers service
 
 A real HUENIT_94E1 log from Android Chrome showed the expected characteristics, then wrote `M1711` without response and received zero notifications. That log did not follow the official sequence. The arm had already moved during an earlier test, so the writes reached it. Whether notifications arrive after the official sequence still needs a hardware check.
 
-This app starts in acknowledged mode and sends `M115` as the Bluetooth reply probe. `M115` does not move the arm. If a notification arrives, pose reads, hardware checks, camera snapshots, touch-off, and corner teaching stay available. If none arrive, it switches to timed mode: motion is paced from feedrate and distance, and other commands use a short fixed delay. Those reply-dependent tools are then USB only. A Bluetooth connection test sends no motion, checks the diagnostics log for notifications, and reports whether replies arrived. When no reply arrives, it reports: Commands reach the arm, but it doesn't send replies over Bluetooth. Streaming works in timed mode; use USB for position reads and camera. A stray notification does not leave timed mode.
+This app starts in acknowledged mode and sends `M115` as the Bluetooth reply probe. `M115` does not move the arm. If a notification arrives, pose reads, hardware checks, camera snapshots, touch-off, and corner teaching stay available. If none arrive, it switches to timed mode: motion is paced from feedrate and distance, and other commands use a short fixed delay. Those reply-dependent tools are then USB only. A Bluetooth connection test sends no motion, checks the diagnostics log for notifications, and reports whether replies arrived. When no reply arrives, the app stays in timed mode and shows a one-line status, Bluetooth: timed mode. USB, including USB (phone), is the path for position reads and camera. A stray notification does not leave timed mode. The connection probe sends `M115`, `M1008 A3`, `M1008 A2`, and `M1114`, and logs whether any notification arrived.
 
 The notify listener is attached to `6E400003` before `startNotifications`, and again after reconnect. Writes go to `6E400002`. Replies are decoded with TextDecoder, including partial chunks, `\n`, and `\r\n`. Every raw notification byte is logged in Bluetooth diagnostics.
 

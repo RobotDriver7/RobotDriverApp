@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { reachable } from "../src/lib/envelope";
-import { PARK_POSE } from "../src/lib/jog";
+import { HOME_SAFE_POSE } from "../src/lib/protocol";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
@@ -24,14 +24,19 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/id="test-connection-diag"/);
     expect(html).toMatch(/id="run-checks"/);
     expect(html).toMatch(/id="console"/);
-    expect(html).toMatch(/id="park"/);
+    expect(html).not.toMatch(/id="park"/);
+    expect(html).toMatch(/id="connect-usb-phone"/);
+    expect(html).toMatch(/id="timed-chip"/);
+    expect(html).toMatch(/id="teach-inner"/);
+    expect(html).toMatch(/id="reach-caption"/);
+    expect(html).toMatch(/id="home"/);
     expect(html).toMatch(/Reset position estimate/);
     expect(html).toMatch(/id="reach-map"/);
     expect(html).toMatch(/No camera picture: plug the camera's USB-C into this computer, or use corner registration/);
     expect(html).toMatch(/id="estop"/);
   });
 
-  it("parks at a reachable mid-reach pose", () => {
-    expect(reachable(PARK_POSE.x, PARK_POSE.y, PARK_POSE.z)).toBe(true);
+  it("homes to a reachable raised pose", () => {
+    expect(reachable(HOME_SAFE_POSE.x, HOME_SAFE_POSE.y, HOME_SAFE_POSE.z)).toBe(true);
   });
 });

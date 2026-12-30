@@ -18,7 +18,7 @@
   </head>
   <body>
     <div id="unsupported" class="banner hidden" role="alert">
-      USB serial needs Chrome or Edge. On a phone, use Bluetooth in Chrome on Android. iPhone browsers cannot open Bluetooth or USB serial.
+      On a phone, use Chrome on Android with Bluetooth, or USB (phone) and a USB-C cable. Desktop USB uses Chrome or Edge. iPhone browsers cannot open these links.
     </div>
     <div id="busy-banner" class="banner banner-compact hidden" role="alert">
       <div class="banner-row">
@@ -31,6 +31,11 @@
         <button id="banner-reconnect" type="button">Reconnect</button>
       </div>
       <p id="test-status" class="note"></p>
+    </div>
+    <div id="timed-chip" class="timed-chip hidden" role="status">
+      <span>Bluetooth: timed mode</span>
+      <button id="timed-help" class="help-btn" type="button" data-help="Bluetooth is moving the arm, but this phone is not receiving replies. Position is estimated. USB (phone) with a USB-C cable can read the real position." aria-label="About timed mode">?</button>
+      <button id="timed-dismiss" type="button" aria-label="Dismiss timed mode note">Dismiss</button>
     </div>
 
     <header class="appbar">
@@ -65,12 +70,17 @@
         <div class="card connect">
           <div class="title-row">
             <h2>Connect</h2>
-            <button class="help-btn" type="button" data-help="Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB works in desktop Chrome or Edge. Mock arm tries the whole flow with no hardware." aria-label="How to connect">?</button>
+            <button class="help-btn" type="button" data-help="Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. On a phone, USB (phone) uses a USB-C cable to the arm and can read replies. Desktop USB uses Chrome or Edge. Camera USB reads the camera’s own USB-C port. Mock arm tries the whole flow with no hardware." aria-label="How to connect">?</button>
           </div>
           <div class="row">
             <button id="connect" class="primary" type="button">Connect USB</button>
             <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
           </div>
+          <div class="row">
+            <button id="connect-usb-phone" class="primary" type="button">USB (phone)</button>
+            <button id="connect-camera-usb" type="button">Camera USB</button>
+          </div>
+          <p class="note">USB (phone) uses a USB-C cable to the arm and can read replies and position. Camera USB reads the camera’s own USB-C port. Pick the camera, not the arm. If no picture arrives, hold the camera button so it starts streaming.</p>
           <div class="row">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
@@ -509,6 +519,7 @@
 
       <section id="tab-preview" class="tab hidden">
         <div class="card hero-card" id="sim-card">
+          <p id="reach-caption" class="note">One finger orbits. Two fingers pinch to zoom and drag to pan. The orange ring is reachable at the current Z. The shaded area is outside the arm.</p>
           <canvas id="sim" class="sim"></canvas>
           <div class="view-tools" role="group" aria-label="Preview views">
             <button id="view-reset" type="button">Reset view</button>
@@ -516,7 +527,6 @@
             <button id="view-front" type="button">Front</button>
             <button id="view-iso" type="button">Iso</button>
           </div>
-          <p class="note">One finger orbits. Two fingers pinch to zoom and drag to pan. Zoom and pan stay inside the work area. The orange sector is reachable at the current Z. The shaded ring is outside the arm.</p>
           <div class="row">
             <button id="play" type="button">Play</button>
             <button id="pause-preview" type="button">Pause</button>
@@ -622,15 +632,20 @@
             <button type="button" data-jog="Z-">Z−</button>
           </div>
           <div class="row">
-            <button id="park" type="button">Park</button>
-            <button id="home" type="button">Home X0 Y180 Z0</button>
+            <button id="home" type="button">Home</button>
             <button id="motors-off" type="button">Motors off</button>
             <button id="motors-on" type="button">Motors on</button>
           </div>
           <p id="jog-status" class="jog-status note">Jog reply appears here.</p>
           <button class="jog-reset" type="button">Jog not responding? Reset</button>
           <button id="reset-estimate" type="button">Reset position estimate</button>
-          <p class="note">Reset position estimate sets the displayed pose to Park, or to the last confirmed USB pose. It does not move the arm.</p>
+          <p class="note">Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p>
+          <div class="row">
+            <button id="teach-inner" type="button">Teach inner limit</button>
+            <button id="teach-outer" type="button">Teach outer limit</button>
+            <button id="teach-clear" type="button">Clear taught limits</button>
+          </div>
+          <p id="teach-status" class="note">Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.</p>
         </div>
         <div class="card">
           <h2>Laser</h2>

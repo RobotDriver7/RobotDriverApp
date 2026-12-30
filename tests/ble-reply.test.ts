@@ -187,8 +187,9 @@ describe("Bluetooth no-ack pacing", () => {
       await session.command(line, 1000, { paceNoAck: false });
     }
     expect(Date.now() - started).toBeLessThan(500);
-    expect(port.log.some((line) => line.startsWith("G1 Z1"))).toBe(true);
-    expect(port.log.some((line) => line.startsWith("G1 X1"))).toBe(true);
+    expect(port.log.some((line) => /^G1 X0 Y180 Z1 /.test(line))).toBe(true);
+    expect(port.log.some((line) => /^G1 X1 Y180 Z0 /.test(line))).toBe(true);
+    expect(port.log.join(" ")).not.toMatch(/G91/);
     expect(port.log).toContain("M4100");
     expect(port.log.join(" ")).not.toContain("M400");
     expect(session.repliesExpected).toBe(false);

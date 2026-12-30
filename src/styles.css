@@ -68,7 +68,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif;
   font-size: 17px;
   line-height: 1.45;
-  padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
+  padding: 16px 16px calc(168px + env(safe-area-inset-bottom));
   transition: background 0.2s ease;
 }
 h1, h2, p { margin: 0 0 8px; }
@@ -131,6 +131,11 @@ input, select { width: 100%; }
 input[type="checkbox"], input[type="radio"] { width: auto; min-height: 22px; flex: 0 0 auto; }
 .check { gap: 8px; }
 .row button, .view-tools button, .jog button, .seg button { width: auto; }
+.connect .row button { flex: 1 1 148px; }
+@media (max-width: 520px) {
+  .connect .row { flex-direction: column; align-items: stretch; }
+  .connect .row button { width: 100%; flex: none; }
+}
 button { cursor: pointer; transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.16s ease; }
 button:active { transform: scale(0.97); }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 650; }
@@ -156,6 +161,9 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .readout { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .preview-toggle { margin-bottom: 8px; }
 .preview-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.card, .jog-pad, #reach-caption, #tab-arm label { scroll-margin-bottom: 96px; }
+#tab-arm { padding-bottom: 88px; }
+#tab-arm label { padding-right: 108px; }
 .estop {
   background: var(--stop);
   color: white;
@@ -171,6 +179,19 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
   box-shadow: var(--shadow);
   padding: 0 18px;
 }
+.timed-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  font-size: 0.92rem;
+}
+.timed-chip button { min-height: 36px; }
 .crumbbar {
   display: flex;
   align-items: center;

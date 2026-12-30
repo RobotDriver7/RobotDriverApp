@@ -7,8 +7,11 @@ export const HUENIT_USB_VENDOR_ID = 0x0403;
 export const HUENIT_USB_PRODUCT_ID = 0x6015;
 
 export const HOME_POSE = { x: 0, y: 180, z: 0 } as const;
+/** Safe home: same XY as the old home, with Z raised so the tool clears the mat. */
+export const HOME_SAFE_POSE = { x: 0, y: 180, z: 30 } as const;
 export const DEFAULT_FEED = 2400;
-export const HOME_FEED = 3000;
+/** About 20 mm/s after the firmware's M220 S800 override. Commanded F = mm/s × 60 / 8. */
+export const HOME_FEED = 150;
 
 export const CMD_ABSOLUTE = "G90";
 export const CMD_RELATIVE = "G91";
@@ -68,13 +71,17 @@ export function parsePose(text: string): Pose | null {
   return { x, y, z };
 }
 
-export function homeCommands(feed = HOME_FEED): string[] {
-  return [
-    CMD_ABSOLUTE,
-    CMD_MILLIMETERS,
-    `G0 X${HOME_POSE.x} Y${HOME_POSE.y} Z${HOME_POSE.z} F${feed}`,
-    CMD_WAIT_MOTION,
-  ];
+/**
+ * Safe home. Raises Z first, then moves XY with G1.
+ * Never G28, never M1008 A5, and never a G0 arc.
+ */
+export function homeCommands(from: Pose = HOME_SAFE_POSE, repliesExpected = true, feed = HOME_FEED): string[] {
+  const clearZ = Math.max(from.z, HOME_SAFE_POSE.z);
+  const lines = [CMD_ABSOLUTE, CMD_MILLIMETERS];
+  if (from.z < HOME_SAFE_POSE.z - 0.05) lines.push(`G1 Z${HOME_SAFE_POSE.z} F${feed}`);
+  lines.push(`G1 X${HOME_SAFE_POSE.x} Y${HOME_SAFE_POSE.y} Z${clearZ} F${feed}`);
+  if (repliesExpected) lines.push(CMD_WAIT_MOTION);
+  return lines;
 }
 
 

@@ -101,7 +101,7 @@ export class GcodeStreamer {
         }
         if (isOfficialHomeCommand(item.command)) {
           throw new CommandError(
-            `Line ${item.sourceLine} is M1008 A5, which homes the arm. Use G0 X0 Y180 Z0 instead.`,
+            `Line ${item.sourceLine} is M1008 A5, which homes the arm. Use Home instead: raise Z, then G1 X0 Y180.`,
           );
         }
 

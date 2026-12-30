@@ -14,6 +14,8 @@ The Android app controls the arm. It does not select a camera AI mode and it doe
 
 LAB talks to the camera on the camera’s own USB port, not through the arm.
 
+Camera firmware 2.1.0 prints `plc: console path ready (USB-C direct)` and starts a MicroPython REPL. The K210 itself has no USB device controller, so that USB-C port is a USB-serial bridge. Neither the camera firmware nor LAB names the bridge chip. Community camera code treats the camera as an FTDI device whose serial number contains `HUECAM`, while the arm serial contains `HUEARM`. Both can share the FTDI vendor id, so the phone must not open the camera as the arm. The Camera USB button opens the chosen device, uses the FTDI driver when the vendor is FTDI, leaves DTR and RTS off so the camera does not reset, sets the stock stream baud of 1,500,000, and reports the VID, PID, and serial it saw. A CH340-style bridge is still handled if that is what the phone reports. A picture arrives only while the camera script is streaming. If the factory screen is showing, hold the camera button. This camera USB path has not been confirmed on Jeff's phone.
+
 - Camera USB starts as a MicroPython REPL at 115200.
 - A streaming session reopens that port at 1,500,000 baud.
 - LAB camera helpers are a host sidecar. Each call is one line, then a reply:

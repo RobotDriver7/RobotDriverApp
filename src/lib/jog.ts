@@ -1,5 +1,5 @@
 import { radiusBandAt, radialDistance, reachPenalty, reachable } from "./envelope";
-import { CMD_ABSOLUTE, CMD_MILLIMETERS, CMD_QUICKSTOP, CMD_RELATIVE, CMD_WAIT_MOTION, type Pose } from "./protocol";
+import { CMD_ABSOLUTE, CMD_QUICKSTOP, CMD_WAIT_MOTION, type Pose } from "./protocol";
 
 /**
  * Firmware 2.1.0 boot script includes `M220 S800`. LAB converts mm/s to F with
@@ -116,22 +116,20 @@ export function jogMotionCommands(feel: JogFeel): string[] {
   return feel === "smooth" ? [...SMOOTH_JOG_MOTION_COMMANDS] : [...BURN_MOTION_COMMANDS];
 }
 
-function axisWord(axis: "X" | "Y" | "Z", delta: number): string {
-  const value = Number(delta.toFixed(3));
-  return `${axis}${value}`;
+function axisWord(axis: "X" | "Y" | "Z", value: number): string {
+  return `${axis}${Number(value.toFixed(3))}`;
 }
 
-/** One relative G1. Feed is the path speed, including on a diagonal. */
-export function jogMoveCommand(vector: JogVector, distanceMm: number, feed: number): string {
+/**
+ * Absolute G1 to the pose this jog step should reach.
+ * The target is computed from the tracked pose at send time, so a later G90
+ * cannot turn a relative step into a move toward the origin.
+ */
+export function jogMoveCommand(pose: Pose, vector: JogVector, distanceMm: number, feed: number): string {
   const length = jogVectorLength(vector);
   if (!(length > 0) || !(distanceMm > 0)) throw new Error("Jog move needs a direction and a distance.");
-  const scale = distanceMm / length;
-  const parts = ["G1"];
-  if (vector.dx) parts.push(axisWord("X", vector.dx * scale));
-  if (vector.dy) parts.push(axisWord("Y", vector.dy * scale));
-  if (vector.dz) parts.push(axisWord("Z", vector.dz * scale));
-  parts.push(`F${Math.max(1, Math.round(feed))}`);
-  return parts.join(" ");
+  const next = nextJogPose(pose, vector, distanceMm);
+  return `G1 ${axisWord("X", next.x)} ${axisWord("Y", next.y)} ${axisWord("Z", next.z)} F${Math.max(1, Math.round(feed))}`;
 }
 
 export function jogTapCommands(
@@ -142,19 +140,17 @@ export function jogTapCommands(
   repliesExpected = true,
 ): string[] {
   const feed = commandedFeed(jogSpeedMmS(feel, pose, vector));
-  const lines = [CMD_RELATIVE, jogMoveCommand(vector, distanceMm, feed)];
+  const lines = [CMD_ABSOLUTE, jogMoveCommand(pose, vector, distanceMm, feed)];
   if (repliesExpected) lines.push(CMD_WAIT_MOTION);
-  lines.push(CMD_ABSOLUTE);
   return lines;
 }
 
-/** Safe mid-reach pose. Verified against the official envelope. Never a home command. */
-export const PARK_POSE: Pose = { x: 0, y: 220, z: 30 };
+export function jogSessionStartCommands(): string[] {
+  return [CMD_ABSOLUTE];
+}
 
-export function parkCommands(repliesExpected = true): string[] {
-  const lines = [CMD_ABSOLUTE, CMD_MILLIMETERS, `G1 X${PARK_POSE.x} Y${PARK_POSE.y} Z${PARK_POSE.z} F1200`];
-  if (repliesExpected) lines.push(CMD_WAIT_MOTION);
-  return lines;
+export function jogSessionEndCommands(): string[] {
+  return [CMD_ABSOLUTE];
 }
 
 /** Shown beside the jog pad whenever a move is refused. */
@@ -171,11 +167,11 @@ export function jogMoveAllowed(pose: Pose, vector: JogVector, distanceMm: number
 }
 
 export function jogHoldStartCommands(): string[] {
-  return [CMD_RELATIVE];
+  return [CMD_ABSOLUTE];
 }
 
 export function jogReleaseCommands(): string[] {
-  return [CMD_QUICKSTOP, CMD_ABSOLUTE];
+  return [CMD_QUICKSTOP];
 }
 
 export function jogTargetReachable(pose: Pose, vector: JogVector, distanceMm: number): boolean {
