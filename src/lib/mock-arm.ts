@@ -98,7 +98,6 @@ export class MockArmPort implements BytePort {
         return `CAMPONG ${token}\nok\n`;
       }
       if (/^CAMSNAP\b/i.test(payload)) {
-        if (this.camera === "silent") return "";
         if (this.camera === "missing") return "ok\n";
         return `ok\n${cameraImageLines(mockCameraJpeg()).join("\n")}\n`;
       }
