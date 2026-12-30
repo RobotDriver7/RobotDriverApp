@@ -67,6 +67,18 @@ import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
 import { fitDesignToCorners } from "./lib/corners";
 import { circleOutline, qrRaster, rectangleBorder, textDesign, triangleOutline } from "./lib/designs";
+import {
+  EMPTY_QR_PROMPT,
+  EMPTY_TEXT_PROMPT,
+  IMAGE_OPEN_ERROR,
+  NO_DESIGN_PROMPT,
+  convertPhotoPreview,
+  designTextReady,
+  estimatePolylineSeconds,
+  gcodeBurnPaths,
+  readyStatus,
+  type PhotoStyle,
+} from "./lib/design-preview";
 import { estimateJobSeconds, formatDuration } from "./lib/estimate";
 import { ensureFilledFonts, renderFilledText, type FilledFontId } from "./lib/filled-font";
 import { focusForThickness } from "./lib/focus";
@@ -304,6 +316,10 @@ let customPresets: MaterialPreset[] = [];
 let selectedPresetId = "softwood";
 let designImage: ImageData | { data: Uint8ClampedArray; width: number; height: number } | null = null;
 let designLines: { lines: Polyline[]; width: number; height: number } | null = null;
+let designEditor: "none" | "text" | "shape" | "qr" | "photo" | "art" = "none";
+let textStyle: "outline" | "filled" = "outline";
+let gcodePreview: { lines: Polyline[]; width: number; height: number } | null = null;
+let designEditTimer = 0;
 let viewImage: ImageData | null = null;
 let borderPixels: Point2[] = [];
 let detectedShape: ShapeDetection | null = null;
@@ -618,6 +634,8 @@ function wireChrome(): void {
     button.addEventListener("click", () => {
       mode.value = button.dataset.value ?? "outline";
       syncSeg();
+      noteDesignEdited();
+      refreshDesignPreview();
     });
   }
   syncSeg();
@@ -662,6 +680,165 @@ function writePlacement(next: JobPlacement): void {
 
 function markDesignReady(): void {
   $<HTMLButtonElement>("to-preview").disabled = !(designImage || designLines || commands.length);
+  refreshDesignPreview();
+}
+
+function photoStyle(): PhotoStyle {
+  const value = $<HTMLSelectElement>("raster-mode").value;
+  if (value === "dither" || value === "grayscale" || value === "threshold") return value;
+  return "outline";
+}
+
+function photoThreshold(): number {
+  return Math.max(20, Math.min(230, num("photo-threshold") || 140));
+}
+
+function photoContrast(): number {
+  return Math.max(-80, Math.min(80, num("photo-contrast") || 0));
+}
+
+function syncDesignEditors(): void {
+  $("text-editor").classList.toggle("hidden", designEditor !== "text");
+  $("shape-editor").classList.toggle("hidden", designEditor !== "shape");
+  $("qr-editor").classList.toggle("hidden", designEditor !== "qr");
+  $("photo-editor").classList.toggle("hidden", designEditor !== "photo");
+  $("make-text").classList.toggle("primary", designEditor === "text");
+  $("make-shape").classList.toggle("primary", designEditor === "shape");
+  $("make-qr").classList.toggle("primary", designEditor === "qr");
+  const thresholdWrap = document.getElementById("photo-threshold-wrap");
+  if (thresholdWrap) thresholdWrap.classList.toggle("hidden", photoStyle() === "grayscale");
+  $("text-size-out").textContent = `${Math.round(num("text-size") || 8)} mm`;
+  $("shape-size-out").textContent = `${Math.round(num("shape-size") || 40)} mm`;
+  $("photo-threshold-out").textContent = String(Math.round(photoThreshold()));
+  $("photo-contrast-out").textContent = String(Math.round(photoContrast()));
+}
+
+function noteDesignEdited(): void {
+  if (!placementConfirmed) return;
+  placementConfirmed = false;
+  flowStatus("The design changed. Confirm the placement again before burning.");
+}
+
+function clearLoadedDesign(): void {
+  designImage = null;
+  designLines = null;
+  gcodePreview = null;
+  commands = [];
+  gcodeText = "";
+  markDesignReady();
+}
+
+function designPreviewSize(): { widthMm: number; heightMm: number } {
+  const place = placementFromInputs();
+  return { widthMm: place.widthMm || 40, heightMm: place.heightMm || 40 };
+}
+
+function estimateDesignSeconds(): number {
+  const size = designPreviewSize();
+  const feed = num("feed") || 1800;
+  if (designLines) {
+    return estimatePolylineSeconds(designLines.lines, designLines.width, designLines.height, size.widthMm, size.heightMm, feed);
+  }
+  if (gcodePreview) {
+    return estimatePolylineSeconds(gcodePreview.lines, gcodePreview.width, gcodePreview.height, size.widthMm, size.heightMm, feed);
+  }
+  if (designImage) {
+    const style = photoStyle();
+    if (style === "outline") {
+      const traced = traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+      return estimatePolylineSeconds(traced, designImage.width, designImage.height, size.widthMm, size.heightMm, feed);
+    }
+    const preview = convertPhotoPreview(designImage, style, photoThreshold(), photoContrast());
+    let ink = 0;
+    for (let i = 0; i < preview.width * preview.height; i++) if (preview.data[i * 4]! < 140) ink += 1;
+    const coverage = ink / Math.max(1, preview.width * preview.height);
+    const interval = Math.max(0.05, num("interval") || 0.15);
+    const lines = Math.max(1, size.heightMm / interval);
+    return ((lines * size.widthMm * Math.max(0.08, coverage)) / Math.max(1, feed)) * 60;
+  }
+  if (commands.length) return estimateJobSeconds(commands).seconds;
+  return 0;
+}
+
+function drawPolylinePreview(
+  ctx: CanvasRenderingContext2D,
+  lines: readonly Polyline[],
+  width: number,
+  height: number,
+  canvasWidth: number,
+  canvasHeight: number,
+): void {
+  const pad = 18;
+  const scale = Math.min((canvasWidth - pad * 2) / Math.max(1, width), (canvasHeight - pad * 2) / Math.max(1, height));
+  const ox = (canvasWidth - width * scale) / 2;
+  const oy = (canvasHeight - height * scale) / 2;
+  ctx.strokeStyle = "#2a2410";
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (const line of lines) {
+    if (line.points.length < 2) continue;
+    ctx.beginPath();
+    line.points.forEach((point, index) => {
+      const x = ox + point.x * scale;
+      const y = oy + (height - point.y) * scale;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+}
+
+function refreshDesignPreview(): void {
+  const canvas = document.getElementById("design-preview") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const ready = !!(designImage || designLines || gcodePreview || commands.length);
+  canvas.classList.toggle("hidden", !ready);
+  syncDesignEditors();
+  if (!ready) {
+    if (designEditor === "text" && !designTextReady($<HTMLInputElement>("design-text").value)) {
+      $("file-meta").textContent = EMPTY_TEXT_PROMPT;
+    } else if (designEditor === "qr" && !designTextReady($<HTMLInputElement>("qr-text").value)) {
+      $("file-meta").textContent = EMPTY_QR_PROMPT;
+    } else if (!$("file-meta").textContent || /paths\.|image\.|commands/.test($("file-meta").textContent || "")) {
+      $("file-meta").textContent = NO_DESIGN_PROMPT;
+    }
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#f7f1e4";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (designLines) {
+    drawPolylinePreview(ctx, designLines.lines, designLines.width, designLines.height, canvas.width, canvas.height);
+  } else if (gcodePreview) {
+    drawPolylinePreview(ctx, gcodePreview.lines, gcodePreview.width, gcodePreview.height, canvas.width, canvas.height);
+  } else if (designImage) {
+    const preview = convertPhotoPreview(designImage, photoStyle(), photoThreshold(), photoContrast());
+    const pad = 18;
+    const scale = Math.min((canvas.width - pad * 2) / preview.width, (canvas.height - pad * 2) / preview.height);
+    const w = preview.width * scale;
+    const h = preview.height * scale;
+    const image = ctx.createImageData(preview.width, preview.height);
+    image.data.set(preview.data);
+    const buffer = document.createElement("canvas");
+    buffer.width = preview.width;
+    buffer.height = preview.height;
+    buffer.getContext("2d")!.putImageData(image, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(buffer, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    ctx.imageSmoothingEnabled = true;
+  }
+  const size = designPreviewSize();
+  $("file-meta").textContent = readyStatus(size.widthMm, size.heightMm, estimateDesignSeconds());
+}
+
+function scheduleDesignRefresh(): void {
+  window.clearTimeout(designEditTimer);
+  designEditTimer = window.setTimeout(() => {
+    noteDesignEdited();
+    refreshDesignPreview();
+  }, 60);
 }
 
 function designSize(): { width: number; height: number } {
@@ -1371,8 +1548,11 @@ function loadGcode(text: string, name: string): void {
   gcodeText = rewritten;
   sourceName = name;
   sourceText = rewritten;
-  $("file-meta").textContent = `${name}: ${parsed.commands.length} commands, ${parsed.sourceLineCount} lines, ${parsed.skippedLineCount} skipped.`;
-  if (parsed.warnings.length) $("file-meta").textContent += ` ${parsed.warnings.join(" ")}`;
+  if (!designImage && !designLines) {
+    gcodePreview = gcodeBurnPaths(rewritten);
+    designEditor = "art";
+  }
+  if (parsed.warnings.length) $("file-meta").textContent = parsed.warnings.join(" ");
   if (/no safe burn area/.test(rewritten)) {
     $("run-meta").textContent = "The design could not be kept inside the workpiece. Move it inward or use a larger piece.";
     flowStatus("The design could not be kept inside the workpiece. Move it inward or use a larger piece.");
@@ -1386,10 +1566,12 @@ function loadGcode(text: string, name: string): void {
 function setDesignImage(image: { data: Uint8ClampedArray; width: number; height: number }, name: string): void {
   designImage = image;
   designLines = null;
+  gcodePreview = null;
   sourceKind = "image";
   sourceName = name;
   sourceText = name;
-  $("file-meta").textContent = `${name}: ${image.width}×${image.height} image.`;
+  if (!name.startsWith("filled:") && !name.startsWith("qr:")) designEditor = "photo";
+  noteDesignEdited();
   markDesignReady();
   drawView();
 }
@@ -1397,35 +1579,50 @@ function setDesignImage(image: { data: Uint8ClampedArray; width: number; height:
 function setDesignLines(lines: Polyline[], width: number, height: number, name: string): void {
   designLines = { lines, width, height };
   designImage = null;
+  gcodePreview = null;
   sourceKind = "svg";
   sourceName = name;
   sourceText = name;
-  $("file-meta").textContent = `${name}: ${lines.length} paths.`;
+  if (!name.startsWith("text:") && name !== "circle" && name !== "triangle" && name !== "border") designEditor = "art";
+  noteDesignEdited();
   markDesignReady();
   drawView();
 }
 
 async function readFile(file: File): Promise<void> {
   const name = file.name;
-  if (/\.(gcode|nc|txt|gco)$/i.test(name)) {
-    sourceKind = "gcode";
-    loadGcode(await file.text(), name);
-    return;
+  try {
+    if (/\.(gcode|nc|txt|gco)$/i.test(name)) {
+      const text = await file.text();
+      if (!text.trim()) throw new Error(IMAGE_OPEN_ERROR);
+      designImage = null;
+      designLines = null;
+      sourceKind = "gcode";
+      noteDesignEdited();
+      loadGcode(text, name);
+      return;
+    }
+    if (/\.svg$/i.test(name) || file.type === "image/svg+xml") {
+      sourceText = await file.text();
+      const svg = svgToPolylines(sourceText);
+      if (!svg.lines.length) throw new Error("That drawing could not be opened. Try another SVG file.");
+      setDesignLines(svg.lines, svg.width, svg.height, name);
+      return;
+    }
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    setDesignImage(ctx.getImageData(0, 0, canvas.width, canvas.height), name);
+  } catch (error) {
+    clearLoadedDesign();
+    $("file-meta").textContent = error instanceof Error && error.message !== IMAGE_OPEN_ERROR && /drawing|SVG/i.test(error.message)
+      ? error.message
+      : IMAGE_OPEN_ERROR;
   }
-  if (/\.svg$/i.test(name) || file.type === "image/svg+xml") {
-    sourceText = await file.text();
-    const svg = svgToPolylines(sourceText);
-    setDesignLines(svg.lines, svg.width, svg.height, name);
-    return;
-  }
-  const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  setDesignImage(ctx.getImageData(0, 0, canvas.width, canvas.height), name);
 }
 
 $("gcode-file").addEventListener("change", (event) => {
@@ -1445,39 +1642,139 @@ $("photo-gallery").addEventListener("change", (event) => {
   if (file) void readFile(file);
 });
 
-$("make-text").addEventListener("click", () => {
-  const text = $<HTMLInputElement>("design-text").value.trim() || "HUENIT";
+function applyTextDesign(): void {
+  const text = $<HTMLInputElement>("design-text").value.trim();
+  if (!designTextReady(text)) {
+    clearLoadedDesign();
+    $("file-meta").textContent = EMPTY_TEXT_PROMPT;
+    return;
+  }
+  if (textStyle === "filled") {
+    void (async () => {
+      await ensureFilledFonts();
+      if ($<HTMLInputElement>("design-text").value.trim() !== text) return;
+      const font = $<HTMLSelectElement>("filled-font").value as FilledFontId;
+      setDesignImage(renderFilledText(text, font, Math.max(48, (num("text-size") || 8) * 10)), `filled:${text}`);
+      $<HTMLSelectElement>("raster-mode").value = "threshold";
+      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
+        button.classList.toggle("active", button.dataset.value === "threshold");
+      }
+    })();
+    return;
+  }
   const design = textDesign(text, num("text-size") || 8);
   setDesignLines(design.lines, design.width, design.height, `text:${text}`);
-});
+}
 
-$("make-filled").addEventListener("click", () => {
-  void (async () => {
-    await ensureFilledFonts();
-    const text = $<HTMLInputElement>("design-text").value.trim() || "HUENIT";
-    const font = $<HTMLSelectElement>("filled-font").value as FilledFontId;
-    setDesignImage(renderFilledText(text, font, Math.max(48, (num("text-size") || 8) * 10)), `filled:${text}`);
-    $<HTMLSelectElement>("raster-mode").value = "threshold";
-  })();
-});
-
-$("make-qr").addEventListener("click", () => {
+function applyQrDesign(): void {
+  const text = $<HTMLInputElement>("qr-text").value.trim();
+  if (!designTextReady(text)) {
+    clearLoadedDesign();
+    $("file-meta").textContent = EMPTY_QR_PROMPT;
+    return;
+  }
   try {
-    const text = $<HTMLInputElement>("qr-text").value.trim() || "HUENIT";
     setDesignImage(qrRaster(text), `qr:${text}`);
     $<HTMLSelectElement>("raster-mode").value = "threshold";
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
+      button.classList.toggle("active", button.dataset.value === "threshold");
+    }
   } catch (error) {
+    clearLoadedDesign();
     $("file-meta").textContent = error instanceof Error ? error.message : "Could not build the QR code";
   }
-});
+}
 
-$("make-shape").addEventListener("click", () => {
+function applyShapeDesign(): void {
   const kind = $<HTMLSelectElement>("quick-shape").value;
-  const size = 40;
+  const size = Math.max(10, num("shape-size") || 40);
   if (kind === "circle") setDesignLines(circleOutline(size), size, size, "circle");
   else if (kind === "triangle") setDesignLines(triangleOutline(size), size, size, "triangle");
   else setDesignLines(rectangleBorder(size, size * 0.7), size, size * 0.7, "border");
+}
+
+function openDesignEditor(kind: "text" | "shape" | "qr"): void {
+  designEditor = kind;
+  syncDesignEditors();
+  if (kind === "text") applyTextDesign();
+  else if (kind === "qr") applyQrDesign();
+  else applyShapeDesign();
+}
+
+$("make-text").addEventListener("click", () => openDesignEditor("text"));
+$("make-qr").addEventListener("click", () => openDesignEditor("qr"));
+$("make-shape").addEventListener("click", () => openDesignEditor("shape"));
+
+$("design-text").addEventListener("input", () => {
+  if (designEditor !== "text") return;
+  scheduleDesignRefresh();
+  window.clearTimeout(designEditTimer);
+  designEditTimer = window.setTimeout(() => {
+    noteDesignEdited();
+    applyTextDesign();
+  }, 80);
 });
+$("qr-text").addEventListener("input", () => {
+  if (designEditor !== "qr") return;
+  window.clearTimeout(designEditTimer);
+  designEditTimer = window.setTimeout(() => {
+    noteDesignEdited();
+    applyQrDesign();
+  }, 80);
+});
+$("text-size").addEventListener("input", () => {
+  syncDesignEditors();
+  if (designEditor === "text") {
+    noteDesignEdited();
+    applyTextDesign();
+  }
+});
+$("filled-font").addEventListener("change", () => {
+  if (designEditor === "text") {
+    noteDesignEdited();
+    applyTextDesign();
+  }
+});
+$("shape-size").addEventListener("input", () => {
+  syncDesignEditors();
+  if (designEditor === "shape") {
+    noteDesignEdited();
+    applyShapeDesign();
+  }
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button")) {
+  button.addEventListener("click", () => {
+    textStyle = button.dataset.value === "filled" ? "filled" : "outline";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button")) {
+      item.classList.toggle("active", item.dataset.value === textStyle);
+    }
+    if (designEditor === "text") {
+      noteDesignEdited();
+      applyTextDesign();
+    }
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='quick-shape'] button")) {
+  button.addEventListener("click", () => {
+    $<HTMLSelectElement>("quick-shape").value = button.dataset.value ?? "rect";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-seg='quick-shape'] button")) {
+      item.classList.toggle("active", item.dataset.value === $<HTMLSelectElement>("quick-shape").value);
+    }
+    if (designEditor === "shape") {
+      noteDesignEdited();
+      applyShapeDesign();
+    }
+  });
+}
+for (const id of ["photo-threshold", "photo-contrast"]) {
+  $(id).addEventListener("input", () => {
+    syncDesignEditors();
+    if (designImage) {
+      noteDesignEdited();
+      refreshDesignPreview();
+    }
+  });
+}
 
 const drop = $("drop");
 drop.addEventListener("dragover", (event) => {
@@ -2303,6 +2600,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [d
       showTab("place", "design");
       $("design-card").classList.remove("hidden");
       $("preview-card").classList.add("hidden");
+      syncDesignEditors();
+      refreshDesignPreview();
       return;
     }
     if (step === "preview") {
@@ -2342,6 +2641,8 @@ $("nav-back").addEventListener("click", () => {
     showTab("place", "design");
     $("design-card").classList.remove("hidden");
     $("preview-card").classList.add("hidden");
+    syncDesignEditors();
+    refreshDesignPreview();
     return;
   }
   showTab("connect");
@@ -3218,7 +3519,7 @@ function generateDesign(): void {
   if (designImage) {
     const mode = $<HTMLSelectElement>("raster-mode").value;
     if (mode === "outline") {
-      const traced = traceOutline(designImage.data, designImage.width, designImage.height);
+      const traced = traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
       if (traced.length) {
         loadGcode(
           polylinesToGcode(traced, place, {
@@ -3245,7 +3546,8 @@ function generateDesign(): void {
         feed,
         travelFeed: 3000,
         z,
-        threshold: 140,
+        threshold: photoThreshold(),
+        contrast: photoContrast(),
         mode: mode === "outline" ? "threshold" : (mode as "threshold" | "dither" | "grayscale"),
         lineIntervalMm: num("interval"),
         passes,
@@ -3472,6 +3774,8 @@ async function renderJobs(): Promise<void> {
       $<HTMLInputElement>("feed").value = String(job.feed);
       if (job.passes) $<HTMLInputElement>("passes").value = String(job.passes);
       if (job.lineIntervalMm) $<HTMLInputElement>("interval").value = String(job.lineIntervalMm);
+      designImage = null;
+      designLines = null;
       loadGcode(job.finalGcode, job.name);
       showTab("run");
     });
@@ -4427,6 +4731,8 @@ function wireHelp(): void {
     showTab("place", "design");
     $("design-card").classList.remove("hidden");
     $("preview-card").classList.add("hidden");
+    syncDesignEditors();
+    refreshDesignPreview();
   });
   $("reg-step").addEventListener("change", () => {
     $<HTMLSelectElement>("step").value = $<HTMLSelectElement>("reg-step").value;

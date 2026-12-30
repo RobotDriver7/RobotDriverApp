@@ -9,6 +9,8 @@ export interface RasterOptions {
   travelFeed: number;
   z: number;
   threshold: number;
+  /** Contrast from -100 to 100. Zero leaves the photo unchanged. */
+  contrast?: number;
   mode: "threshold" | "dither" | "grayscale";
   /** Raster line spacing in millimeters. */
   lineIntervalMm?: number;
@@ -86,10 +88,13 @@ export function rasterToGcode(
   options: RasterOptions,
 ): string {
   const gray = new Float32Array(width * height);
+  const contrast = Math.max(-100, Math.min(100, options.contrast ?? 0));
+  const factor = contrast ? (259 * (contrast + 255)) / (255 * (259 - contrast)) : 1;
   for (let i = 0; i < width * height; i++) {
     const o = i * 4;
     const alpha = pixels[o + 3]! / 255;
-    const value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
+    let value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
+    if (contrast) value = Math.max(0, Math.min(255, factor * (value - 128) + 128));
     gray[i] = value;
   }
 

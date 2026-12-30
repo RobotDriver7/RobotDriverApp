@@ -6,12 +6,16 @@ export function traceOutline(
   width: number,
   height: number,
   threshold = 140,
+  contrast = 0,
 ): Polyline[] {
   const ink = new Uint8Array(width * height);
+  const amount = Math.max(-100, Math.min(100, contrast));
+  const factor = amount ? (259 * (amount + 255)) / (255 * (259 - amount)) : 1;
   for (let i = 0; i < width * height; i++) {
     const o = i * 4;
     const alpha = pixels[o + 3]! / 255;
-    const value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
+    let value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
+    if (amount) value = Math.max(0, Math.min(255, factor * (value - 128) + 128));
     ink[i] = value < threshold ? 1 : 0;
   }
   const seen = new Uint8Array(width * height);

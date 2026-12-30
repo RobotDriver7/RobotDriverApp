@@ -332,6 +332,16 @@ dialog { border-radius: 22px; }
 #connect-next { width: 100%; margin-top: 12px; }
 .source-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 .source-row .filebtn { width: 100%; }
+.design-editor { display: grid; gap: 8px; margin: 8px 0; }
+.design-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border-radius: 16px;
+  background: #f7f1e4;
+}
+.design-editor .seg { margin: 0; }
 .sheet-backdrop {
   position: fixed;
   inset: 0;

@@ -123,7 +123,7 @@
         <div class="card" id="design-card">
           <div class="title-row">
             <h2>Design</h2>
-            <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, or a QR code. The mat picture is taken on the next step." aria-label="About the design">?</button>
+            <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, or a QR code. Text, Shape, and QR open an editor with a live preview. Empty text or QR content is not engraved. The mat picture is taken on the next step." aria-label="About the design">?</button>
           </div>
           <div class="source-row">
             <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
@@ -135,44 +135,65 @@
             <button id="make-shape" type="button">Shape</button>
             <button id="make-qr" type="button">QR</button>
           </div>
-          <details>
-            <summary>More design choices</summary>
-            <label>Engrave mode
-              <select id="raster-mode">
-                <option value="outline">Outline / trace</option>
-                <option value="dither">Dithered photo</option>
-                <option value="grayscale">Grayscale</option>
-                <option value="threshold">Threshold</option>
-              </select>
-            </label>
-            <div class="seg" data-seg="raster-mode" role="group" aria-label="Engrave mode">
-              <button type="button" data-value="outline">Outline</button>
-              <button type="button" data-value="dither">Dither</button>
-              <button type="button" data-value="grayscale">Gray</button>
-              <button type="button" data-value="threshold">Threshold</button>
+          <div id="text-editor" class="design-editor hidden">
+            <label>Text <input id="design-text" type="text" value="" placeholder="Type the text to engrave" autocomplete="off" /></label>
+            <div class="seg" data-seg="text-style" role="group" aria-label="Text style">
+              <button type="button" data-value="outline" class="active">Outline</button>
+              <button type="button" data-value="filled">Filled</button>
             </div>
             <div class="grid2">
-              <label>Text <input id="design-text" type="text" value="HUENIT" /></label>
-              <label>Text size mm <input id="text-size" type="number" value="8" min="3" max="40" /></label>
-              <label>Filled font
+              <label>Font
                 <select id="filled-font">
                   <option value="sans">Sans</option>
                   <option value="serif">Serif</option>
                   <option value="mono">Mono</option>
                 </select>
               </label>
-              <label>QR text <input id="qr-text" type="text" value="HUENIT" /></label>
-              <label>Quick shape
-                <select id="quick-shape">
-                  <option value="rect">Rectangle border</option>
-                  <option value="circle">Circle</option>
-                  <option value="triangle">Triangle</option>
-                </select>
+              <label class="slider">Size <output id="text-size-out">8 mm</output>
+                <input id="text-size" type="range" min="3" max="40" value="8" />
               </label>
             </div>
-            <button id="make-filled" type="button">Filled text</button>
-          </details>
-          <p id="file-meta" class="note" role="status">No design loaded yet. Pick a photo, text, shape, or QR code.</p>
+          </div>
+          <div id="shape-editor" class="design-editor hidden">
+            <div class="seg" data-seg="quick-shape" role="group" aria-label="Shape">
+              <button type="button" data-value="rect" class="active">Rectangle</button>
+              <button type="button" data-value="circle">Circle</button>
+              <button type="button" data-value="triangle">Triangle</button>
+            </div>
+            <select id="quick-shape" class="hidden" aria-hidden="true">
+              <option value="rect">Rectangle</option>
+              <option value="circle">Circle</option>
+              <option value="triangle">Triangle</option>
+            </select>
+            <label class="slider">Size <output id="shape-size-out">40 mm</output>
+              <input id="shape-size" type="range" min="10" max="80" value="40" />
+            </label>
+          </div>
+          <div id="qr-editor" class="design-editor hidden">
+            <label>QR content <input id="qr-text" type="text" value="" placeholder="Words or a link" autocomplete="off" /></label>
+          </div>
+          <div id="photo-editor" class="design-editor hidden">
+            <select id="raster-mode" class="hidden" aria-hidden="true">
+              <option value="outline">Outline</option>
+              <option value="dither">Dithered photo</option>
+              <option value="grayscale">Grayscale</option>
+              <option value="threshold">Threshold</option>
+            </select>
+            <div class="seg" data-seg="raster-mode" role="group" aria-label="Photo style">
+              <button type="button" data-value="outline" class="active">Outline</button>
+              <button type="button" data-value="dither">Dither</button>
+              <button type="button" data-value="grayscale">Gray</button>
+              <button type="button" data-value="threshold">Threshold</button>
+            </div>
+            <label class="slider" id="photo-threshold-wrap">Threshold <output id="photo-threshold-out">140</output>
+              <input id="photo-threshold" type="range" min="20" max="230" value="140" />
+            </label>
+            <label class="slider">Contrast <output id="photo-contrast-out">0</output>
+              <input id="photo-contrast" type="range" min="-80" max="80" value="0" />
+            </label>
+          </div>
+          <canvas id="design-preview" class="design-preview hidden" width="640" height="360" aria-label="Engraving preview"></canvas>
+          <p id="file-meta" class="note" role="status">Choose a photo, text, shape, or QR code.</p>
           <button id="to-preview" class="primary" type="button" disabled>See placement</button>
         </div>
 
