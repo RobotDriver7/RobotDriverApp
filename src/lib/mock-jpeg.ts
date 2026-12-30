@@ -1,10 +1,31 @@
-/** 160×120 mock snapshot: a dark rectangle rotated 25° on a light table. */
-export const MOCK_CAMERA_JPEG_BASE64 =
-  "/9j//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABqAAEAAwEBAQEAAAAAAAAAAAAABgcIBAUDAgEBAAAAAAAAAAAAAAAAAAAAABAAAgIBAwMEAgEEAwEAAAAAAAERAgMxBCFBIhIFBjITUUIUkSNTYWJy0VIRAQAAAAAAAAAAAAAAAAAAAAD/wAARCAB4AKADARIAAhIAAxIA/9oADAMBAAIRAxEAPwC3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIP7g3b22ydateWd/Xqp8Wu9pNOVHa/x5JyAEyx5KZaq9LVvV6Wq1ZOOOGuNTLO23m42dvLDktjb1jR6/KrmtolxKcdAA1YVHs/c6dvHdY1VN/PFMLT5UbbhcttNvoqgBbhx4Nxi3NFfFeuSr61enCcNapw1KcNAB2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEV9Z3b2eyyWrbxveMdH3TNtYddGq+TTnVABTfre+/m7u3i5x4uykPhx8rqLOr8no1rVVIeAAAAAAdmDcZdtdXxXtjsutXqpThrRqUpTlM4wAtPZe5slO3dU+1f5KJVv11rxS3RceML8lWABqzbbzb7yvlhyVyJaxqtflVxasw4lKehlnHkvisr0tallpardWp44a50ADXBRGx9x7jBFNwvvpwvLTIlwtdLwp+Xc2+bABe54mz9R22+rOHIm4l0fF66TNX0UpeSms6MAPbAAAAAAAAAAAAAAAAAAAAAAADxPUd4tjtsmZxKUUT/a7+KiVK62hz4psAKX9wb3+Vu3jr8NvNF/u/7vRPVKvVdsrUggAAAAAAAAAAAAAAAAAAABO9l7g3e17cj/AJFPxd9610ycvV/srcKFBBAA07sfU9t6gn9VmrJS8dlF0pieqa/6txKk8X2/sv4u0WS3z3EXf+qfotWtG7dH3Q9AAnYAAAAAAAAAAAAAAAAAAj3qPp2P1LEqXvejq3arq+PKI7q6WX9H+GpZIQAzjvvRN3spt4/bjUv7Kcwueb1+VeFLfNV/9GjgAyCaX3fo+y3ifliVLNt/Zjil5bTbfEWb/wCSergAM0E73vt/d7Xuxr+RT80XetNcfL1f6u3ClwAEEAAAAAAAAAAAAAB7fp2ztvtzjwqYbm7X60Xycw4fSsqPJpFre2dose3vuHXuy2davtf9uv46qbzKb58VwAFlVqqVVapVSSSSUJJaJJaJH7AAAAAAAAAAAAAAAAAAAAAAAAAAAAADxN56dtt9WM2NNxCuuL11iLLopb8XNZ1R7YAURvvbm4wTfbv76cvx0yJcvTS8KPj3Nvipe4AZHyY74rOl62pZa1snVqeeU+dDU252e33lfHNjrkS0nVafGyi1ZhTDU9QAymWnvfbOSndtb/av8d2q36aW4pbq+fGF+QAqw7M+3y7a7plpbHZdLLVS1KejUpw1KYAfbZ7a283GPDXh3tE8cLW1obUxVNxPJaftfaOtcu5tX5f28b7phc34+LTfip55q0AFp48dcVK0oorSqrVcuFVQlL50PsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcefb4tzR0y0rkq+llpw1KeqcNw1DR2ABzYcOPb4648dVSlVCqun/rerb5b5Z0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/2Q==";
+import { encodeJpeg } from "./jpeg-encode";
+import { renderPhotoMat, type RgbaImage } from "./mat-synth";
 
+let cached: Uint8Array | null = null;
+
+function halfSize(image: RgbaImage): RgbaImage {
+  const width = Math.max(8, Math.floor(image.width / 2));
+  const height = Math.max(8, Math.floor(image.height / 2));
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const src = ((y * 2) * image.width + x * 2) * 4;
+      const dst = (y * width + x) * 4;
+      data[dst] = image.data[src]!;
+      data[dst + 1] = image.data[src + 1]!;
+      data[dst + 2] = image.data[src + 2]!;
+      data[dst + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
+/** Procedural mock camera JPEG: green mat, ruled grid, and a light wood square. */
 export function mockCameraJpeg(): Uint8Array {
-  const binary = atob(MOCK_CAMERA_JPEG_BASE64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
+  if (!cached) cached = encodeJpeg(halfSize(renderPhotoMat()), 78);
+  return cached;
+}
+
+export function mockPhotoImage() {
+  return renderPhotoMat();
 }

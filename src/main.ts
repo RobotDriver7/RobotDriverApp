@@ -39,7 +39,8 @@ import {
   type MatPose,
   type MatTeachPoint,
 } from "./lib/mat-pose";
-import { MAT_INCH_MM, renderMat, type RgbaImage } from "./lib/mat-synth";
+import { MAT_INCH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
+import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
 import { DEFAULT_TOUCH_LIMITS, judgeTouchSample, paperStepZ } from "./lib/touchoff";
@@ -176,7 +177,7 @@ const session = new GcodeSession({
     $("disconnect").setAttribute("disabled", "true");
     lastHeartbeat = 0;
     linkPhase = "disconnected";
-    $("camera-bridge-status").textContent = "Camera bridge: not heard yet. After every power-up, press the camera button.";
+    $("camera-bridge-status").textContent = "Stock camera. No install needed.";
     if (bleDrop) {
       setLink(BLUETOOTH_DISCONNECTED_HINT);
       showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
@@ -261,6 +262,7 @@ let matFit: MatFit | null = loadJson<MatFit>("huenit-mat-fit");
 let matPlane: MatPlane | null = matFit ? fitMatPlane(matFit.pose.points) : null;
 let regPoints: MatTeachPoint[] = [];
 let regIndex = 0;
+let registering = false;
 let autoConfirm: ((ok: boolean) => void) | null = null;
 let pointerConfirmed = false;
 let scrapConfirmed = false;
@@ -304,7 +306,40 @@ function setLaserState(text: string): void {
   updateStopButton();
 }
 
+function bridgeEnabled(): boolean {
+  const box = document.getElementById("use-bridge") as HTMLInputElement | null;
+  return !!box?.checked;
+}
+
+function updateAppState(): void {
+  const status = streamer.currentStatus;
+  const running = status === "running" || status === "paused" || status === "stopping" || motionBusy || laser.on;
+  const errored = linkPhase === "disconnected" || document.documentElement.dataset.fault === "1";
+  let state = "setup";
+  if (errored) state = "error";
+  else if (session.isOpen && running) state = "running";
+  else if (session.isOpen) state = "ready";
+  document.documentElement.dataset.state = state;
+  const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const colors = {
+    setup: theme === "light" ? "#f3e2a8" : "#3a3420",
+    ready: theme === "light" ? "#cfe8d6" : "#1c3328",
+    running: theme === "light" ? "#b7dfc4" : "#173828",
+    error: theme === "light" ? "#f0c8c4" : "#3a2222",
+  } as const;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors[state as keyof typeof colors]);
+}
+
+function haptic(): void {
+  try {
+    navigator.vibrate?.(8);
+  } catch {
+    /* Some browsers expose vibrate and still reject it. */
+  }
+}
+
 function updatePill(): void {
+  updateAppState();
   const link = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
   if (linkPhase === "reconnecting") {
     $("pill-link").textContent = "Reconnecting";
@@ -325,6 +360,10 @@ function updatePill(): void {
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
   $("pill-laser").classList.toggle("hot", /laser on|guide beam|pointer on/i.test(laserText));
+  const next = document.getElementById("connect-next");
+  if (next) next.classList.toggle("hidden", !session.isOpen);
+  const regPose = document.getElementById("reg-pose");
+  if (regPose) regPose.textContent = $("pose").textContent;
 }
 
 function updateStopButton(): void {
@@ -332,6 +371,10 @@ function updateStopButton(): void {
   const streaming = status === "running" || status === "paused" || status === "stopping";
   const show = streaming || motionBusy || laser.on;
   $("estop").classList.toggle("hidden", !show);
+  $("pause").classList.toggle("hidden", !streaming);
+  $("resume").classList.toggle("hidden", status !== "paused");
+  $("stop").classList.toggle("hidden", !streaming);
+  updateAppState();
 }
 
 function haltMotion(reason: string): void {
@@ -370,6 +413,7 @@ function wireChrome(): void {
     localStorage.setItem("huenit-theme", next);
     $("theme-toggle").textContent = next === "dark" ? "Use light theme" : "Use dark theme";
     scene?.applyTheme(next === "dark");
+    updateAppState();
   });
   for (const id of ["power", "feed", "margin"]) {
     $(id).addEventListener("input", () => syncSliderLabels());
@@ -539,12 +583,13 @@ async function testConnection(): Promise<void> {
     }
     session.setNoAck(false);
   }
-  $("test-status").textContent = "Testing M115 and M1008 A3…";
+  $("test-status").textContent = "Testing the connection…";
   try {
     const firmware = await session.command("M115", INTERACTIVE_TIMEOUT_MS);
     const pose = await session.command(CMD_QUERY_POSE_ALT, INTERACTIVE_TIMEOUT_MS);
     hideBusyBanner();
-    $("test-status").textContent = `M115: ${replyText(firmware.lines, "ok")} · M1008 A3: ${replyText(pose.lines, "ok")}`;
+    $("test-status").textContent = "Connection looks good. The arm answered and the position was read.";
+    logLine(`Test ${replyText(firmware.lines, "ok")} · ${replyText(pose.lines, "ok")}`);
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
     const message = error instanceof Error ? error.message : "no reply";
@@ -567,12 +612,18 @@ function usbOnlyNote(): string | null {
 
 function cameraRunSelected(): boolean {
   const box = document.getElementById("camera-run") as HTMLInputElement | null;
-  return !!box?.checked;
+  return bridgeEnabled() && !!box?.checked;
 }
 
 function syncCameraRunDefault(): void {
   const box = document.getElementById("camera-run") as HTMLInputElement | null;
+  const wrap = document.getElementById("camera-run-wrap");
+  if (wrap) wrap.classList.toggle("hidden", !bridgeEnabled());
   if (!box) return;
+  if (!bridgeEnabled()) {
+    box.checked = false;
+    return;
+  }
   if (lastLink === "ble") box.checked = !session.repliesExpected;
   if (lastLink === "usb" || lastLink === "mock") box.checked = false;
 }
@@ -600,6 +651,7 @@ async function connectPort(
   lastLink = kind;
   syncCameraRunDefault();
   linkPhase = "connected";
+  delete document.documentElement.dataset.fault;
   lastHeartbeat = 0;
   $("disconnect").removeAttribute("disabled");
   setLink(label);
@@ -658,6 +710,7 @@ function bindBlePort(port: BluetoothSerialPort): void {
     }
     if (state === "connected" && session.isOpen) {
       linkPhase = "connected";
+      delete document.documentElement.dataset.fault;
       setLink(`Bluetooth: ${rememberedBleDevice()?.name || "HUENIT"}`);
       hideBusyBanner();
       updatePill();
@@ -762,7 +815,7 @@ $("reconnect-usb").addEventListener("click", () => {
 
 $("mock").addEventListener("click", () => {
   const camera = new URLSearchParams(location.search).get("mockCamera");
-  const mode = camera === "missing" || camera === "silent" ? camera : "bridge";
+  const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
   void connectPort(new MockArmPort(mode), "Mock arm connected", "mock");
 });
 
@@ -863,6 +916,8 @@ $("disconnect").addEventListener("click", () => {
 });
 
 async function emergencyStop(): Promise<void> {
+  document.documentElement.dataset.fault = "1";
+  updateAppState();
   const cancelledCameraJob = cameraJobRunning;
   heldJog.clear();
   jogReleaseRequested = true;
@@ -908,8 +963,8 @@ $("stop").addEventListener("click", () => void emergencyStop());
 
 function updateEstimate(): void {
   if (!commands.length) {
-    $("time-estimate").textContent = "Job time appears after G-code is generated.";
-    $("run-meta").textContent = "Drop a G-code file here.";
+    $("time-estimate").textContent = "Job time appears after the job is prepared.";
+    $("run-meta").textContent = "Drop a job file here.";
     return;
   }
   const estimate = estimateJobSeconds(commands);
@@ -1075,7 +1130,7 @@ $("run").addEventListener("click", () => {
       return;
     }
     if (commands.length === 0) {
-      $("progress-text").textContent = "Load G-code first.";
+      $("progress-text").textContent = "Prepare a job first.";
       return;
     }
     refreshEnvelope(simulatePath(commands, { x: 0, y: 180, z: 0 }, currentScale()).points);
@@ -1199,6 +1254,8 @@ async function finishJog(message: string): Promise<void> {
       const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
       if (pose.pose) currentPose = pose.pose;
     }
+    $("pose").textContent = formatPose(currentPose);
+    updatePill();
     $("jog-status").textContent = message;
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
@@ -1230,6 +1287,8 @@ async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> 
       const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
       if (pose.pose) currentPose = pose.pose;
     }
+    $("pose").textContent = formatPose(currentPose);
+    updatePill();
     hideBusyBanner();
     $("jog-status").textContent = `Jog reply: ${replyText(lines, "ok")}`;
   } catch (error) {
@@ -1360,6 +1419,13 @@ $("laser-guide").addEventListener("click", () => {
   })();
 });
 
+function closeSheets(): void {
+  $("more-sheet").classList.add("hidden");
+  $("help-sheet").classList.add("hidden");
+  $("sheet-backdrop").classList.add("hidden");
+  $("more-toggle").setAttribute("aria-expanded", "false");
+}
+
 function showTab(name: string, flow = ""): void {
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
@@ -1370,8 +1436,7 @@ function showTab(name: string, flow = ""): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
-  $("more-sheet").classList.add("hidden");
-  $("more-toggle").setAttribute("aria-expanded", "false");
+  closeSheets();
   if (name === "preview") {
     ensureScene();
     scene?.resize();
@@ -1396,7 +1461,13 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [
 $("more-toggle").addEventListener("click", () => {
   const sheet = $("more-sheet");
   const open = sheet.classList.contains("hidden");
-  sheet.classList.toggle("hidden", !open);
+  if (open) {
+    $("help-sheet").classList.add("hidden");
+    sheet.classList.remove("hidden");
+    $("sheet-backdrop").classList.remove("hidden");
+  } else {
+    closeSheets();
+  }
   $("more-toggle").setAttribute("aria-expanded", open ? "true" : "false");
 });
 
@@ -1418,6 +1489,10 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button"
       showTab("place", "preview");
       $("design-card").classList.add("hidden");
       $("preview-card").classList.remove("hidden");
+      if (registering) {
+        showRegistration();
+        return;
+      }
       void runPlacement();
       return;
     }
@@ -1834,8 +1909,24 @@ async function snapArmCamera(): Promise<Uint8Array> {
 
 $("snap-arm").addEventListener("click", () => {
   void (async () => {
+    if (lastLink === "mock") {
+      showRgba(renderPhotoMat());
+      $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
+      return;
+    }
     if (!session.isOpen) {
-      $("camera-status").textContent = "Connect the arm first. The camera is reached through that same link.";
+      $("camera-status").textContent = "Connect the arm first.";
+      return;
+    }
+    if (!bridgeEnabled()) {
+      const frame = cameraLink?.latestFrame();
+      if (frame) {
+        await showJpeg(frame);
+        $("camera-status").textContent = "Picture received from the stock camera.";
+        return;
+      }
+      $("camera-status").textContent = STOCK_CAMERA_UNAVAILABLE;
+      showCameraNext(STOCK_CAMERA_UNAVAILABLE);
       return;
     }
     const usbOnly = usbOnlyNote();
@@ -1847,7 +1938,7 @@ $("snap-arm").addEventListener("click", () => {
       $("camera-status").textContent = "Move to the capture pose before snapping.";
       return;
     }
-    $("camera-status").textContent = "Pinging the camera bridge…";
+    $("camera-status").textContent = "Asking the camera bridge for a picture…";
     hideCameraNext();
     try {
       const frame = await snapArmCamera();
@@ -1941,7 +2032,11 @@ $("detect").addEventListener("click", () => {
     $("cal-status").textContent = "Snap or load a view first.";
     return;
   }
-  const found = detectWorkpieceBorder(viewImage.data, viewImage.width, viewImage.height);
+  const mat = detectMat(viewImage);
+  const piece = mat ? detectWorkpieceOnMat(viewImage, mat) : null;
+  const found = piece
+    ? { points: piece.outlinePx, area: piece.outlinePx.length }
+    : detectWorkpieceBorder(viewImage.data, viewImage.width, viewImage.height);
   if (!found) {
     $("cal-status").textContent = "No workpiece border found.";
     return;
@@ -2012,7 +2107,13 @@ $("nudge-right").addEventListener("click", () => {
   const place = placementFromInputs();
   writePlacement({ ...place, centerX: place.centerX + 1 });
 });
-$("rot-left").addEventListener("click", () => {
+  const nudgeRotation = (delta: number) => {
+    const place = placementFromInputs();
+    writePlacement({ ...place, rotationDeg: place.rotationDeg + delta });
+  };
+  $("preview-rot-left").addEventListener("click", () => nudgeRotation(-5));
+  $("preview-rot-right").addEventListener("click", () => nudgeRotation(5));
+  $("rot-left").addEventListener("click", () => {
   const place = placementFromInputs();
   writePlacement({ ...place, rotationDeg: place.rotationDeg - 5 });
 });
@@ -2284,7 +2385,7 @@ function generateDesign(): void {
     );
     return;
   }
-  $("file-meta").textContent = "Load a photo, PNG, JPG, SVG, G-code, text, shape, or QR design first.";
+  $("file-meta").textContent = "Load a photo, PNG, JPG, SVG, job file, text, shape, or QR design first.";
 }
 
 $("generate").addEventListener("click", () => generateDesign());
@@ -2453,7 +2554,7 @@ $("run-checks").addEventListener("click", () => {
       const stop = session.onLine((line) => ingestCameraLine(state, line));
       await session.command(CAMERA_PING_COMMAND, 8000);
       stop();
-      add(state.pong ? `Camera bridge: CAMPONG ${state.pong}` : "Camera bridge: no CAMPONG. Install the bridge or use the phone camera.");
+      add(state.pong ? `Camera bridge: CAMPONG ${state.pong}` : "Stock camera: no bridge reply. Register the mat, or enable the optional bridge under Advanced.");
     } catch (error) {
       add(`Camera ping failed: ${error instanceof Error ? error.message : "error"}`);
     }
@@ -2525,7 +2626,7 @@ async function renderJobs(): Promise<void> {
 $("save-job").addEventListener("click", () => {
   void (async () => {
     if (!gcodeText) {
-      $("job-list").textContent = "Generate or load G-code before saving.";
+      $("job-list").textContent = "Prepare or load a job before saving.";
       return;
     }
     const thumb = document.createElement("canvas");
@@ -2608,18 +2709,30 @@ async function confirmPointer(): Promise<boolean> {
   return ok;
 }
 
+function setPreviewChrome(visible: boolean): void {
+  for (const id of ["preview-stage", "preview-actions", "map-readout", "work-measure", "reach-readout"]) {
+    $(id).classList.toggle("hidden", !visible);
+  }
+  document.querySelector(".preview-toggle")?.classList.toggle("hidden", !visible);
+}
+
 function needUser(text: string, panel: "reg" | "pointer" | ""): void {
   $("need-user").classList.remove("hidden");
   $("need-user-text").textContent = text;
   $("reg-panel").classList.toggle("hidden", panel !== "reg");
   $("pointer-panel").classList.toggle("hidden", panel !== "pointer");
+  setPreviewChrome(false);
+  $("flow-status").classList.add("hidden");
   flowStatus(text);
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function clearNeedUser(): void {
   $("need-user").classList.add("hidden");
   $("reg-panel").classList.add("hidden");
   $("pointer-panel").classList.add("hidden");
+  $("flow-status").classList.remove("hidden");
+  setPreviewChrome(true);
 }
 
 function drawDiagram(): void {
@@ -2633,7 +2746,8 @@ function drawDiagram(): void {
   svg.innerHTML = `<rect x="28" y="28" width="164" height="114" fill="none" stroke="#e8f6ee" stroke-width="3"/>`;
   corners.forEach((corner, index) => {
     const active = index === regIndex;
-    svg.innerHTML += `<circle cx="${corner.x}" cy="${corner.y}" r="${active ? 9 : 5}" fill="${active ? "#ff7a33" : "#e8f6ee"}"/><text x="${corner.x + 8}" y="${corner.y - 8}" fill="#e8f6ee" font-size="11">${corner.label}</text>`;
+    const labelY = corner.y > 90 ? corner.y - 12 : corner.y + 18;
+    svg.innerHTML += `<circle cx="${corner.x}" cy="${corner.y}" r="${active ? 9 : 5}" fill="${active ? "#ff7a33" : "#e8f6ee"}"/><text x="${corner.x + 10}" y="${labelY}" fill="#e8f6ee" font-size="11">${corner.label}</text>`;
   });
 }
 
@@ -2686,16 +2800,33 @@ function fitDetectedWorkpiece(): boolean {
 }
 
 async function captureMatView(): Promise<boolean> {
-  if (lastLink === "mock") {
-    showRgba(renderMat({
-      rotationDeg: 14,
-      perspective: 0.4,
-      workpiece: { xIn: 2.4, yIn: 1.7, wIn: 3, hIn: 3, angleDeg: 12, color: [92, 62, 40] },
-    }));
+  const path = chooseCameraPath({
+    mock: lastLink === "mock",
+    bridgeEnabled: bridgeEnabled(),
+    bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
+    stockFrame: !!cameraLink?.latestFrame(),
+  });
+  if (path === "mock-stock") {
+    showRgba(renderPhotoMat());
+    $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
     return true;
   }
   if (!session.isOpen) {
     needUser("Connect the arm first.", "");
+    return false;
+  }
+  if (path === "stock-frame") {
+    const frame = cameraLink?.latestFrame();
+    if (frame) {
+      await showJpeg(frame);
+      $("camera-status").textContent = "Picture received from the stock camera. Finding the workpiece.";
+      return true;
+    }
+  }
+  if (path !== "bridge") {
+    showCameraNext(STOCK_CAMERA_UNAVAILABLE);
+    needUser(`${STOCK_CAMERA_UNAVAILABLE} You can also place the piece without the camera.`, "");
+    $("manual-panel").classList.remove("hidden");
     return false;
   }
   try {
@@ -2720,13 +2851,21 @@ async function captureMatView(): Promise<boolean> {
 }
 
 async function runPlacement(): Promise<void> {
-  clearNeedUser();
-  if (!designImage && !designLines && !gcodeText) {
-    flowStatus("Choose a photo or design first.");
+  if (registering) {
+    showRegistration();
     return;
   }
+  clearNeedUser();
   if (!session.isOpen) {
     needUser("Connect the arm, or the mock arm, first.", "");
+    return;
+  }
+  if (!matFit && lastLink !== "mock") {
+    startRegistration();
+    return;
+  }
+  if (!designImage && !designLines && !gcodeText) {
+    flowStatus("Choose a photo or design first.");
     return;
   }
   if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
@@ -2749,9 +2888,7 @@ async function runPlacement(): Promise<void> {
     matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
   }
   if (!matFit) {
-    regIndex = 0;
-    drawDiagram();
-    needUser("Touch the outer ruler corners once. The highlighted corner is next. Nudge if the pointer is not exactly on it, then save.", "reg");
+    startRegistration();
     return;
   }
   flowStatus("Taking the picture…");
@@ -2795,7 +2932,7 @@ async function runPlacement(): Promise<void> {
   }
   generateDesign();
   drawView();
-  flowStatus("Drag to move. Use the rotate handle to turn. Confirm when the placement looks right.");
+  flowStatus("Drag to move. Rotate with the buttons or the handle. Confirm when the placement looks right.");
 }
 
 let placementConfirmed = false;
@@ -2823,16 +2960,30 @@ async function measureDotHeight(): Promise<number | null> {
   return workpieceHeightFromDot(heightCal, bareDotPixel, dot.pixel);
 }
 
+function showRegistration(): void {
+  showTab("place", "preview");
+  $("design-card").classList.add("hidden");
+  $("preview-card").classList.remove("hidden");
+  drawDiagram();
+  const corner = RULER_CORNERS[regIndex];
+  const label = corner ? corner.label : "0,0";
+  needUser(`Jog the tip onto outer ruler corner ${label}, then save. Use a large step to travel, then a small step to land on the corner.`, "reg");
+  $("corner-guide").textContent = `Corner ${label} is next.`;
+}
+
 function startRegistration(): void {
   const usbOnly = usbOnlyNote();
   if (usbOnly) {
     $("auto-status").textContent = usbOnly;
     return;
   }
+  registering = true;
   regPoints = [];
   regIndex = 0;
-  drawDiagram();
-  needUser("Touch the highlighted ruler corner, nudge if needed, then save. The pose is read with M1008 A3.", "reg");
+  $<HTMLSelectElement>("step").value = "10";
+  const regStep = document.getElementById("reg-step") as HTMLSelectElement | null;
+  if (regStep) regStep.value = "10";
+  showRegistration();
 }
 
 async function saveCorner(): Promise<void> {
@@ -2849,6 +3000,7 @@ async function saveCorner(): Promise<void> {
   }
   if (regIndex >= RULER_CORNERS.length || (regPoints.filter((point) => !point.skipped).length >= 3 && regIndex >= 3 && regPoints.some((point) => point.skipped))) {
     if (!fit || !fit.ok) {
+      registering = true;
       needUser(fit?.message || "A corner touch looks wrong. Redo the flagged corner.", "reg");
       return;
     }
@@ -2860,6 +3012,7 @@ async function saveCorner(): Promise<void> {
         logLine("! Camera did not store the mat registration. Camera-run jobs need that pose on the camera.");
       });
     }
+    registering = false;
     $("reg-status").textContent = `${fit.message} ${matPlane?.message ?? ""} ${matReachWarning(fit.pose)}`;
     clearNeedUser();
     if (preferManual) applyManualPlacement();
@@ -2880,7 +3033,9 @@ async function saveCorner(): Promise<void> {
       }
     }
   }
+  registering = true;
   needUser(`Next corner ${next.label}. Nudge onto the exact outer ruler corner, then save.`, "reg");
+  $("corner-guide").textContent = `Corner ${next.label} is next.`;
 }
 
 async function runCameraJob(): Promise<void> {
@@ -2969,7 +3124,7 @@ async function runBurn(): Promise<void> {
     $("design-card").classList.add("hidden");
     $("preview-card").classList.remove("hidden");
     needUser("One-time pointer calibration on the reference mat. Pulse from zero, stop at the first clearly visible dot. A strip of masking tape or paper on the mat corner is safer than bare PVC.", "pointer");
-    $("pointer-status").textContent = "Next pulse is S0, laser off.";
+    $("pointer-status").textContent = "Next pulse is off, so the laser stays dark.";
     return;
   }
   generateDesign();
@@ -2982,6 +3137,10 @@ function wireSimpleFlow(): void {
     showTab("place", "preview");
     $("design-card").classList.add("hidden");
     $("preview-card").classList.remove("hidden");
+    if (registering) {
+      showRegistration();
+      return;
+    }
     void runPlacement();
   });
   $("show-map").addEventListener("click", () => setPreviewViewMode("map"));
@@ -3087,14 +3246,14 @@ function wireSimpleFlow(): void {
       }
       if ($("pointer-pulse").dataset.zero !== "1") {
         pointerRampS = 0;
-        $("pointer-status").textContent = "S0 done, laser stayed off. Pulse S1 next.";
+        $("pointer-status").textContent = "The off pulse is done. Pulse the lowest pointer level next.";
         $("pointer-pulse").dataset.zero = "1";
         return;
       }
       pointerRampS += 1;
       try {
         await pulsePointerLevel(pointerRampS);
-        $("pointer-status").textContent = `Pulsed S${pointerRampS}. If the dot is clearly visible, stop. Otherwise pulse the next level.`;
+        $("pointer-status").textContent = `Pulsed level ${pointerRampS}. If the dot is clearly visible, stop. Otherwise pulse the next level.`;
       } catch (error) {
         $("pointer-status").textContent = error instanceof Error ? error.message : "Pointer pulse failed.";
       }
@@ -3102,14 +3261,14 @@ function wireSimpleFlow(): void {
   });
   $("pointer-visible").addEventListener("click", () => {
     if (pointerRampS < 1) {
-      $("pointer-status").textContent = "Pulse at least S1 before marking the dot visible.";
+      $("pointer-status").textContent = "Pulse at least the lowest pointer level before marking the dot visible.";
       return;
     }
     localStorage.setItem("huenit-pointer-s", String(pointerRampS));
     localStorage.setItem("huenit-pointer-threshold", String(pointerRampS));
     $<HTMLInputElement>("pointer-s").value = String(pointerRampS);
     $<HTMLInputElement>("pointer-threshold").value = String(pointerRampS);
-    $("pointer-status").textContent = `Pointer saved at S${pointerRampS} for every job.`;
+    $("pointer-status").textContent = `Pointer saved at level ${pointerRampS} for every job.`;
     clearNeedUser();
   });
   $("pointer-save").addEventListener("click", () => {
@@ -3263,7 +3422,7 @@ function applyManualPlacement(): void {
   clearNeedUser();
   $("manual-panel").classList.add("hidden");
   drawView();
-  flowStatus("Drag to move. Use the rotate handle to turn. Confirm when the placement looks right.");
+  flowStatus("Drag to move. Rotate with the buttons or the handle. Confirm when the placement looks right.");
 }
 
 async function frameThenBurn(): Promise<void> {
@@ -3338,18 +3497,59 @@ async function saveDotSample(which: 1 | 2): Promise<void> {
   $("dot-status").textContent = `Saved dot sample ${which} at Z ${z.toFixed(2)}.`;
 }
 
+function wireHelp(): void {
+  const sheet = $("help-sheet");
+  const text = $("help-sheet-text");
+  document.body.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("button, .filebtn, .flow button")) haptic();
+    const help = target.closest<HTMLElement>("[data-help]");
+    if (!help) return;
+    event.preventDefault();
+    text.textContent = help.dataset.help || "";
+    $("more-sheet").classList.add("hidden");
+    sheet.classList.remove("hidden");
+    $("sheet-backdrop").classList.remove("hidden");
+    $("help-sheet-close").focus();
+  });
+  $("help-sheet-close").addEventListener("click", () => closeSheets());
+  $("sheet-backdrop").addEventListener("click", () => closeSheets());
+  $("connect-next").addEventListener("click", () => {
+    showTab("place", "design");
+    $("design-card").classList.remove("hidden");
+    $("preview-card").classList.add("hidden");
+  });
+  $("reg-step").addEventListener("change", () => {
+    $<HTMLSelectElement>("step").value = $<HTMLSelectElement>("reg-step").value;
+  });
+  $("step").addEventListener("change", () => {
+    const regStep = document.getElementById("reg-step") as HTMLSelectElement | null;
+    if (regStep) regStep.value = $<HTMLSelectElement>("step").value;
+  });
+  $("use-bridge").addEventListener("change", () => {
+    syncCameraRunDefault();
+    if (!bridgeEnabled()) $("camera-bridge-status").textContent = "Stock camera. No install needed.";
+  });
+}
+
 ensureScene();
 wireChrome();
 wireSimpleFlow();
+wireHelp();
 updateStopButton();
+updateAppState();
 refreshBleDiagnostics();
 session.onLine((line) => {
   if (!isCameraHeartbeat(line)) return;
   lastHeartbeat = Date.now();
-  $("camera-bridge-status").textContent = "Camera bridge running";
+  if (bridgeEnabled()) $("camera-bridge-status").textContent = "Camera bridge running";
 });
 window.setInterval(() => {
   if (!session.isOpen) return;
+  if (!bridgeEnabled()) {
+    $("camera-bridge-status").textContent = "Stock camera. No install needed.";
+    return;
+  }
   if (lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS) return;
   $("camera-bridge-status").textContent =
     "Camera bridge not running. Press the camera button. Amber eye LEDs mean the launcher failed.";

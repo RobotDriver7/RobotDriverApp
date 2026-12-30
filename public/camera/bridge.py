@@ -258,13 +258,22 @@ def find_work():
         corners = _corners_of(mat)
     ordered, certain = _order_mat_corners(img, corners)
     roi = mat.rect()
+    # Keep the search inside the green field so the white ruler is not the workpiece.
+    inset = 8
+    if roi[2] > inset * 3 and roi[3] > inset * 3:
+        roi = (roi[0] + inset, roi[1] + inset, roi[2] - inset * 2, roi[3] - inset * 2)
     works = img.find_blobs([GREEN_LAB], invert=True, roi=roi, pixels_threshold=80, area_threshold=80, merge=True)
     if not works:
         raise ValueError("no_workpiece")
-    # Drop thin white grid marks: keep the largest blob that is not mostly white.
+    # Drop thin white grid marks. A white workpiece is large and filled, not a one-pixel line.
     candidates = []
     for blob in works:
         if blob.pixels() < 80:
+            continue
+        fill = blob.pixels() / float(max(1, blob.w() * blob.h()))
+        if fill < 0.28 and min(blob.w(), blob.h()) < 8:
+            continue
+        if blob.w() > roi[2] * 0.86 and blob.h() > roi[3] * 0.86:
             continue
         candidates.append(blob)
     if not candidates:
@@ -368,16 +377,19 @@ def load_reg():
         return None
 
 
-def calibrate_lab():
+def sample_lab():
     global GREEN_LAB
     import sensor
     ensure_sensor()
     img = sensor.snapshot()
     greens = img.find_blobs([GREEN_LAB], pixels_threshold=200, area_threshold=400, merge=True)
     if not greens:
-        raise ValueError("no_mat")
-    mat = max(greens, key=lambda b: b.pixels())
-    stats = img.get_statistics(roi=mat.rect())
+        # The stored window missed this mat. Sample the middle of the frame.
+        roi = (img.width() // 4, img.height() // 4, img.width() // 2, img.height() // 2)
+        stats = img.get_statistics(roi=roi)
+    else:
+        mat = max(greens, key=lambda b: b.pixels())
+        stats = img.get_statistics(roi=mat.rect())
     # Keep a window around the sampled mat colour.
     lab = (
         max(0, int(stats.l_mean() - 25)),
@@ -393,6 +405,11 @@ def calibrate_lab():
     except Exception:
         import json
     _save_text("/flash/camlab.json", json.dumps(list(lab)))
+    return lab
+
+
+def calibrate_lab():
+    sample_lab()
     send_wait("CAMACK cal")
 
 
@@ -649,8 +666,13 @@ while True:
             elif s.startswith("CAMFIND"):
                 try:
                     find_work()
-                except Exception as e:
-                    send("CAMERR " + str(e)[:40].replace(" ", "_"))
+                except Exception:
+                    try:
+                        # On-device fallback: sample the mat colour, then look again.
+                        sample_lab()
+                        find_work()
+                    except Exception as e:
+                        send("CAMERR " + str(e)[:40].replace(" ", "_"))
                 buf = b""
             elif s.startswith("CAMCAL"):
                 try:

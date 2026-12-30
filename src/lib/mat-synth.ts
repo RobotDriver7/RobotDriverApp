@@ -27,8 +27,11 @@ export interface SynthMatOptions {
     hIn: number;
     angleDeg?: number;
     color?: [number, number, number];
+    kind?: "square" | "rectangle" | "circle" | "oval" | "triangle";
   };
   hideAngles?: boolean;
+  /** Soft lighting, sensor noise, and wood grain for the mock camera photo. */
+  photo?: boolean;
 }
 
 function setPx(image: RgbaImage, x: number, y: number, r: number, g: number, b: number): void {
@@ -99,7 +102,31 @@ function inWorkpiece(
   const dy = yMm - cy;
   const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
   const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-  return Math.abs(lx) <= (piece.wIn * MAT_INCH_MM) / 2 && Math.abs(ly) <= (piece.hIn * MAT_INCH_MM) / 2;
+  const hw = (piece.wIn * MAT_INCH_MM) / 2;
+  const hh = (piece.hIn * MAT_INCH_MM) / 2;
+  const kind = piece.kind ?? (Math.abs(piece.wIn - piece.hIn) < 0.05 ? "square" : "rectangle");
+  if (kind === "circle") return Math.hypot(lx, ly) <= Math.min(hw, hh);
+  if (kind === "oval") return (lx * lx) / (hw * hw) + (ly * ly) / (hh * hh) <= 1;
+  if (kind === "triangle") {
+    const verts = [
+      { x: 0, y: -hh },
+      { x: hw, y: hh },
+      { x: -hw, y: hh },
+    ];
+    const sign = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }) =>
+      (a.x - c.x) * (b.y - c.y) - (b.x - c.x) * (a.y - c.y);
+    const p = { x: lx, y: ly };
+    const b1 = sign(p, verts[0]!, verts[1]!) < 0;
+    const b2 = sign(p, verts[1]!, verts[2]!) < 0;
+    const b3 = sign(p, verts[2]!, verts[0]!) < 0;
+    return b1 === b2 && b2 === b3;
+  }
+  return Math.abs(lx) <= hw && Math.abs(ly) <= hh;
+}
+
+function hashNoise(x: number, y: number): number {
+  const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return n - Math.floor(n);
 }
 
 /** Render a green 8×6 inch mat, optionally rotated and in perspective, with a workpiece. */
@@ -152,14 +179,51 @@ export function renderMat(options: SynthMatOptions = {}): RgbaImage & { matToPix
         g = 240;
         b = 232;
       }
-      if (options.workpiece && inWorkpiece(mat.x, mat.y, options.workpiece)) {
+      const onPiece = Boolean(options.workpiece && inWorkpiece(mat.x, mat.y, options.workpiece));
+      if (onPiece && options.workpiece) {
         const color = options.workpiece.color ?? [92, 62, 40];
         r = color[0];
         g = color[1];
         b = color[2];
+        if (options.photo) {
+          const grain = Math.sin(mat.x * 0.35 + Math.sin(mat.y * 0.08) * 2) * 8 + (hashNoise(x, y) - 0.5) * 10;
+          r = Math.max(0, Math.min(255, r + grain));
+          g = Math.max(0, Math.min(255, g + grain * 0.7));
+          b = Math.max(0, Math.min(255, b + grain * 0.45));
+        }
+      }
+      if (options.photo) {
+        const light = 0.9 + 0.16 * (1 - y / height) + 0.05 * Math.sin(x / 90);
+        const noise = (hashNoise(x * 1.7, y * 1.3) - 0.5) * 7;
+        r = Math.max(0, Math.min(255, r * light + noise));
+        g = Math.max(0, Math.min(255, g * light + noise));
+        b = Math.max(0, Math.min(255, b * light + noise * 0.8));
       }
       setPx(image, x, y, r, g, b);
     }
   }
   return { ...image, matToPixel };
+}
+
+export const MOCK_PHOTO_WORKPIECE = {
+  xIn: 2.4,
+  yIn: 1.7,
+  wIn: 3,
+  hIn: 3,
+  angleDeg: 12,
+  color: [196, 154, 104] as [number, number, number],
+  kind: "square" as const,
+};
+
+/** Clean top-down mock camera photo of the 8×6 inch mat and a light wood square. */
+export function renderPhotoMat(options: SynthMatOptions = {}): RgbaImage & { matToPixel: Homography } {
+  return renderMat({
+    width: 640,
+    height: 480,
+    rotationDeg: 8,
+    perspective: 0.22,
+    workpiece: MOCK_PHOTO_WORKPIECE,
+    ...options,
+    photo: true,
+  });
 }

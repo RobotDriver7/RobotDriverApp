@@ -288,10 +288,17 @@ function orientationScore(
       if (x < 2 || y < 2 || x > widthMm - 2 || y > heightMm - 2) continue;
       const pixel = applyHomography(matToPixel, { x, y });
       if (!pixel) continue;
+      const ix = Math.round(pixel.x);
+      const iy = Math.round(pixel.y);
+      if (ix < 0 || iy < 0 || ix >= image.width || iy >= image.height) continue;
+      const [r, g, b] = rgbaAt(image, ix, iy);
+      const bright = sampleBright(image, pixel, 2);
+      // A workpiece can cover part of the angle marks. Score only the marks still visible on the mat.
+      if (!bright && !isMatGreen(r, g, b)) continue;
       total += 1;
-      hit += sampleBright(image, pixel, 2);
+      hit += bright;
     }
-    return total ? hit / total : 0;
+    return total >= 4 ? hit / total : 0;
   };
   for (const deg of [30, 45, 60]) angles += rayScore(deg);
   angles /= 3;
@@ -561,36 +568,106 @@ function orientedSize(points: readonly Point2[]): { width: number; height: numbe
   return best;
 }
 
+function colorDistance(a: [number, number, number], b: [number, number, number]): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function matColor(image: RgbaImage, corners: readonly Point2[]): [number, number, number] {
+  const samples: [number, number, number][] = [];
+  for (let y = 2; y < image.height - 2; y += 3) {
+    for (let x = 2; x < image.width - 2; x += 3) {
+      if (!insideQuad({ x, y }, corners)) continue;
+      const rgb = rgbaAt(image, x, y);
+      if (isMatGreen(rgb[0], rgb[1], rgb[2])) samples.push(rgb);
+    }
+  }
+  if (samples.length < 8) return [36, 132, 78];
+  const channel = (index: 0 | 1 | 2) => {
+    const values = samples.map((sample) => sample[index]).sort((a, b) => a - b);
+    return values[Math.floor(values.length / 2)]!;
+  };
+  return [channel(0), channel(1), channel(2)];
+}
+
+function nearMatEdge(matMm: Point2, marginMm: number): boolean {
+  return (
+    matMm.x < marginMm ||
+    matMm.y < marginMm ||
+    matMm.x > MAT_WIDTH_MM - marginMm ||
+    matMm.y > MAT_HEIGHT_MM - marginMm
+  );
+}
+
+/** Thick non-mat region inside the ruler. The white ruler, ticks, and grid lines are dropped. */
+export function workpieceMask(image: RgbaImage, mat: MatDetection): Uint8Array {
+  const width = image.width;
+  const height = image.height;
+  const green = matColor(image, mat.cornersPx);
+  const raw = new Uint8Array(width * height);
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      if (!insideQuad({ x, y }, mat.cornersPx)) continue;
+      const mapped = applyHomography(mat.homography, { x, y });
+      if (!mapped) continue;
+      const rgb = rgbaAt(image, x, y);
+      const dist = colorDistance(rgb, green);
+      const stillGreen = isMatGreen(rgb[0], rgb[1], rgb[2]) && dist < 58;
+      if (stillGreen || dist <= 36) continue;
+      const bright = isBrightMark(rgb[0], rgb[1], rgb[2]);
+      // The white ruler and ticks sit on the outer edge. A dark or wood piece may sit there too.
+      if (nearMatEdge(mapped, 7) && bright) continue;
+      if (bright && greenNearby(image, x, y, 3)) continue;
+      raw[y * width + x] = 1;
+    }
+  }
+  const thick = new Uint8Array(raw.length);
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      if (!raw[y * width + x]) continue;
+      let neighbors = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (raw[(y + dy) * width + (x + dx)]) neighbors += 1;
+        }
+      }
+      if (neighbors >= 12) thick[y * width + x] = 1;
+    }
+  }
+  return thick;
+}
+
 /** Segment the workpiece against the green mat and measure it in mat millimetres. */
 export function detectWorkpieceOnMat(image: RgbaImage, mat: MatDetection): WorkpieceOnMat | null {
+  const mask = workpieceMask(image, mat);
+  const blob = largestBlob(mask, image.width, image.height);
+  if (!blob || blob.cells.length < 40) return null;
+  let minX = image.width;
+  let minY = image.height;
+  let maxX = 0;
+  let maxY = 0;
+  for (const index of blob.cells) {
+    const x = index % image.width;
+    const y = (index / image.width) | 0;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  if (maxX - minX > image.width * 0.82 && maxY - minY > image.height * 0.82) return null;
   const painted: RgbaImage = {
     width: image.width,
     height: image.height,
     data: new Uint8ClampedArray(image.data.length),
   };
-  let workCount = 0;
-  for (let y = 0; y < image.height; y++) {
-    for (let x = 0; x < image.width; x++) {
-      const i = (y * image.width + x) * 4;
-      const [r, g, b] = rgbaAt(image, x, y);
-      const inside = insideQuad({ x, y }, mat.cornersPx);
-      const grid = isBrightMark(r, g, b) && greenNearby(image, x, y, 2);
-      const work = inside && !isMatGreen(r, g, b) && !grid;
-      if (work) {
-        painted.data[i] = r;
-        painted.data[i + 1] = g;
-        painted.data[i + 2] = b;
-        painted.data[i + 3] = 255;
-        workCount += 1;
-      } else {
-        painted.data[i] = 226;
-        painted.data[i + 1] = 226;
-        painted.data[i + 2] = 222;
-        painted.data[i + 3] = 255;
-      }
-    }
+  const inside = new Uint8Array(mask.length);
+  for (const index of blob.cells) inside[index] = 1;
+  for (let i = 0, p = 0; i < painted.data.length; i += 4, p++) {
+    const work = inside[p] === 1;
+    painted.data[i] = work ? 36 : 226;
+    painted.data[i + 1] = work ? 32 : 226;
+    painted.data[i + 2] = work ? 28 : 222;
+    painted.data[i + 3] = 255;
   }
-  if (workCount < 40) return null;
   const shape = detectWorkpieceShape(painted);
   if (!shape) return null;
   const outlineMatMm: Point2[] = [];
@@ -601,24 +678,117 @@ export function detectWorkpieceOnMat(image: RgbaImage, mat: MatDetection): Workp
   if (outlineMatMm.length < 3) return null;
   const center = applyHomography(mat.homography, shape.centroid);
   if (!center) return null;
-  const size = orientedSize(outlineMatMm);
-  const widthMm = Math.max(0, size.width - 0.8);
-  const heightMm = Math.max(0, size.height - 0.8);
+  const verticesMat = shape.vertices
+    .map((point) => applyHomography(mat.homography, point))
+    .filter((point): point is Point2 => point != null);
+  const measured = measureMatShape(shape.kind, outlineMatMm, verticesMat, center);
+  const widthMm = Math.max(0, measured.widthMm - 0.8);
+  const heightMm = Math.max(0, measured.heightMm - 0.8);
   const widthIn = widthMm / MAT_INCH_MM;
   const heightIn = heightMm / MAT_INCH_MM;
-  const shown = foldAngle(size.angleDeg, shape.kind === "square" || shape.kind === "rectangle" || shape.kind === "circle" ? 90 : 180);
-  const label = `${widthIn.toFixed(1)} x ${heightIn.toFixed(1)} in ${shape.kind}, rotated ${Math.round(shown)} degrees`;
+  const shown = foldAngle(measured.angleDeg, measured.kind === "triangle" ? 180 : 90);
+  const label = `${widthIn.toFixed(1)} x ${heightIn.toFixed(1)} in ${measured.kind}, rotated ${Math.round(shown)} degrees`;
   return {
-    shape,
+    shape: { ...shape, kind: measured.kind, confidence: Math.max(shape.confidence, measured.confidence) },
     outlinePx: shape.outline,
     outlineMatMm,
     centerMatMm: center,
     widthMm,
     heightMm,
     angleDeg: shown,
-    confidence: shape.confidence,
+    confidence: Math.max(shape.confidence, measured.confidence),
     label,
   };
+}
+
+function sideLengths(points: readonly Point2[]): number[] {
+  return points.map((point, index) => {
+    const next = points[(index + 1) % points.length]!;
+    return Math.hypot(next.x - point.x, next.y - point.y);
+  });
+}
+
+function cornerAngles(points: readonly Point2[]): number[] {
+  return points.map((point, index) => {
+    const prev = points[(index + points.length - 1) % points.length]!;
+    const next = points[(index + 1) % points.length]!;
+    const ax = prev.x - point.x;
+    const ay = prev.y - point.y;
+    const bx = next.x - point.x;
+    const by = next.y - point.y;
+    const denom = Math.hypot(ax, ay) * Math.hypot(bx, by);
+    if (denom < 1e-6) return 0;
+    const cosine = Math.max(-1, Math.min(1, (ax * bx + ay * by) / denom));
+    return (Math.acos(cosine) * 180) / Math.PI;
+  });
+}
+
+/** Classify again in mat millimetres, where the camera perspective is already removed. */
+function measureMatShape(
+  pixelKind: ShapeDetection["kind"],
+  outline: readonly Point2[],
+  vertices: readonly Point2[],
+  center: Point2,
+): { kind: ShapeDetection["kind"]; widthMm: number; heightMm: number; angleDeg: number; confidence: number } {
+  const size = orientedSize(outline);
+  let kind = pixelKind;
+  let confidence = 0.7;
+  if (vertices.length === 3) {
+    kind = "triangle";
+    confidence = 0.9;
+  } else if (vertices.length === 4) {
+    const sides = sideLengths(vertices);
+    const angles = cornerAngles(vertices);
+    const sideRatio = Math.max(...sides) / Math.max(1e-6, Math.min(...sides));
+    const angleError = angles.reduce((sum, angle) => sum + Math.abs(angle - 90), 0) / 4;
+    if (angleError < 16 && sideRatio < 1.14) {
+      kind = "square";
+      confidence = 0.92;
+    } else if (angleError < 18) {
+      kind = "rectangle";
+      confidence = 0.9;
+    }
+  }
+  if (kind !== "triangle" && kind !== "square" && kind !== "rectangle") {
+    const area = Math.abs(
+      outline.reduce((sum, point, index) => {
+        const next = outline[(index + 1) % outline.length]!;
+        return sum + point.x * next.y - next.x * point.y;
+      }, 0) / 2,
+    );
+    let peri = 0;
+    for (let i = 0; i < outline.length; i++) {
+      const next = outline[(i + 1) % outline.length]!;
+      peri += Math.hypot(next.x - outline[i]!.x, next.y - outline[i]!.y);
+    }
+    const circularity = peri > 0 ? (4 * Math.PI * area) / (peri * peri) : 0;
+    const aspect = size.width / Math.max(size.height, 1e-6);
+    if (circularity > 0.82 && aspect < 1.18) {
+      kind = "circle";
+      confidence = Math.min(0.99, circularity);
+    } else if (circularity > 0.7) {
+      kind = "oval";
+      confidence = Math.min(0.97, 0.55 + circularity * 0.4);
+    }
+  }
+  let angleDeg = size.angleDeg;
+  if (kind === "triangle" && vertices.length === 3) {
+    let apex = vertices[0]!;
+    let best = -1;
+    for (const vertex of vertices) {
+      const distance = Math.hypot(vertex.x - center.x, vertex.y - center.y);
+      if (distance > best) {
+        best = distance;
+        apex = vertex;
+      }
+    }
+    angleDeg = (Math.atan2(apex.y - center.y, apex.x - center.x) * 180) / Math.PI;
+  } else if (kind === "circle") {
+    angleDeg = 0;
+  }
+  const widthMm = kind === "circle" ? (size.width + size.height) / 2 : size.width;
+  const heightMm = kind === "circle" ? widthMm : size.height;
+  return { kind, widthMm, heightMm, angleDeg, confidence };
 }
 
 export function mapMatOutlineToArm(

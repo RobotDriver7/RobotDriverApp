@@ -10,7 +10,7 @@ Connect, Design, Preview, Burn.
 
 1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout. Mock arm tries the flow with no hardware.
 2. Choose the design to burn: a photo, text, a shape, or a QR code.
-3. Preview photographs the 8×6 inch mat, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid, with the workpiece, the fitted design, inch readouts, and the reachable-sector edge. Drag to move, use the rotate handle, then Confirm. Raw photo is a toggle.
+3. Register the four outer ruler corners once if the mat has moved. Jog on the placement screen, then save each corner. Preview then finds the workpiece on the mat picture, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid. Drag to move, use the rotate handle, then Confirm.
 4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available. If Bluetooth sends no replies, **Camera-run job (wireless)** uploads the path to the camera. If the arm answers over Bluetooth, Preview and Burn use the camera the same way as USB. The Bluetooth hop to the camera is not yet verified on hardware. USB still streams G-code from the browser.
 
 Material presets, the test grid, corner registration, pointer calibration, height, jog, console, and checks live in Tools.
@@ -30,17 +30,15 @@ Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. Do not send `G28`: the arm has no
 
 ## Camera
 
-The AI camera is mounted on the arm. The primary capture path is the arm link: move to the capture pose, ping the camera bridge with `M118 P0 CAMPING 1`, then `M118 P0 CAMSNAP 35 half`.
+The default path uses the stock camera and installs nothing. The official Android app does not receive camera results over Bluetooth, and the stock camera does not send shape, color, rotation, or mat-corner results through the arm. Details are in `docs/camera-stock-protocol.md`.
 
-Connect DC power to the arm before attaching the camera. The bridge needs both `/flash/bridge.py` and `/flash/main.py`. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. The app watches for `CAMALIVE` and shows Camera bridge running when the heartbeat is present.
+Mock mode shows a rendered mat photo and finds the workpiece on it. If the stock camera USB stream is open, the app finds the workpiece in that picture. If no picture is available, register the four ruler corners with the pointer, or seat the piece on the corner stop. The pointer trace still checks the frame before a burn.
 
-Install the bridge once by plugging the camera into the computer. The camera cannot be programmed through the arm. If the bridge is missing, use the phone or webcam, then calibrate that view at the same capture pose.
+The optional camera bridge stays under Advanced. It can find the workpiece through the arm after both camera files are installed and the camera button is pressed. Connect DC power before attaching the camera.
 
 The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources, mat registration, pointer limits, and PVC clipping. Jobs that leave that sector are blocked.
 
-No camera: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the chosen grid point, default (1, 1), and enter the size.
-
-A second serial connection to the camera’s own USB port is only under **Advanced**.
+No camera picture: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the chosen grid point, default (1, 1), and enter the size.
 
 ## Laser
 

@@ -50,9 +50,17 @@ The preview and the job checks use the official HUENIT workspace test, not a ful
 
 Jobs, frames, and lineups that leave the official sector are blocked. The shaded area in the preview is outside that sector.
 
+## Stock camera
+
+The default camera path does not install anything. Stock firmware facts are in `docs/camera-stock-protocol.md`.
+
+The official Android app does not talk to the camera. LAB talks to the camera on the camera’s own USB port. Stock `robot.py` sends arm commands from the camera and waits for `ok`. Stock `main.py` streams JPEG on the camera USB port at 1,500,000 baud. Neither script returns color, shape, blob, rotation, or mat-corner results through the arm.
+
+When a stock frame is available, this app finds the mat and the workpiece in that picture. Mock mode uses a rendered mat photo for the same path. If no frame is available, the app registers the four ruler corners with the pointer, or places the piece on the corner stop. The stock camera does not provide rotation or mat corners over the arm, so registration supplies the mat pose and the pointer trace checks the frame.
+
 ## Camera bridge
 
-The camera cannot be programmed through the arm. One-time install: plug the camera into the computer and write the bridge.
+The camera bridge is optional and lives under Advanced. The camera cannot be programmed through the arm. One-time install: plug the camera into the computer and write the bridge.
 
 Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.
 
@@ -88,7 +96,7 @@ Stop sends `M1601 S0` and `M4100` to the arm directly, then `M118 P0 CAMJOB STOP
 
 USB jobs still stream G-code from the browser. Camera-run job is the Bluetooth fallback when the arm sends no replies. If Bluetooth notifications arrive, Preview and Burn use the same reply-dependent camera path as USB. The official Android app does not send camera commands.
 
-A second camera USB cable at 1,500,000 baud is only an advanced fallback.
+A second camera USB cable at 1,500,000 baud can receive the stock camera stream. It is optional. The bridge remains an advanced install.
 
 ## Jog
 

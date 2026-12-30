@@ -12,10 +12,10 @@ import {
 import { defaultSampleMatPose, matMmToArm } from "./mat-pose";
 import { detectMat, detectWorkpieceOnMat } from "./mat";
 import { mockCameraJpeg } from "./mock-jpeg";
-import { renderMat } from "./mat-synth";
+import { renderPhotoMat } from "./mat-synth";
 
 export class MockArmPort implements BytePort {
-  constructor(private readonly camera: "bridge" | "missing" | "silent" = "bridge") {}
+  constructor(private readonly camera: "bridge" | "missing" | "silent" | "stock" = "bridge") {}
 
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private onClose: ((reason?: string) => void) | null = null;
@@ -116,6 +116,7 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("M118")) {
       if (this.camera === "silent") return "";
       const payload = cameraPayload(line);
+      if (this.camera === "stock") return "ok\n";
       if (/^CAMPING\b/i.test(payload)) {
         if (this.camera === "missing") return "ok\n";
         const token = payload.split(/\s+/)[1] ?? "1";
@@ -216,11 +217,7 @@ export class MockArmPort implements BytePort {
 }
 
 export function mockCamFindResult(): CamFindResult | null {
-  const image = renderMat({
-    rotationDeg: 14,
-    perspective: 0.4,
-    workpiece: { xIn: 2.4, yIn: 1.7, wIn: 3, hIn: 3, angleDeg: 12, color: [92, 62, 40] },
-  });
+  const image = renderPhotoMat();
   const mat = detectMat(image);
   if (!mat) return null;
   const piece = detectWorkpieceOnMat(image, mat);

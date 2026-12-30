@@ -1,0 +1,85 @@
+# Stock HUENIT camera protocol
+
+Protocol facts only. Sources: official Android app `com.huenit.app` 1.0.2, HUENIT LAB 2.1.2, HUENIT OS AI Models guide, LAB camera helper modules, and the factory camera files in the public `camera_flash_dump` (`main.py`, `robot.py`). The APK and decompiled sources are not part of this repository.
+
+## Official Android app
+
+The Android app controls the arm. It does not select a camera AI mode and it does not receive camera results.
+
+- Bluetooth is Nordic UART only. There is no camera characteristic.
+- App strings include `Camera`, `CameraFocus`, and `captureTextFromCamera`. Those are phone UI and text-capture labels, not arm or camera commands.
+- The app sends no `M118`, no camera ping, and no AI-mode command.
+
+## HUENIT LAB and the camera USB port
+
+LAB talks to the camera on the camera’s own USB port, not through the arm.
+
+- Camera USB starts as a MicroPython REPL at 115200.
+- A streaming session reopens that port at 1,500,000 baud.
+- LAB camera helpers are a host sidecar. Each call is one line, then a reply:
+  - `__huenit_cam_call__:{"op":"<name>","args":{...}}`
+  - `__huenit_cam_reply__:{"ok":true,"result":...}`
+- Operations include `load_model`, `select_model`, `infer`, `get_result`, `snapshot`, `preview`, `ai_init`, `compute`, and `get_output`.
+- Built-in model names include `classification_Huenit` and `yolo_Huenit`.
+- `ai_init` takes a model name, or a custom slot number 1–6.
+- Result fields depend on the model: `idx`, `percent`, `rect`, `class_name`, `isMask`, `tagId`, `qrInfo`. A field that the active model does not produce is absent.
+- LAB Blockly labels include color recognition, object detection, and YOLO object detection.
+
+This path needs the camera USB cable and a host that can speak the camera REPL. It is not an arm G-code path.
+
+## HUENIT OS AI modes
+
+AI Models requires camera firmware 2.0.9 or later. The camera menu offers six modes:
+
+1. Face recognition
+2. Image classification
+3. Tag recognition
+4. Object detection
+5. Color recognition
+6. QR code recognition
+
+Those modes run on the camera. The guide says AI Models can be used whenever the camera is powered, including when it is not attached to the arm. No arm command in the Android app or in LAB selects these modes or returns their boxes over Bluetooth.
+
+## Stock camera scripts
+
+Factory `robot.py` talks from the camera to the arm:
+
+- UART1, pins 6 TX and 7 RX, 115200 8N1
+- Connection check: send `M400`, treat a reply containing `ok` as connected
+- Motion and queries used by the module: `G0`, `G1`, `M400`, `M1008 A3`, `M1008 A2`
+- The camera waits for `ok`. The arm does not send detection requests to this module.
+
+The dumped `main.py` streams pictures on the camera USB port:
+
+- Sensor QVGA, then JPEG quality 60
+- REPL UART set to 1,500,000 baud
+- If the arm answers `M400`, the script sends `M155 S0` and then `M400` about once a second
+- It does not run color, shape, blob, or line detection
+- It does not accept host commands that return a bounding box
+
+After every power cycle the factory camera screen starts first. A `main.py` script runs only after the camera button is held, or after the screen is stopped from the REPL.
+
+## On-camera vision APIs
+
+When a script is running, the K210 image library can find blobs, rectangles, and lines, and the KPU can run classification or YOLO. YOLO list rows are:
+
+`[classid, x, y, w, h, rect, value]`
+
+`rect` is `(x, y, w, h)`. These calls are local to the camera. They are not commands the arm forwards, and the stock scripts above do not print them to the arm.
+
+## What the stock camera does not provide
+
+Through the arm link, stock firmware does not provide:
+
+- a camera snapshot
+- color, shape, object, or line results
+- a bounding box, center, or rotation
+- mat ruler corners
+
+The official Android app does not compensate for that, because it does not use the camera for arm placement.
+
+A host that already has a camera frame can measure the workpiece itself. A YOLO or color result, when a LAB session returns one, can include a box. Those results do not include mat corners, and a color or class result does not include rotation.
+
+## Bridge commands are not stock
+
+`CAMFIND`, `CAMSNAP`, `CAMREG`, and camera-run jobs need the optional camera bridge. They are not part of the stock camera protocol.

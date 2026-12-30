@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-state="setup">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#101318" />
+    <meta name="theme-color" content="#3a3420" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon-192.png" />
@@ -40,7 +40,9 @@
       </div>
       <div id="status-pill" class="status-pill" aria-live="polite">
         <span id="pill-link">Offline</span>
+        <span class="pill-sep" aria-hidden="true"></span>
         <span id="pill-arm">Idle</span>
+        <span class="pill-sep" aria-hidden="true"></span>
         <span id="pill-laser">Laser off</span>
       </div>
       <button id="estop" class="estop hidden" type="button">Stop</button>
@@ -49,12 +51,16 @@
     <main>
       <section id="tab-connect" class="tab">
         <div class="card connect">
-          <h2>Connect</h2>
-          <p class="note">Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available on desktop Chrome or Edge.</p>
+          <div class="title-row">
+            <h2>Connect</h2>
+            <button class="help-btn" type="button" data-help="Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB works in desktop Chrome or Edge. Mock arm tries the whole flow with no hardware." aria-label="How to connect">?</button>
+          </div>
           <div class="row">
             <button id="connect" class="primary" type="button">Connect USB</button>
-            <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
+          </div>
+          <div class="row">
+            <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
           </div>
           <div class="row">
@@ -64,14 +70,15 @@
           </div>
           <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
           <p id="pose" class="pose">X — Y — Z —</p>
-          <p id="camera-bridge-status" class="note">Camera bridge: not heard yet. After every power-up, press the camera button.</p>
+          <p id="camera-bridge-status" class="note">Stock camera. No install needed.</p>
+          <button id="connect-next" class="primary hidden" type="button">Choose a design</button>
           <details class="help">
             <summary>Getting started</summary>
             <ol>
               <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
               <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
-              <li>On Preview, the app photographs the 8×6 inch mat and shows a top-down map. Drag to move, use the rotate handle, then Confirm.</li>
-              <li>If the camera is unavailable, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
+              <li>On Preview, register the mat if asked. Jog onto each outer ruler corner, then save. Check the top-down map, drag to move, use the rotate handle, then Confirm.</li>
+              <li>If no camera picture is available, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
               <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
             </ol>
             <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Register the four outer ruler corners once in Tools if the mat has moved. Add this page to the home screen to use it offline after the first visit.</p>
@@ -80,7 +87,7 @@
             <summary>Other connections</summary>
             <label>Baud <select id="baud"></select></label>
             <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
-            <p class="note">Wi-Fi: the arm firmware can join a network and ping, but it exposes no browser WebSocket or HTTP G-code port. A browser cannot open raw TCP, so Wi-Fi jobs need a small bridge later. Bluetooth is the wireless path that works from this page.</p>
+            <p class="note">Wi-Fi cannot run a job from this page. Bluetooth is the wireless path.</p>
             <button id="ble-scan" type="button">Scan Bluetooth services</button>
             <pre id="ble-scan-out" class="code"></pre>
           </details>
@@ -89,13 +96,15 @@
 
       <section id="tab-place" class="tab hidden">
         <div class="card" id="design-card">
-          <h2>Design</h2>
-          <p class="note">Choose the design to burn: a photo, text, a shape, or a QR code. The mat picture is taken on the next step.</p>
-          <div class="row">
-            <label class="filebtn">Take photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
-            <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
+          <div class="title-row">
+            <h2>Design</h2>
+            <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, or a QR code. The mat picture is taken on the next step." aria-label="About the design">?</button>
           </div>
-          <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" />
+          <div class="source-row">
+            <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
+            <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
+            <label class="filebtn">File <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" /></label>
+          </div>
           <div class="row">
             <button id="make-text" type="button">Text</button>
             <button id="make-shape" type="button">Shape</button>
@@ -143,8 +152,55 @@
         </div>
 
         <div class="card hidden" id="preview-card">
-          <h2>Placement</h2>
+          <div class="title-row">
+            <h2>Placement</h2>
+            <button class="help-btn" type="button" data-help="The map is the mat picture flattened onto the inch grid. Drag the design, rotate it, then Confirm. If the mat has not been registered, jog onto the four outer ruler corners and save each one." aria-label="About placement">?</button>
+          </div>
           <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
+          <div id="need-user" class="next-card hidden">
+            <p id="need-user-text" class="note"></p>
+            <div id="reg-panel" class="hidden">
+              <svg id="mat-diagram" class="mat-diagram" viewBox="0 0 220 170" role="img" aria-label="Mat ruler corners"></svg>
+              <p id="corner-guide" class="note">Registration has not started.</p>
+              <p id="reg-pose" class="pose">X — Y — Z —</p>
+              <button id="reg-save" class="primary" type="button">Save this corner</button>
+              <label>Jog step
+                <select id="reg-step">
+                  <option value="0.5">0.5 mm</option>
+                  <option value="1">1 mm</option>
+                  <option value="10" selected>10 mm</option>
+                  <option value="50">50 mm</option>
+                </select>
+              </label>
+              <div class="jog jog-pad" aria-label="Jog to the ruler corner">
+                <button type="button" data-jog="X-Y+">X− Y+</button>
+                <button type="button" data-jog="Y+">Y+</button>
+                <button type="button" data-jog="X+Y+">X+ Y+</button>
+                <button type="button" data-jog="X-">X−</button>
+                <button type="button" data-jog="Z+">Z+</button>
+                <button type="button" data-jog="X+">X+</button>
+                <button type="button" data-jog="X-Y-">X− Y−</button>
+                <button type="button" data-jog="Y-">Y−</button>
+                <button type="button" data-jog="X+Y-">X+ Y−</button>
+                <button type="button" data-jog="Z-">Z−</button>
+              </div>
+              <div class="row">
+                <button id="reg-skip" type="button">Skip, corner unreachable</button>
+                <button id="nudge-x-" type="button">X− 0.5</button>
+                <button id="nudge-x+" type="button">X+ 0.5</button>
+                <button id="nudge-y-" type="button">Y− 0.5</button>
+                <button id="nudge-y+" type="button">Y+ 0.5</button>
+              </div>
+              <p id="reg-status" class="note">Touch each outer ruler corner.</p>
+              <p id="reg-residuals" class="note"></p>
+            </div>
+            <div id="pointer-panel" class="hidden">
+              <p class="warn">Wear goggles. Keep the beam on tape or paper at the mat corner.</p>
+              <button id="pointer-pulse" class="primary" type="button">Pulse next level</button>
+              <button id="pointer-visible" type="button">Dot is clearly visible</button>
+              <p id="pointer-status" class="note">Pointer not calibrated.</p>
+            </div>
+          </div>
           <div class="row preview-toggle" role="group" aria-label="Preview view">
             <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
             <button id="show-photo" type="button" aria-pressed="false">Raw photo</button>
@@ -159,6 +215,8 @@
           <p id="reach-readout" class="note"></p>
           <div class="row" id="preview-actions">
             <button id="confirm-place" class="primary" type="button">Confirm</button>
+            <button id="preview-rot-left" type="button">−5°</button>
+            <button id="preview-rot-right" type="button">+5°</button>
             <button id="recapture" type="button">Recapture picture</button>
             <button id="no-camera" type="button">Place without camera</button>
           </div>
@@ -180,41 +238,14 @@
             </div>
             <button id="manual-show" class="primary" type="button">Show on the mat map</button>
           </div>
-          <div id="need-user" class="next-card hidden">
-            <p id="need-user-text" class="note"></p>
-            <div id="reg-panel" class="hidden">
-              <svg id="mat-diagram" class="mat-diagram" viewBox="0 0 220 170" role="img" aria-label="Mat ruler corners"></svg>
-              <p id="corner-guide" class="note">Registration has not started.</p>
-              <div class="row">
-                <button id="reg-save" class="primary" type="button">Save this corner</button>
-                <button id="reg-skip" type="button">Skip, corner unreachable</button>
-                <button id="nudge-x-" type="button">X−</button>
-                <button id="nudge-x+" type="button">X+</button>
-                <button id="nudge-y-" type="button">Y−</button>
-                <button id="nudge-y+" type="button">Y+</button>
-              </div>
-              <p id="reg-status" class="note">Touch each outer ruler corner.</p>
-              <p id="reg-residuals" class="note"></p>
-            </div>
-            <div id="pointer-panel" class="hidden">
-              <p class="warn">Wear goggles. The ramp uses very short pulses, starts at zero, and stops at the first clearly visible dot. Power stays at or below S5. A strip of masking tape or paper on the mat corner is a safer target than bare PVC.</p>
-              <button id="pointer-pulse" class="primary" type="button">Pulse next level</button>
-              <button id="pointer-visible" type="button">Dot is clearly visible</button>
-              <p id="pointer-status" class="note">Pointer not calibrated.</p>
-            </div>
-          </div>
           <div id="camera-next" class="next-card hidden">
-            <h2>Install camera bridge</h2>
+            <h2>Place without a camera picture</h2>
             <p id="camera-next-reason" class="note"></p>
-            <ol>
-              <li>Connect DC power to the arm before attaching the camera.</li>
-              <li>Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>.</li>
-              <li>Press the camera button after every power-up. Amber LEDs mean the launcher failed.</li>
-            </ol>
+            <p class="note">Register the four ruler corners with the pointer, or seat the piece on the corner stop. The stock camera stays installed as it is.</p>
             <div class="row">
-              <button id="install-bridge-card" class="primary" type="button">Install camera bridge</button>
-              <button id="restore-bridge" type="button">Restore stock camera software</button>
               <button id="use-phone-camera" type="button">Use phone camera instead</button>
+              <button id="install-bridge-card" type="button">Advanced camera install</button>
+              <button id="restore-bridge" type="button">Restore stock camera software</button>
             </div>
             <p id="install-status" class="note"></p>
           </div>
@@ -237,9 +268,10 @@
           <h2>Help</h2>
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
           <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
-          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. Power stays at or below S5. G28 is never sent.</p>
-          <p class="note">Bluetooth follows the official Android app: Nordic UART, LF lines, write with response, and notifications. If the arm answers, pose reads and camera tools stay available. If it sends no replies, streaming uses timed mode and camera-run is the wireless fallback. Web Bluetooth cannot request the official MTU 247.</p>
-          <p class="note">Jog uses a straight G1 move. A diagonal is one move at the path speed. Hold a jog button to keep moving, then release to stop. Smooth is the default.</p>
+          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
+          <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
+          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default.</p>
+          <p class="note">The stock camera does not send shape results through the arm. Registration and the pointer place the mat. The optional camera bridge is only under Advanced.</p>
         </div>
         <div class="card" id="stop-card">
           <h2>Corner stop</h2>
@@ -306,7 +338,7 @@
 
         <div class="card" id="lineup-card">
           <h2>Line up</h2>
-          <p class="note">Camera lineup is the recommended flow when a snapshot works. Corner teaching is the fallback. The preview opens top-down so the reachable sector stays in view.</p>
+          <p class="note">A picture is used when one is available. Otherwise register the mat, or seat the piece on the corner stop. The preview opens top-down so the reachable sector stays in view.</p>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
@@ -317,7 +349,7 @@
             <button id="snap-arm" class="primary" type="button">Snap camera</button>
             <button id="lineup" class="primary" type="button">Line up workpiece</button>
           </div>
-          <p id="camera-status" class="note">Snap uses the camera bridge on the arm USB or Bluetooth link: M118 P0 CAMPING, then CAMSNAP.</p>
+          <p id="camera-status" class="note">The stock camera is the default. A picture is used when one is available. Otherwise register the mat and place the piece.</p>
           
           <p id="shape-status" class="note">No workpiece detected yet.</p>
           <label class="slider">Margin <output id="margin-out">3 mm</output>
@@ -356,13 +388,14 @@
             <p id="corner-status" class="note">0 corners saved.</p>
           </details>
           <details>
-            <summary>Camera bridge install and advanced fallback</summary>
-            <p class="note">Connect DC power to the arm before attaching the camera. Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. Bridge v3 can find the workpiece on the camera and, for a Bluetooth camera-run job, stream the fitted path to the arm. USB preview still works from the camera picture.</p>
+            <summary>Advanced camera</summary>
+            <p class="note">The stock camera needs no install. Its own USB port can send a picture after the camera button starts the stock stream. The optional bridge can find the workpiece through the arm, and it is not required.</p>
+            <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
+            <p class="note">Connect DC power to the arm before attaching the camera. The bridge needs both camera files. After every power-up, press the camera button. Amber eye LEDs mean the launcher failed.</p>
             <button id="install-bridge" type="button">Install camera bridge</button>
             <button id="restore-bridge-advanced" type="button">Restore stock camera software</button>
-            <p class="note">A second camera USB cable is only a fallback.</p>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
-            <button id="cam-serial" type="button">Open camera serial</button>
+            <button id="cam-serial" type="button">Open stock camera USB</button>
           </details>
         </div>
 
@@ -404,8 +437,8 @@
             <summary>Advanced laser dialect</summary>
             <label>Dialect
               <select id="dialect">
-                <option value="huenit" selected>HUENIT M1601</option>
-                <option value="marlin">Marlin M3/M5</option>
+                <option value="huenit" selected>HUENIT laser</option>
+                <option value="marlin">Marlin laser</option>
               </select>
             </label>
             <label>S scale
@@ -430,12 +463,12 @@
           </div>
           <div class="row">
             <button id="autofit" type="button">Auto-fit in border</button>
-            <button id="generate" class="primary" type="button">Generate G-code</button>
+            <button id="generate" class="primary" type="button">Prepare job</button>
             <button id="frame" type="button">Frame job</button>
           </div>
           <label class="check"><input id="frame-power" type="checkbox" /> Frame at minimal laser power</label>
           <p id="envelope-status" class="note">Reachable sector follows the official HUENIT workspace check. Jobs outside it are blocked.</p>
-          <p id="time-estimate" class="note">Job time appears after G-code is generated.</p>
+          <p id="time-estimate" class="note">Job time appears after the job is prepared.</p>
         </div>
 
         <div class="card">
@@ -475,29 +508,34 @@
 
       <section id="tab-run" class="tab hidden">
         <div id="drop" class="card drop">
-          <h2>Burn</h2>
-          <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop is always available.</p>
-          <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
-          <p id="camera-run-note" class="note">Camera-run is the fallback when Bluetooth sends no replies. If the arm answers, Preview and Burn use the camera the same way as USB. USB still streams G-code from this page. The Bluetooth hop to the camera is not yet verified on hardware.</p>
+          <div class="title-row">
+            <h2>Burn</h2>
+            <button class="help-btn" type="button" data-help="Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or the laser is on. Wear laser goggles. The green mat can release chlorine if the laser marks it, so the burn stays inside the workpiece." aria-label="About burning">?</button>
+          </div>
+          <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop appears while the arm is moving or the laser is on.</p>
+          <div id="camera-run-wrap" class="hidden">
+            <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
+            <p id="camera-run-note" class="note">Camera-run needs the optional bridge. The stock camera path does not run the job on the camera.</p>
+          </div>
           <p id="run-meta" class="note">Confirm a placement first. The job appears here.</p>
-          <p class="note">G28 is blocked. The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
-          <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for motion with M400 after moves</label>
+          <p class="note">The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
+          <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for each move to finish</label>
           <label class="check"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
           <div class="progress"><div id="bar"></div></div>
           <p id="progress-text" class="note">Idle</p>
           <p id="time-left" class="note"></p>
           <div class="row">
             <button id="run" class="primary" type="button">Burn</button>
-            <button id="pause" type="button">Pause</button>
-            <button id="resume" type="button">Resume</button>
-            <button id="stop" type="button">Stop stream</button>
+            <button id="pause" class="hidden" type="button">Pause</button>
+            <button id="resume" class="hidden" type="button">Resume</button>
+            <button id="stop" class="hidden" type="button">Stop</button>
           </div>
         </div>
       </section>
 
       <section id="tab-manual" class="tab hidden">
         <div class="card">
-          <h2>Manual G-code</h2>
+          <h2>Manual commands</h2>
           <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
           <pre id="preview-code" class="code"></pre>
         </div>
@@ -553,7 +591,7 @@
               <option value="normal">Normal</option>
             </select>
           </label>
-          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight G1 move. Release stops the arm.</p>
+          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm.</p>
           <div class="jog jog-pad">
             <button type="button" data-jog="X-Y+">X− Y+</button>
             <button type="button" data-jog="Y+">Y+</button>
@@ -582,18 +620,18 @@
             <button id="laser-off" type="button">Laser off</button>
             <button id="laser-guide" type="button">Guide beam</button>
           </div>
-          <p class="note">Official HUENIT command: M1601 S-1 to enable, M1601 S with power×10, M1601 S0 then M1601 S-2 to disable. Class 4 laser. A watchdog turns the laser off if it stays on with no acknowledged motion.</p>
+          <p class="warn">Class 4 laser. Wear goggles. A watchdog turns the laser off if it stays on with no confirmed motion.</p>
         </div>
       </section>
 
       <section id="tab-checks" class="tab hidden">
         <div class="card">
           <h2>Hardware checks</h2>
-          <p class="note">These checks never send G28 or M1008 A5. Position is read with M1008 A3. Pose reads, camera snapshots, and these checks need USB when Bluetooth sends commands but the arm returns no replies.</p>
+          <p class="note">These checks do not home the arm. Position reads and these checks need USB when Bluetooth sends commands but the arm returns no replies.</p>
           <button id="run-checks" class="primary" type="button">Run checks</button>
           <div class="row">
-            <button id="check-m122" type="button">Check M122 driver status</button>
-            <button id="check-m914" type="button">Check M914 StallGuard</button>
+            <button id="check-m122" type="button">Check driver status</button>
+            <button id="check-m914" type="button">Check stall sensing</button>
           </div>
           <p id="driver-verdict" class="note">M122 and M914 have not been checked. These ask whether the FYSETC E4 TMC2209 StallGuard is exposed.</p>
           <pre id="check-out" class="code"></pre>
@@ -604,30 +642,39 @@
         <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
-          <p class="note">Dark is the default. The orange accent marks the laser and the reachable sector.</p>
+          <p class="note">The page turns yellow while setting up, green when the arm is ready, and red after a stop or error. Laser warnings stay red.</p>
           <h2>Work area</h2>
-          <p class="note">The preview draws the official reachable sector, not a full circle. HUENIT LAB 1.0.262 <code>checkXYZ</code> and firmware 2.1.0 reject a pose behind the arm when <code>(-Y) / radius &gt; 0.98</code>, which leaves about 337° of base sweep and a rear dead wedge of about 23°. Inner and outer radius depend on Z. At Z 0 the arm reaches about 123–377 mm in front of the base.</p>
-          <p class="note">Published figures differ: arm reach 390 mm without a module, laser working range 425 mm radius by 220°, and one review says the arm rotates up to 200°. Those brochure numbers are not the software check. The 0–270° limit in the SDK is the suction wrist, not the base.</p>
+          <p class="note">The preview draws the reachable sector in front of the arm, not a full circle. Jobs that leave that sector are blocked.</p>
+          <details>
+            <summary>Reach details</summary>
+            <p class="note">The official workspace check leaves a rear dead wedge of about 23°. Inner and outer radius depend on height. At the mat, the arm reaches about 123–377 mm in front of the base.</p>
+          </details>
         </div>
       </section>
     </main>
 
     <nav class="flow" aria-label="Job flow">
-      <button type="button" data-flow="connect" class="active">Connect</button>
-      <button type="button" data-flow="design">Design</button>
-      <button type="button" data-flow="preview">Preview</button>
-      <button type="button" data-flow="burn">Burn</button>
-      <button type="button" id="more-toggle" data-flow="tools" aria-expanded="false" aria-controls="more-sheet">Tools</button>
+      <button type="button" data-flow="connect" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10v8H7z"/><path d="M9 8V6h6v2M9 16v2h6v-2"/></svg>Connect</button>
+      <button type="button" data-flow="design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-1 9-9-3-3-9 9-1 4z"/><path d="M13 7l3 3"/></svg>Design</button>
+      <button type="button" data-flow="preview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 3 3 4-5 5 6"/></svg>Preview</button>
+      <button type="button" data-flow="burn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6"/><path d="M8 14c0 3 1.8 5 4 5s4-2 4-5-4-6-4-6-4 3-4 6z"/></svg>Burn</button>
+      <button type="button" id="more-toggle" data-flow="tools" aria-expanded="false" aria-controls="more-sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>Tools</button>
     </nav>
 
+    <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
     <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="Tools">
       <button type="button" data-tab="preview">3D path</button>
       <button type="button" data-tab="jobs">Jobs</button>
       <button type="button" data-tab="arm">Arm</button>
       <button type="button" data-tab="checks">Checks</button>
       <button type="button" data-tab="settings">Settings</button>
-      <button type="button" data-tab="manual">G-code and reference</button>
+      <button type="button" data-tab="manual">Commands and reference</button>
       <button type="button" data-tab="tools">Mat and laser tools</button>
+    </div>
+
+    <div id="help-sheet" class="help-sheet hidden" role="dialog" aria-modal="true" aria-label="Help">
+      <p id="help-sheet-text"></p>
+      <button id="help-sheet-close" class="primary" type="button">Done</button>
     </div>
 
     <dialog id="confirm" aria-labelledby="confirm-text">
