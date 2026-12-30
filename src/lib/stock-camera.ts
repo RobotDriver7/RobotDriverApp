@@ -17,7 +17,7 @@ export const STOCK_CAMERA = {
 } as const;
 
 export const STOCK_CAMERA_UNAVAILABLE =
-  "The stock camera does not send a picture through the arm. Register the mat corners with the pointer, or place the piece on the tape or corner stop.";
+  "The stock camera does not send a picture through the arm. Locate the mat from two ruler corners, then place the piece on the tape or corner stop.";
 
 export interface StockFind {
   mat: MatDetection;
@@ -101,8 +101,9 @@ export function chooseCameraPath(input: {
   bridgeEnabled: boolean;
   bridgeHeard: boolean;
   stockFrame: boolean;
+  mockPicture?: boolean;
 }): CameraPath {
-  if (input.mock) return "mock-stock";
+  if (input.mock) return input.mockPicture === false ? "register" : "mock-stock";
   if (input.stockFrame) return "stock-frame";
   if (input.bridgeEnabled && input.bridgeHeard) return "bridge";
   return "register";

@@ -100,12 +100,12 @@
             <ol>
               <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
               <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
-              <li>On Preview, register the mat if asked. Jog onto each outer ruler corner, then save. Check the top-down map, drag to move, use the rotate handle, then Confirm.</li>
+              <li>On Preview, the mat is located again. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Mount the arm base and the mat on a shared baseboard so they move together.</li>
               <li>If no camera picture is available, seat the piece on the tape or corner stop, enter the caliper size in mm or inches, and tap the mat map to set the stop.</li>
               <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
               <li>Calibrate on one device, then use Move setup to another device. Scan the code with the other phone or computer. Importing does not move the arm. Trace the frame before the next burn.</li>
             </ol>
-            <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Register the four outer ruler corners once in Tools if the mat has moved. Add this page to the home screen to use it offline after the first visit.</p>
+            <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Locate the mat again each session. Mount the arm base and the mat on a shared baseboard so they move together. Add this page to the home screen to use it offline after the first visit.</p>
           </details>
           <details>
             <summary>Other connections</summary>
@@ -200,7 +200,7 @@
         <div class="card hidden" id="preview-card">
           <div class="title-row">
             <h2>Placement</h2>
-            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. With a camera picture, drag the design, rotate it, then Confirm. Without a picture, seat the piece on the tape, enter the caliper size, and tap the map to set the stop. If the mat has not been registered, jog onto the four outer ruler corners and save each one." aria-label="About placement">?</button>
+            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. The mat is located again each session and before each burn. With a camera picture, that happens automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Mount the arm base and the mat on a shared baseboard so they move together. Then confirm the placement." aria-label="About placement">?</button>
           </div>
           <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
           <div id="need-user" class="next-card hidden">
@@ -210,6 +210,8 @@
               <p id="corner-guide" class="note">Registration has not started.</p>
               <p id="reg-pose" class="pose">X — Y — Z —</p>
               <button id="reg-save" class="primary" type="button">Save this corner</button>
+              <button id="reg-done" class="hidden" type="button">Use these two corners</button>
+              <p id="reg-estimate" class="note hidden">Bluetooth position is estimated. Quick re-locate accuracy depends on that estimate.</p>
               <label>Jog step
                 <select id="reg-step">
                   <option value="0.5">0.5 mm</option>
@@ -259,6 +261,7 @@
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
           </div>
           <p id="no-camera-picture" class="note">No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map.</p>
+          <p id="mat-locate-note" class="note" aria-live="polite"></p>
           <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
           <p id="work-measure" class="note"></p>
           <p id="reach-readout" class="note"></p>
@@ -358,7 +361,7 @@
         
         <div class="card hidden" id="auto-card" data-tools-page="mat">
           <h2>Mat setup</h2>
-          <p class="note">Tape the mat or use a corner stop. Register the four outer ruler corners once. If the mat has not moved, reuse that pose.</p>
+          <p class="note">The mat is located again each session and before each burn. A saved registration may be stale if the arm or the mat moved. Mount the arm base and the mat on a shared baseboard so they move together.</p>
           <p class="warn">PVC mats can release chlorine if the laser marks them. Burns stay inside the workpiece, with at least a 3 mm margin.</p>
           <ol id="auto-steps" class="steps">
             <li data-step="connect">Connect</li>
@@ -375,7 +378,7 @@
             <button id="auto-start" type="button">Run placement again</button>
             <button id="auto-confirm" type="button">Confirm</button>
             <button id="sample-mat" type="button">Sample mat</button>
-            <button id="mat-unmoved" type="button">Mat hasn't moved</button>
+            <button id="mat-unmoved" type="button">Re-locate mat</button>
             <button id="reg-start" type="button">Start corner registration</button>
             <button id="reg-redo" type="button">Redo flagged corner</button>
             <button id="show-center" type="button">Show center</button>
@@ -412,7 +415,7 @@
 
         <div class="card hidden" id="lineup-card" data-tools-page="lineup">
           <h2>Line up</h2>
-          <p class="note">A picture is used when one is available. Otherwise register the mat, or seat the piece on the corner stop. The preview opens top-down so the reachable sector stays in view.</p>
+          <p class="note">A picture is used when one is available. The mat is located again each session. Otherwise jog to the bottom ruler corners, or seat the piece on the corner stop. The preview opens top-down so the reachable sector stays in view.</p>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
@@ -423,7 +426,7 @@
             <button id="snap-arm" class="primary" type="button">Snap camera</button>
             <button id="lineup" class="primary" type="button">Line up workpiece</button>
           </div>
-          <p id="camera-status" class="note">The stock camera is the default. A picture is used when one is available. Otherwise register the mat and place the piece.</p>
+          <p id="camera-status" class="note">The stock camera is the default. A picture is used when one is available. Otherwise locate the mat from two ruler corners and place the piece.</p>
           
           <p id="shape-status" class="note">No workpiece detected yet.</p>
           <label class="slider">Margin <output id="margin-out">3 mm</output>
@@ -757,11 +760,11 @@
         <div class="card" id="help-card">
           <h2>Help</h2>
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
-          <p class="note">No camera: tape an L or use the corner stop, seat the piece on it, enter the caliper size in mm or inches, and tap the map to set the stop. The same map shows the placement.</p>
+          <p class="note">No camera: locate the mat from the bottom-left and bottom-right ruler corners, then seat the piece on the tape and tap the map. Mount the arm base and the mat on a shared baseboard so they move together.</p>
           <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
           <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
           <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
-          <p class="note">The stock camera does not send shape results through the arm. Registration and the pointer place the mat. The optional camera bridge is only under Advanced.</p>
+          <p class="note">The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced. Mount the arm base and the mat on a shared baseboard so they move together.</p>
         </div>
         <div class="card">
           <h2>Settings</h2>

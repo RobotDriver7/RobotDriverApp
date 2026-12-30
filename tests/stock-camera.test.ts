@@ -26,6 +26,7 @@ describe("stock camera path", () => {
 
   it("prefers a stock frame, and uses the bridge only when it is enabled", () => {
     expect(chooseCameraPath({ mock: true, bridgeEnabled: false, bridgeHeard: false, stockFrame: false })).toBe("mock-stock");
+    expect(chooseCameraPath({ mock: true, mockPicture: false, bridgeEnabled: false, bridgeHeard: false, stockFrame: false })).toBe("register");
     expect(chooseCameraPath({ mock: false, bridgeEnabled: false, bridgeHeard: true, stockFrame: true })).toBe("stock-frame");
     expect(chooseCameraPath({ mock: false, bridgeEnabled: true, bridgeHeard: true, stockFrame: false })).toBe("bridge");
     expect(chooseCameraPath({ mock: false, bridgeEnabled: false, bridgeHeard: true, stockFrame: false })).toBe("register");

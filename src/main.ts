@@ -54,6 +54,16 @@ import {
   type MatPose,
   type MatTeachPoint,
 } from "./lib/mat-pose";
+import {
+  burnRegistrationAllowed,
+  cameraModelFromCorners,
+  fitTwoCornerPose,
+  matMoved,
+  poseChange,
+  relocateFromCorners,
+  thirdCornerResidual,
+  type CameraModel,
+} from "./lib/mat-locate";
 import { MAT_INCH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
@@ -368,6 +378,19 @@ let matPlane: MatPlane | null = matFit ? fitMatPlane(matFit.pose.points) : null;
 let regPoints: MatTeachPoint[] = [];
 let regIndex = 0;
 let registering = false;
+let locateMode: "full" | "quick" = "full";
+let sessionToken = "";
+let registrationSession = "";
+let cameraModel: CameraModel | null = null;
+let frameTraced = false;
+let staleConfirmed = false;
+let mockPicture = true;
+let locateCount = 0;
+let burnUsedLocate = 0;
+let locateNote = "";
+let locateBusy = false;
+let burnAwaitingLocate = false;
+let burnLocateReady = false;
 const wakeLock = new ScreenWakeLock();
 let activeKind: InterruptKind | null = null;
 let streamSent = 0;
@@ -1049,7 +1072,7 @@ function bleReplySummary(): string {
 
 function usbOnlyNote(): string | null {
   if (lastLink === "ble" && !session.repliesExpected) {
-    return "USB only. Bluetooth can stream timed moves, but position reads, hardware checks, camera snapshots, touch-off, and corner teaching need USB, including USB (phone).";
+    return "USB only. Bluetooth can stream timed moves, but position reads, hardware checks, camera snapshots, touch-off, and full corner registration need USB, including USB (phone). Quick re-locate uses the estimated position.";
   }
   return null;
 }
@@ -1096,6 +1119,7 @@ async function connectPort(
   if (port instanceof MockArmPort && !port.replies) session.setNoAck(true);
   poseEstimated = !session.repliesExpected;
   reloadCalibration();
+  beginSession();
   syncCameraRunDefault();
   linkPhase = "connected";
   updateStopButton();
@@ -1300,6 +1324,7 @@ $("reconnect-usb").addEventListener("click", () => {
 $("mock").addEventListener("click", () => {
   const camera = new URLSearchParams(location.search).get("mockCamera");
   const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
+  mockPicture = mode !== "missing" && mode !== "silent";
   const noreply = new URLSearchParams(location.search).get("mockLink") === "ble-noreply";
   void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock").then(() => {
     if (noreply) showTimedChip();
@@ -2847,6 +2872,8 @@ function drawView(): void {
     return;
   }
   noPicture?.classList.add("hidden");
+  const locateNode = document.getElementById("mat-locate-note");
+  if (locateNode) locateNode.textContent = locateNote;
   if (previewView === "map" && (workpieceOnMat || matDetection || preferManual)) {
     const size = mapSize();
     if (view.width !== size.width || view.height !== size.height) {
@@ -4030,9 +4057,298 @@ function fitDetectedWorkpiece(): boolean {
   return true;
 }
 
+function cameraModelKey(): string {
+  return activeScope() === "mock" ? "huenit-mock-camera-model" : "huenit-camera-model";
+}
+
+function registrationCurrent(): boolean {
+  return !!sessionToken && registrationSession === sessionToken && !!matFit;
+}
+
+function showLocateNote(text: string): void {
+  locateNote = text;
+  const note = document.getElementById("mat-locate-note");
+  if (note) note.textContent = text;
+}
+
+function imageFromRgba(image: RgbaImage): ImageData {
+  const pixels = new ImageData(image.width, image.height);
+  pixels.data.set(image.data);
+  return pixels;
+}
+
+function rememberCameraModel(cornersPx: Point2[], pose: MatPose, capture: { x: number; y: number; z: number }): void {
+  const model = cameraModelFromCorners(cornersPx, pose, capture);
+  if (!model) return;
+  cameraModel = model;
+  saveJson(cameraModelKey(), model);
+}
+
+function seedMockCameraModel(): void {
+  if (lastLink !== "mock" || !mockPicture || cameraModel) return;
+  const found = detectOnPhoto(imageFromRgba(renderPhotoMat()));
+  if (!found.mat?.orientationCertain) return;
+  rememberCameraModel(found.mat.cornersPx, defaultSampleMatPose().pose, currentPose);
+}
+
+function beginSession(): void {
+  sessionToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  registrationSession = "";
+  frameTraced = false;
+  staleConfirmed = false;
+  locateCount = 0;
+  burnUsedLocate = 0;
+  burnAwaitingLocate = false;
+  burnLocateReady = false;
+  placementConfirmed = false;
+  showLocateNote("");
+  cameraModel = loadJson<CameraModel>(cameraModelKey());
+  if (cameraModel && !Array.isArray(cameraModel.homography?.h)) cameraModel = null;
+  seedMockCameraModel();
+}
+
+function acceptLocatedFit(fit: MatFit): boolean {
+  const previous = matFit;
+  let next = fit;
+  let moved = false;
+  let note = "Mat re-located";
+  if (previous) {
+    const change = poseChange(previous.pose, fit.pose);
+    moved = matMoved(change);
+    if (!moved) next = previous;
+    else note = "Mat moved, re-located";
+  }
+  matFit = next;
+  matPlane = fitMatPlane(next.pose.points) ?? matPlane;
+  saveJson(calKey("mat-fit"), next);
+  registrationSession = sessionToken;
+  locateCount += 1;
+  frameTraced = false;
+  staleConfirmed = false;
+  if (moved) placementConfirmed = false;
+  showLocateNote(note);
+  $("reg-status").textContent = `${note}. ${next.message} ${matReachWarning(next.pose)}`;
+  if (session.repliesExpected) {
+    void session.command(cameraRegLine(next.pose), 4000).catch(() => {
+      logLine("! Camera did not store the mat registration. Camera-run jobs need that pose on the camera.");
+    });
+  }
+  return moved;
+}
+
+async function readLocatePose(): Promise<Pose> {
+  if (session.repliesExpected) {
+    try {
+      return await readPoseA3();
+    } catch {
+      /* Fall back to the tracked pose when a read fails. */
+    }
+  }
+  return { ...currentPose };
+}
+
+async function captureForLocate(): Promise<boolean> {
+  const path = chooseCameraPath({
+    mock: lastLink === "mock",
+    mockPicture,
+    bridgeEnabled: bridgeEnabled(),
+    bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
+    stockFrame: !!cameraLink?.latestFrame(),
+  });
+  if (path === "register") return false;
+  if (path === "mock-stock") {
+    showRgba(renderPhotoMat());
+    $("camera-status").textContent = "Mock camera photo. Locating the mat on this picture.";
+    return true;
+  }
+  if (!session.isOpen) return false;
+  if (path === "stock-frame") {
+    const frame = cameraLink?.latestFrame();
+    if (!frame) return false;
+    await showJpeg(frame);
+    $("camera-status").textContent = "Picture received from the stock camera. Locating the mat.";
+    return true;
+  }
+  if (path !== "bridge") return false;
+  try {
+    const pose = { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
+    if (matFit) {
+      const center = matMmToArm(matFit.pose, { x: 101.6, y: 76.2 });
+      pose.x = center.x;
+      pose.y = center.y;
+    }
+    await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400", CMD_QUERY_POSE]);
+    capturePose = pose;
+    const frame = await snapArmCamera();
+    await showJpeg(frame);
+    return true;
+  } catch (error) {
+    logLine(`! Mat re-locate picture failed: ${error instanceof Error ? error.message : "error"}`);
+    return false;
+  }
+}
+
+async function autoRelocateMat(): Promise<boolean> {
+  if (locateBusy) return registrationCurrent();
+  if (!cameraModel) seedMockCameraModel();
+  if (!cameraModel) return false;
+  locateBusy = true;
+  try {
+    if (!(await captureForLocate()) || !viewImage) return false;
+    const found = detectOnPhoto(viewImage);
+    if (!found.mat || !found.mat.orientationCertain || found.mat.cornersPx.length < 4) return false;
+    const pose = capturePose ?? currentPose;
+    const fit = relocateFromCorners(found.mat.cornersPx, cameraModel, pose);
+    if (!fit?.ok) return false;
+    acceptLocatedFit(fit);
+    matDetection = found.mat;
+    rememberCameraModel(found.mat.cornersPx, matFit!.pose, pose);
+    return true;
+  } finally {
+    locateBusy = false;
+  }
+}
+
+async function learnCameraModel(): Promise<void> {
+  if (!registrationCurrent() || !matFit) return;
+  if (!(await captureForLocate()) || !viewImage) return;
+  const found = detectOnPhoto(viewImage);
+  if (!found.mat?.orientationCertain) return;
+  rememberCameraModel(found.mat.cornersPx, matFit.pose, capturePose ?? currentPose);
+}
+
+function startQuickRelocate(): void {
+  registering = true;
+  locateMode = "quick";
+  regPoints = [];
+  regIndex = 0;
+  $<HTMLSelectElement>("step").value = "10";
+  const regStep = document.getElementById("reg-step") as HTMLSelectElement | null;
+  if (regStep) regStep.value = "10";
+  $("reg-done").classList.add("hidden");
+  $("reg-skip").classList.add("hidden");
+  $("reg-estimate").classList.toggle("hidden", !poseEstimated && session.repliesExpected);
+  showRegistration();
+}
+
+function finishQuickRelocate(): void {
+  const fit = fitTwoCornerPose(regPoints);
+  if (!fit?.ok) {
+    needUser(fit?.message || "Save the bottom-left and bottom-right ruler corners first.", "reg");
+    return;
+  }
+  if (regPoints.length >= 3) {
+    const residual = thirdCornerResidual(fit, regPoints[2]!);
+    $("reg-residuals").textContent = `${fit.message} Third corner residual ${residual.toFixed(2)} mm.`;
+    if (residual > 2.5) {
+      needUser(`Third corner residual ${residual.toFixed(2)} mm. Check the pointer and the position estimate, or redo the corners.`, "reg");
+      return;
+    }
+  }
+  const moved = acceptLocatedFit(fit);
+  registering = false;
+  locateMode = "full";
+  $("reg-done").classList.add("hidden");
+  $("reg-skip").classList.remove("hidden");
+  clearNeedUser();
+  if (burnAwaitingLocate) {
+    burnAwaitingLocate = false;
+    burnLocateReady = true;
+    if (workpieceOnMat && matFit) fitDetectedWorkpiece();
+    drawView();
+    flowStatus(moved || !placementConfirmed ? "Mat re-located. Confirm the placement, then burn." : "Mat re-located. Burn when ready.");
+    if (moved || !placementConfirmed) showTab("place", "preview");
+    return;
+  }
+  if (preferManual) applyManualPlacement();
+  else void runPlacement();
+}
+
+async function locateMatForSession(): Promise<boolean> {
+  if (registrationCurrent()) return true;
+  flowStatus("Locating the mat…");
+  if (await autoRelocateMat()) return true;
+  startQuickRelocate();
+  return false;
+}
+
+async function traceFrameOnly(): Promise<boolean> {
+  const corners = placementCorners(placementFromInputs());
+  const pointerS = Number(localStorage.getItem(calKey("pointer-s")) || 0);
+  const blocked = corners.map((corner) => pointerBlockReason({ pose: { x: corner.x, y: corner.y, z: num("work-z") }, mat: matFit?.pose ?? null, scrapConfirmed })).find(Boolean);
+  if (blocked) {
+    $("progress-text").textContent = blocked;
+    return false;
+  }
+  if (!(await confirmPointer())) return false;
+  await withMotion(() => restoreBurnMotion());
+  const text = frameGcode(corners, { z: num("work-z"), feed: 1800, minimalPower: false, power: 0, scale: currentScale(), pointerS });
+  $("progress-text").textContent = "Pointer frame…";
+  motionBusy = true;
+  updateStopButton();
+  try {
+    await runGuardedStream(splitLongLaserMoves(parseGcode(text).commands), { waitForMotion: true }, "frame");
+  } finally {
+    motionBusy = false;
+    await laserOff("pointer frame");
+    updateStopButton();
+  }
+  return streamer.currentStatus !== "stopped" && !loadInterrupt(sessionStorage);
+}
+
+async function prepareBurnRegistration(): Promise<boolean> {
+  if (await autoRelocateMat()) {
+    burnLocateReady = false;
+    burnUsedLocate = locateCount;
+    const cameraRun = cameraRunSelected() && (lastLink === "ble" || lastLink === "mock");
+    if (!placementConfirmed && !cameraRun) {
+      if (workpieceOnMat && matFit) fitDetectedWorkpiece();
+      $("progress-text").textContent = locateNote === "Mat moved, re-located"
+        ? "Mat moved, re-located. Confirm the placement again before burning."
+        : "Confirm the placement again before burning.";
+      showTab("place", "preview");
+      return false;
+    }
+    return true;
+  }
+  if (registrationCurrent() && burnLocateReady) {
+    burnLocateReady = false;
+    burnUsedLocate = locateCount;
+    return placementConfirmed;
+  }
+  if (registrationCurrent()) {
+    burnAwaitingLocate = true;
+    startQuickRelocate();
+    $("progress-text").textContent = "Locate the mat again before burning.";
+    showTab("place", "preview");
+    return false;
+  }
+  if (matFit && burnRegistrationAllowed({ registeredThisSession: false, frameTraced, staleConfirmed })) return true;
+  if (matFit && placementConfirmed && !frameTraced && registering) {
+    $("progress-text").textContent = "Locate the mat before burning. Tracing the frame so an earlier registration can be confirmed if needed.";
+    const traced = await traceFrameOnly();
+    if (traced) {
+      frameTraced = true;
+      $("progress-text").textContent = "Frame traced. Confirm to burn with the earlier registration, or finish locating the mat.";
+    }
+    return false;
+  }
+  if (matFit && frameTraced && !staleConfirmed) {
+    const ok = await confirmAction("This mat registration is from an earlier session. The frame was traced. Burn with that earlier registration?");
+    if (!ok) return false;
+    staleConfirmed = true;
+    return burnRegistrationAllowed({ registeredThisSession: false, frameTraced, staleConfirmed });
+  }
+  if (!registering) startQuickRelocate();
+  $("progress-text").textContent = "Locate the mat before burning.";
+  showTab("place", "preview");
+  return false;
+}
+
 async function captureMatView(): Promise<boolean> {
   const path = chooseCameraPath({
     mock: lastLink === "mock",
+    mockPicture,
     bridgeEnabled: bridgeEnabled(),
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
     stockFrame: !!cameraLink?.latestFrame(),
@@ -4055,8 +4371,11 @@ async function captureMatView(): Promise<boolean> {
     }
   }
   if (path !== "bridge") {
-    showCameraNext(STOCK_CAMERA_UNAVAILABLE);
-    needUser(`${STOCK_CAMERA_UNAVAILABLE} Place the piece on the mat map.`, "");
+    const message = registrationCurrent()
+      ? "No camera picture. Place the piece on the mat map."
+      : `${STOCK_CAMERA_UNAVAILABLE} Place the piece on the mat map.`;
+    showCameraNext(message);
+    needUser(message, "");
     placementConfirmed = false;
     openManualPlacement(false);
     return false;
@@ -4093,18 +4412,14 @@ async function runPlacement(): Promise<void> {
     needUser("Connect the arm, or the mock arm, first.", "");
     return;
   }
-  if (!matFit && lastLink !== "mock") {
-    startRegistration();
-    return;
-  }
+  if (!(await locateMatForSession())) return;
   if (!designImage && !designLines && !gcodeText) {
     flowStatus("Choose a photo or design first.");
     return;
   }
   if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
-    if (!matFit) matFit = loadJson<MatFit>(calKey("mat-fit"));
-    if (!matFit) {
-      needUser("Register the mat once over USB so the camera can store that pose. Then Bluetooth can start a camera-run job.", "reg");
+    if (!registrationCurrent()) {
+      startQuickRelocate();
       return;
     }
     if (!designLines) {
@@ -4116,12 +4431,8 @@ async function runPlacement(): Promise<void> {
     $("confirm-place").removeAttribute("disabled");
     return;
   }
-  if (lastLink === "mock" && !matFit) {
-    matFit = defaultSampleMatPose();
-    matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
-  }
-  if (!matFit) {
-    startRegistration();
+  if (!registrationCurrent() || !matFit) {
+    startQuickRelocate();
     return;
   }
   flowStatus("Taking the picture…");
@@ -4152,6 +4463,7 @@ async function runPlacement(): Promise<void> {
   manualApplied = false;
   manualStop = null;
   homography = composeHomography(poseHomography(matFit.pose), matDetection.homography);
+  rememberCameraModel(matDetection.cornersPx, matFit.pose, capturePose ?? currentPose);
   $("mat-status").textContent = matDetection.message;
   const reach = matReachWarning(matFit.pose, num("work-z") || 0);
   if (reach) $("reg-status").textContent = reach;
@@ -4214,17 +4526,26 @@ function showRegistration(): void {
   drawDiagram();
   const corner = RULER_CORNERS[regIndex];
   const label = corner ? corner.label : "0,0";
+  if (locateMode === "quick") {
+    const estimate = poseEstimated || !session.repliesExpected ? " Bluetooth position is estimated, and accuracy depends on that estimate." : "";
+    needUser(`Quick re-locate: jog the pointer onto ruler corner ${label}, then save.${estimate}`, "reg");
+    $("corner-guide").textContent = regIndex < 2 ? `Corner ${label} is next.` : `Optional check corner ${label}.`;
+    return;
+  }
   needUser(`Jog the tip onto outer ruler corner ${label}, then save. Use a large step to travel, then a small step to land on the corner.`, "reg");
   $("corner-guide").textContent = `Corner ${label} is next.`;
 }
 
 function startRegistration(): void {
-  const usbOnly = usbOnlyNote();
-  if (usbOnly) {
-    $("auto-status").textContent = usbOnly;
+  if (usbOnlyNote()) {
+    startQuickRelocate();
     return;
   }
   registering = true;
+  locateMode = "full";
+  $("reg-done").classList.add("hidden");
+  $("reg-skip").classList.remove("hidden");
+  $("reg-estimate").classList.add("hidden");
   regPoints = [];
   regIndex = 0;
   $<HTMLSelectElement>("step").value = "10";
@@ -4237,9 +4558,30 @@ async function saveCorner(): Promise<void> {
   if (!session.isOpen) return;
   const corner = RULER_CORNERS[regIndex];
   if (!corner) return;
-  const pose = await readPoseA3();
+  const pose = locateMode === "quick" ? await readLocatePose() : await readPoseA3();
   regPoints = regPoints.filter((point) => !(point.inchX === corner.inchX && point.inchY === corner.inchY));
   regPoints.push({ inchX: corner.inchX, inchY: corner.inchY, arm: { x: pose.x, y: pose.y }, z: pose.z });
+  if (locateMode === "quick") {
+    if (regPoints.length < 2) {
+      regIndex = 1;
+      showRegistration();
+      return;
+    }
+    const quick = fitTwoCornerPose(regPoints);
+    $("reg-residuals").textContent = quick?.message || "Could not solve those two corners.";
+    $("reg-done").classList.remove("hidden");
+    if (regPoints.length < 3) {
+      regIndex = 2;
+      needUser("Optional: jog to the top-right ruler corner (8,6) and save to check the residual, or use these two corners.", "reg");
+      $("corner-guide").textContent = "Optional check corner 8,6.";
+      drawDiagram();
+      return;
+    }
+    const residual = quick ? thirdCornerResidual(quick, regPoints[2]!) : 0;
+    $("reg-residuals").textContent = `${quick?.message ?? ""} Third corner residual ${residual.toFixed(2)} mm.`;
+    needUser(`Third corner residual ${residual.toFixed(2)} mm. Use these corners if the residual looks right.`, "reg");
+    return;
+  }
   regIndex += 1;
   const fit = fitMatPose(regPoints);
   if (fit) {
@@ -4251,17 +4593,11 @@ async function saveCorner(): Promise<void> {
       needUser(fit?.message || "A corner touch looks wrong. Redo the flagged corner.", "reg");
       return;
     }
-    matFit = fit;
-    matPlane = fitMatPlane(fit.pose.points);
-    saveJson(calKey("mat-fit"), fit);
-    if (session.repliesExpected) {
-      void session.command(cameraRegLine(fit.pose), 4000).catch(() => {
-        logLine("! Camera did not store the mat registration. Camera-run jobs need that pose on the camera.");
-      });
-    }
+    acceptLocatedFit(fit);
     registering = false;
     $("reg-status").textContent = `${fit.message} ${matPlane?.message ?? ""} ${matReachWarning(fit.pose)}`;
     clearNeedUser();
+    void learnCameraModel();
     if (preferManual) applyManualPlacement();
     else void runPlacement();
     return;
@@ -4290,9 +4626,18 @@ async function runCameraJob(): Promise<void> {
     $("progress-text").textContent = "Camera-run job needs a path design.";
     return;
   }
-  if (!matFit) matFit = loadJson<MatFit>(calKey("mat-fit"));
-  if (!matFit) {
-    $("progress-text").textContent = "Register the mat over USB first so the camera has the mat-to-arm pose.";
+  const relocated = await autoRelocateMat();
+  if (!relocated && !registrationCurrent()) {
+    $("progress-text").textContent = "Locate the mat on the camera before the camera job.";
+    if (!registering) startQuickRelocate();
+    return;
+  }
+  if (!relocated && cameraModel) {
+    $("progress-text").textContent = "Could not re-locate the mat on the camera before this job.";
+    return;
+  }
+  if (!matFit || (!registrationCurrent() && !burnRegistrationAllowed({ registeredThisSession: false, frameTraced, staleConfirmed }))) {
+    $("progress-text").textContent = "Locate the mat before the camera job.";
     return;
   }
   const pointerS = Number(localStorage.getItem(calKey("pointer-s")) || 5);
@@ -4361,6 +4706,7 @@ async function runBurn(): Promise<void> {
       needUser("One-time pointer calibration on the reference mat. Pulse from zero, stop at the first clearly visible dot. A strip of masking tape or paper on the mat corner is safer than bare PVC.", "pointer");
       return;
     }
+    if (!(await prepareBurnRegistration())) return;
     await withMotion(() => restoreBurnMotion());
     await runCameraJob();
     await applyJogMotion();
@@ -4384,6 +4730,7 @@ async function runBurn(): Promise<void> {
     return;
   }
   generateDesign();
+  if (!(await prepareBurnRegistration())) return;
   await frameThenBurn();
 }
 
@@ -4410,13 +4757,19 @@ function wireSimpleFlow(): void {
   });
   $("no-camera").addEventListener("click", () => {
     placementConfirmed = false;
-    openManualPlacement(true);
-    flowStatus("Seat the piece on the tape, check the size, then confirm.");
+    void (async () => {
+      if (!(await locateMatForSession())) return;
+      openManualPlacement(true);
+      flowStatus("Seat the piece on the tape, check the size, then confirm.");
+    })();
   });
   $("camera-next-manual").addEventListener("click", () => {
     placementConfirmed = false;
-    openManualPlacement(true);
-    flowStatus("Seat the piece on the tape, check the size, then confirm.");
+    void (async () => {
+      if (!(await locateMatForSession())) return;
+      openManualPlacement(true);
+      flowStatus("Seat the piece on the tape, check the size, then confirm.");
+    })();
   });
   $("manual-show").addEventListener("click", () => applyManualPlacement());
   $("manual-reuse").addEventListener("click", () => {
@@ -4452,6 +4805,11 @@ function wireSimpleFlow(): void {
   });
   $("confirm-place").addEventListener("click", () => {
     if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
+      if (!registrationCurrent()) {
+        flowStatus("Locate the mat before confirming the camera-run job.");
+        startQuickRelocate();
+        return;
+      }
       placementConfirmed = true;
       flowStatus("Camera-run job confirmed. Burn uploads the design. The camera finds the workpiece, traces the pointer frame, then engraves.");
       showTab("run", "burn");
@@ -4473,6 +4831,11 @@ function wireSimpleFlow(): void {
       flowStatus("Wait for the placement preview, or recapture.");
       return;
     }
+    if (!matFit) {
+      flowStatus("Locate the mat before confirming the placement.");
+      void locateMatForSession();
+      return;
+    }
     placementConfirmed = true;
     flowStatus("Placement confirmed. Burn traces the pointer frame, then engraves.");
     showTab("run", "burn");
@@ -4486,15 +4849,15 @@ function wireSimpleFlow(): void {
     void runPlacement();
   });
   $("mat-unmoved").addEventListener("click", () => {
-    const saved = loadJson<MatFit>(calKey("mat-fit"));
-    if (!saved) {
-      $("reg-status").textContent = "No saved mat pose yet.";
-      return;
-    }
-    matFit = saved;
-    matPlane = fitMatPlane(saved.pose.points);
-    $("reg-status").textContent = "Reusing the saved mat pose.";
+    void (async () => {
+      if (await autoRelocateMat()) {
+        $("reg-status").textContent = locateNote || "Mat re-located";
+        return;
+      }
+      startQuickRelocate();
+    })();
   });
+  $("reg-done").addEventListener("click", () => finishQuickRelocate());
   $("reg-start").addEventListener("click", () => startRegistration());
   $("reg-save").addEventListener("click", () => void saveCorner().catch((error: unknown) => {
     needUser(error instanceof Error ? error.message : "Could not save that corner.", "reg");
@@ -4840,15 +5203,9 @@ function applyManualPlacement(): void {
     needUser("Connect the arm, or the mock arm, first.", "");
     return;
   }
-  if (lastLink === "mock" && !matFit) {
-    matFit = defaultSampleMatPose();
-    matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
-  }
-  if (!matFit) {
+  if (!registrationCurrent() || !matFit) {
     preferManual = true;
-    regIndex = 0;
-    drawDiagram();
-    needUser("Touch the outer ruler corners once, then the corner-stop placement can use the mat map.", "reg");
+    void locateMatForSession();
     return;
   }
   const parsed = parseManualDraft(readManualDraft());
