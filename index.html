@@ -101,7 +101,7 @@
               <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
               <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
               <li>On Preview, register the mat if asked. Jog onto each outer ruler corner, then save. Check the top-down map, drag to move, use the rotate handle, then Confirm.</li>
-              <li>If no camera picture is available, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
+              <li>If no camera picture is available, seat the piece on the tape or corner stop, enter the caliper size in mm or inches, and tap the mat map to set the stop.</li>
               <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
               <li>Calibrate on one device, then use Move setup to another device. Scan the code with the other phone or computer. Importing does not move the arm. Trace the frame before the next burn.</li>
             </ol>
@@ -200,7 +200,7 @@
         <div class="card hidden" id="preview-card">
           <div class="title-row">
             <h2>Placement</h2>
-            <button class="help-btn" type="button" data-help="The map is the mat picture flattened onto the inch grid. Drag the design, rotate it, then Confirm. If the mat has not been registered, jog onto the four outer ruler corners and save each one." aria-label="About placement">?</button>
+            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. With a camera picture, drag the design, rotate it, then Confirm. Without a picture, seat the piece on the tape, enter the caliper size, and tap the map to set the stop. If the mat has not been registered, jog onto the four outer ruler corners and save each one." aria-label="About placement">?</button>
           </div>
           <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
           <div id="need-user" class="next-card hidden">
@@ -258,7 +258,7 @@
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
           </div>
-          <p id="no-camera-picture" class="note">No camera picture: plug the camera's USB-C into this computer, or use corner registration.</p>
+          <p id="no-camera-picture" class="note">No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map.</p>
           <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
           <p id="work-measure" class="note"></p>
           <p id="reach-readout" class="note"></p>
@@ -270,33 +270,54 @@
             <button id="no-camera" type="button">Place without camera</button>
           </div>
           <div id="manual-panel" class="next-card hidden">
-            <h2>Corner-stop placement</h2>
-            <p class="note">Seat the piece against a tape edge or the printed L-square. The lower-left corner sits on the chosen grid point. Default is the (1, 1) inch intersection.</p>
-            <div class="grid2">
-              <label>Shape
-                <select id="manual-kind">
-                  <option value="square">Square</option>
-                  <option value="rectangle">Rectangle</option>
-                  <option value="circle">Circle</option>
-                </select>
-              </label>
-              <label>Width inches <input id="manual-w" type="number" min="0.3" max="7" step="0.05" value="3" /></label>
-              <label>Height inches <input id="manual-h" type="number" min="0.3" max="5" step="0.05" value="3" /></label>
-              <label>Stop X inches <input id="manual-x" type="number" min="0" max="7" step="0.125" value="1" /></label>
-              <label>Stop Y inches <input id="manual-y" type="number" min="0" max="5" step="0.125" value="1" /></label>
+            <h2>Place on the mat</h2>
+            <p class="note">Seat the piece on the tape or corner stop. The base lies along the tape, and the lower-left corner sits on the stop. Tap or drag the map to move the stop. The mat stays in inches.</p>
+            <div class="seg" id="manual-kind-seg" role="group" aria-label="Workpiece shape">
+              <button type="button" data-kind="triangle">Triangle</button>
+              <button type="button" data-kind="square" class="active">Square</button>
+              <button type="button" data-kind="rectangle">Rectangle</button>
+              <button type="button" data-kind="circle">Circle</button>
+              <button type="button" data-kind="oval">Oval</button>
             </div>
-            <button id="manual-show" class="primary" type="button">Show on the mat map</button>
+            <select id="manual-kind" class="visually-hidden" aria-hidden="true" tabindex="-1">
+              <option value="triangle">Triangle</option>
+              <option value="square" selected>Square</option>
+              <option value="rectangle">Rectangle</option>
+              <option value="circle">Circle</option>
+              <option value="oval">Oval</option>
+            </select>
+            <div class="seg" id="manual-unit-seg" role="group" aria-label="Caliper units">
+              <button type="button" data-unit="in" class="active">Inches</button>
+              <button type="button" data-unit="mm">Millimetres</button>
+            </div>
+            <select id="manual-unit" class="visually-hidden" aria-hidden="true" tabindex="-1">
+              <option value="in" selected>Inches</option>
+              <option value="mm">Millimetres</option>
+            </select>
+            <div class="grid2">
+              <label><span id="manual-w-label">Width inches</span> <input id="manual-w" type="text" inputmode="decimal" autocomplete="off" value="3" /></label>
+              <label id="manual-h-wrap"><span id="manual-h-label">Height inches</span> <input id="manual-h" type="text" inputmode="decimal" autocomplete="off" value="3" /></label>
+              <label>Stop X inches <input id="manual-x" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
+              <label>Stop Y inches <input id="manual-y" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
+            </div>
+            <p id="manual-orient" class="note">Square: lower-left corner on the stop, sides along the grid.</p>
+            <p id="manual-error" class="warn hidden" role="alert"></p>
+            <div class="row">
+              <button id="manual-show" class="primary" type="button">Show on the mat map</button>
+              <button id="manual-reuse" type="button">Use last workpiece</button>
+            </div>
           </div>
           <div id="camera-next" class="next-card hidden">
             <h2>Place without a camera picture</h2>
             <p id="camera-next-reason" class="note"></p>
-            <p class="note">Register the four ruler corners with the pointer, or seat the piece on the corner stop. The stock camera stays installed as it is.</p>
-            <div class="row">
+            <p class="note">Seat the piece on the tape or corner stop, enter the caliper size, and show it on the mat map.</p>
+            <button id="camera-next-manual" class="primary" type="button">Place on the mat</button>
+            <div class="hidden">
               <button id="use-phone-camera" type="button">Use phone camera instead</button>
               <button id="install-bridge-card" type="button">Advanced camera install</button>
               <button id="restore-bridge" type="button">Restore stock camera software</button>
+              <p id="install-status" class="note"></p>
             </div>
-            <p id="install-status" class="note"></p>
           </div>
         </div>
       </section>
@@ -736,7 +757,7 @@
         <div class="card" id="help-card">
           <h2>Help</h2>
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
-          <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
+          <p class="note">No camera: tape an L or use the corner stop, seat the piece on it, enter the caliper size in mm or inches, and tap the map to set the stop. The same map shows the placement.</p>
           <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
           <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
           <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. If a jog stops at the reach limit, move inward or reset the position estimate.</p>

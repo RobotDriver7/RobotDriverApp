@@ -5,7 +5,6 @@ import { armToMatMm, matMmToArm, type MatPose } from "./mat-pose";
 import { MAT_HEIGHT_IN, MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_IN, MAT_WIDTH_MM, type RgbaImage } from "./mat-synth";
 import type { JobPlacement } from "./placement";
 import { designPointToArm } from "./placement";
-import type { ShapeDetection, ShapeKind } from "./shape";
 
 export const MAP_PX_PER_INCH = 72;
 
@@ -241,36 +240,8 @@ export function drawMatMap(ctx: CanvasRenderingContext2D, input: MatMapInput): v
   }
 }
 
-export interface ManualPiece {
-  kind: "square" | "rectangle" | "circle";
-  widthIn: number;
-  heightIn: number;
-  stopX: number;
-  stopY: number;
-}
-
-/** Workpiece outline in mat millimetres, lower-left corner against the stop. */
-export function manualOutline(piece: ManualPiece): Point2[] {
-  const x0 = piece.stopX * MAT_INCH_MM;
-  const y0 = piece.stopY * MAT_INCH_MM;
-  const w = Math.max(0.2, piece.widthIn) * MAT_INCH_MM;
-  const h = (piece.kind === "square" || piece.kind === "circle" ? Math.max(0.2, piece.widthIn) : Math.max(0.2, piece.heightIn)) * MAT_INCH_MM;
-  if (piece.kind === "circle") {
-    const cx = x0 + w / 2;
-    const cy = y0 + h / 2;
-    const r = w / 2;
-    return Array.from({ length: 48 }, (_, index) => {
-      const rad = (index / 48) * Math.PI * 2;
-      return { x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r };
-    });
-  }
-  return [
-    { x: x0, y: y0 },
-    { x: x0 + w, y: y0 },
-    { x: x0 + w, y: y0 + h },
-    { x: x0, y: y0 + h },
-  ];
-}
+export type { ManualPiece } from "./manual-place";
+export { manualOutline, shapeFromManual } from "./manual-place";
 
 export function outlineCenter(outline: readonly Point2[]): Point2 {
   const xs = outline.map((point) => point.x);
@@ -286,26 +257,6 @@ export function outlineReadout(outline: readonly Point2[], rotationDeg: number, 
   const w = (sizeMm?.width ?? Math.max(...xs) - Math.min(...xs)) / MAT_INCH_MM;
   const h = (sizeMm?.height ?? Math.max(...ys) - Math.min(...ys)) / MAT_INCH_MM;
   return `Center ${ (center.x / MAT_INCH_MM).toFixed(2) }, ${ (center.y / MAT_INCH_MM).toFixed(2) } in · ${w.toFixed(2)} × ${h.toFixed(2)} in · ${Math.round(rotationDeg)}°`;
-}
-
-export function shapeFromManual(piece: ManualPiece, outlineMatMm: Point2[]): ShapeDetection {
-  const center = outlineCenter(outlineMatMm);
-  const width = piece.widthIn * MAT_INCH_MM;
-  const height = (piece.kind === "rectangle" ? piece.heightIn : piece.widthIn) * MAT_INCH_MM;
-  const kind: ShapeKind = piece.kind;
-  return {
-    kind,
-    confidence: 1,
-    outline: outlineMatMm,
-    vertices: piece.kind === "circle" ? [] : outlineMatMm,
-    centroid: center,
-    incenter: center,
-    width,
-    height,
-    radius: piece.kind === "circle" ? width / 2 : null,
-    angleDeg: 0,
-    area: piece.kind === "circle" ? Math.PI * (width / 2) ** 2 : width * height,
-  };
 }
 
 /** Shrink a photo so mat detection stays responsive on a phone-sized image. */

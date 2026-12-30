@@ -17,7 +17,7 @@ export const STOCK_CAMERA = {
 } as const;
 
 export const STOCK_CAMERA_UNAVAILABLE =
-  "The stock camera does not send a picture or a detection result through the arm. Register the mat corners with the pointer, or place the piece on the corner stop. The optional camera bridge is only under Advanced.";
+  "The stock camera does not send a picture through the arm. Register the mat corners with the pointer, or place the piece on the tape or corner stop.";
 
 export interface StockFind {
   mat: MatDetection;

@@ -19,16 +19,30 @@ import {
   blankMatMap,
   downscaleImage,
   drawMatMap,
-  manualOutline,
   mapSize,
   mapToMatMm,
   outlineCenter,
   outlineReadout,
   rectifyMat,
   scaleHomographyToFull,
-  shapeFromManual,
-  type ManualPiece,
 } from "./lib/mat-map";
+import {
+  clampStop,
+  convertDisplayedSize,
+  loadManualPiece,
+  manualLabel,
+  manualOutline,
+  needsHeight,
+  orientManualShape,
+  parseManualDraft,
+  saveManualPiece,
+  shapeFromManual,
+  isManualKind,
+  unitOf,
+  type ManualDraft,
+  type ManualPiece,
+  type ManualUnit,
+} from "./lib/manual-place";
 import {
   defaultSampleMatPose,
   fitMatPose,
@@ -375,6 +389,9 @@ let previewView: "map" | "photo" = "map";
 let rectifiedCache: RgbaImage | null = null;
 let manualStop: { x: number; y: number } | null = null;
 let preferManual = false;
+let manualApplied = false;
+let manualDrag: { startX: number; startY: number; stopX: number; stopY: number; moved: boolean } | null = null;
+const MANUAL_UNIT_KEY = "huenit-manual-unit";
 
 const view = $<HTMLCanvasElement>("view");
 const viewCtx = view.getContext("2d")!;
@@ -2613,7 +2630,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [d
         showRegistration();
         return;
       }
-      void runPlacement();
+      resumePreview();
       return;
     }
     if (step === "burn") {
@@ -2803,7 +2820,7 @@ function setPreviewViewMode(mode: "map" | "photo"): void {
 }
 
 const NO_CAMERA_PICTURE =
-  "No camera picture: plug the camera's USB-C into this computer, or use corner registration.";
+  "No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map.";
 
 function drawNoCameraPicture(): void {
   if (view.width !== 576 || view.height !== 432) {
@@ -2815,7 +2832,7 @@ function drawNoCameraPicture(): void {
   viewCtx.fillStyle = "#f4f1ea";
   viewCtx.font = "600 22px sans-serif";
   viewCtx.textAlign = "center";
-  const lines = ["No camera picture", "Plug the camera USB-C into this computer,", "or use corner registration."];
+  const lines = ["No camera picture", "Seat the piece on the tape or corner stop,", "then place it on the mat map."];
   lines.forEach((line, index) => viewCtx.fillText(line, view.width / 2, 180 + index * 32));
   viewCtx.textAlign = "start";
   $("map-readout").textContent = NO_CAMERA_PICTURE;
@@ -2955,14 +2972,43 @@ function canvasPoint(event: PointerEvent): Point2 {
   };
 }
 
+function mapInchFromCanvas(point: Point2): Point2 {
+  const mat = mapToMatMm(point, view.width, view.height);
+  return { x: mat.x / MAT_INCH_MM, y: mat.y / MAT_INCH_MM };
+}
+
+function manualMapActive(): boolean {
+  return preferManual && previewView === "map" && view.width === mapSize().width;
+}
+
 view.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
   pendingPixel = point;
+  if (manualMapActive()) {
+    const inch = mapInchFromCanvas(point);
+    const parsed = parseManualDraft(readManualDraft());
+    manualDrag = {
+      startX: inch.x,
+      startY: inch.y,
+      stopX: parsed.ok ? parsed.piece!.stopX : inch.x,
+      stopY: parsed.ok ? parsed.piece!.stopY : inch.y,
+      moved: false,
+    };
+    view.setPointerCapture(event.pointerId);
+    return;
+  }
   const arm = armFromCanvas(point);
   if (arm) dragStart = { x: arm.x, y: arm.y, cx: placement.centerX, cy: placement.centerY };
   view.setPointerCapture(event.pointerId);
 });
 view.addEventListener("pointermove", (event) => {
+  if (manualDrag) {
+    const inch = mapInchFromCanvas(canvasPoint(event));
+    if (Math.hypot(inch.x - manualDrag.startX, inch.y - manualDrag.startY) > 0.04) manualDrag.moved = true;
+    if (!manualDrag.moved) return;
+    moveManualStop(manualDrag.stopX + (inch.x - manualDrag.startX), manualDrag.stopY + (inch.y - manualDrag.startY), false);
+    return;
+  }
   if (!dragStart) return;
   const arm = armFromCanvas(canvasPoint(event));
   if (!arm) return;
@@ -2972,7 +3018,14 @@ view.addEventListener("pointermove", (event) => {
     centerY: dragStart.cy + (arm.y - dragStart.y),
   });
 });
-view.addEventListener("pointerup", () => {
+view.addEventListener("pointerup", (event) => {
+  if (manualDrag) {
+    const inch = mapInchFromCanvas(canvasPoint(event));
+    if (!manualDrag.moved) moveManualStop(inch.x, inch.y, true);
+    else moveManualStop(manualDrag.stopX + (inch.x - manualDrag.startX), manualDrag.stopY + (inch.y - manualDrag.startY), true);
+    manualDrag = null;
+    return;
+  }
   dragStart = null;
 });
 view.addEventListener("wheel", (event) => {
@@ -3962,10 +4015,11 @@ function fitDetectedWorkpiece(): boolean {
       })
     : mapShape(workpieceOnMat.shape, (point) => matMmToArm(matFit!.pose, point));
   if (!mapped) return false;
+  const oriented = preferManual ? orientManualShape(mapped, matFit.pose.angleDeg) : mapped;
   detectedShape = workpieceOnMat.shape;
   const size = designSize();
   const margin = Math.max(3, num("margin") || 3);
-  const fitted = fitDesignToShape(mapped, size.width, size.height, margin, "centroid");
+  const fitted = fitDesignToShape(oriented, size.width, size.height, margin, "centroid");
   if (!fitted) {
     needUser("The design does not fit on this workpiece with the safety margin. Use a larger piece or a smaller design.", "");
     return false;
@@ -4002,8 +4056,9 @@ async function captureMatView(): Promise<boolean> {
   }
   if (path !== "bridge") {
     showCameraNext(STOCK_CAMERA_UNAVAILABLE);
-    needUser(`${STOCK_CAMERA_UNAVAILABLE} You can also place the piece without the camera.`, "");
-    $("manual-panel").classList.remove("hidden");
+    needUser(`${STOCK_CAMERA_UNAVAILABLE} Place the piece on the mat map.`, "");
+    placementConfirmed = false;
+    openManualPlacement(false);
     return false;
   }
   try {
@@ -4021,8 +4076,9 @@ async function captureMatView(): Promise<boolean> {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not take the picture.";
     showCameraNext(message);
-    needUser(`${message} You can also place the piece without the camera.`, "");
-    $("manual-panel").classList.remove("hidden");
+    needUser(`${message} Place the piece on the mat map.`, "");
+    placementConfirmed = false;
+    openManualPlacement(false);
     return false;
   }
 }
@@ -4077,7 +4133,8 @@ async function runPlacement(): Promise<void> {
   if (!matDetection || !matDetection.orientationCertain || matDetection.confidence < 0.55) {
     previewView = "photo";
     needUser(matDetection?.message || "The mat was not clear. Uncover the ruler corners and the 30/45/60° lines, then recapture. Or place the piece without the camera.", "");
-    $("manual-panel").classList.remove("hidden");
+    placementConfirmed = false;
+    openManualPlacement(false);
     drawView();
     return;
   }
@@ -4085,12 +4142,14 @@ async function runPlacement(): Promise<void> {
   if (!workpieceOnMat || workpieceOnMat.confidence < 0.45) {
     previewView = "map";
     needUser("The workpiece was not clear against the green mat. Move it fully onto the mat and recapture, or place it against the corner stop.", "");
-    $("manual-panel").classList.remove("hidden");
+    placementConfirmed = false;
+    openManualPlacement(false);
     drawView();
     return;
   }
   previewView = "map";
   preferManual = false;
+  manualApplied = false;
   manualStop = null;
   homography = composeHomography(poseHomography(matFit.pose), matDetection.homography);
   $("mat-status").textContent = matDetection.message;
@@ -4339,7 +4398,7 @@ function wireSimpleFlow(): void {
       showRegistration();
       return;
     }
-    void runPlacement();
+    resumePreview();
   });
   $("show-map").addEventListener("click", () => setPreviewViewMode("map"));
   $("show-photo").addEventListener("click", () => {
@@ -4350,19 +4409,44 @@ function wireSimpleFlow(): void {
     setPreviewViewMode("photo");
   });
   $("no-camera").addEventListener("click", () => {
-    preferManual = true;
-    $("manual-panel").classList.remove("hidden");
-    flowStatus("Seat the piece on the corner stop, enter its size, then show it on the mat map.");
+    placementConfirmed = false;
+    openManualPlacement(true);
+    flowStatus("Seat the piece on the tape, check the size, then confirm.");
+  });
+  $("camera-next-manual").addEventListener("click", () => {
+    placementConfirmed = false;
+    openManualPlacement(true);
+    flowStatus("Seat the piece on the tape, check the size, then confirm.");
   });
   $("manual-show").addEventListener("click", () => applyManualPlacement());
-  $("manual-kind").addEventListener("change", () => {
-    const circleOrSquare = $<HTMLSelectElement>("manual-kind").value !== "rectangle";
-    $<HTMLInputElement>("manual-h").disabled = circleOrSquare;
+  $("manual-reuse").addEventListener("click", () => {
+    const saved = loadManualPiece(localStorage);
+    if (!saved) {
+      showManualError("No saved workpiece on this device yet.");
+      return;
+    }
+    fillManualForm(saved);
+    applyManualPlacement();
   });
-  $<HTMLInputElement>("manual-h").disabled = true;
+  $("manual-kind-seg").addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-kind]");
+    if (!button?.dataset.kind) return;
+    setManualKind(button.dataset.kind);
+  });
+  $("manual-unit-seg").addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-unit]");
+    if (!button?.dataset.unit) return;
+    setManualUnit(unitOf(button.dataset.unit));
+  });
+  for (const id of ["manual-w", "manual-h", "manual-x", "manual-y"]) {
+    $(id).addEventListener("input", () => noteManualEdited());
+  }
+  restoreManualMemory();
+  syncManualControls();
   $("recapture").addEventListener("click", () => {
     placementConfirmed = false;
     preferManual = false;
+    manualApplied = false;
     $("manual-panel").classList.add("hidden");
     void runPlacement();
   });
@@ -4372,6 +4456,18 @@ function wireSimpleFlow(): void {
       flowStatus("Camera-run job confirmed. Burn uploads the design. The camera finds the workpiece, traces the pointer frame, then engraves.");
       showTab("run", "burn");
       return;
+    }
+    if (preferManual) {
+      const parsed = parseManualDraft(readManualDraft());
+      if (!parsed.ok) {
+        showManualError(parsed.error || "Fix the workpiece size or stop.");
+        flowStatus(parsed.error || "Fix the workpiece size or stop.");
+        return;
+      }
+      if (!manualApplied) {
+        flowStatus("Show the workpiece on the mat map again, then confirm.");
+        return;
+      }
     }
     if (!workpieceOnMat) {
       flowStatus("Wait for the placement preview, or recapture.");
@@ -4574,15 +4670,165 @@ function wireSimpleFlow(): void {
   }, true);
 }
 
-function readManualPiece(): ManualPiece {
-  const kind = $<HTMLSelectElement>("manual-kind").value;
+function readManualDraft(): ManualDraft {
   return {
-    kind: kind === "rectangle" || kind === "circle" ? kind : "square",
-    widthIn: Math.max(0.3, num("manual-w") || 3),
-    heightIn: Math.max(0.3, num("manual-h") || 3),
-    stopX: Number.isFinite(num("manual-x")) ? num("manual-x") : 1,
-    stopY: Number.isFinite(num("manual-y")) ? num("manual-y") : 1,
+    kind: $<HTMLSelectElement>("manual-kind").value,
+    unit: $<HTMLSelectElement>("manual-unit").value,
+    width: $<HTMLInputElement>("manual-w").value,
+    height: $<HTMLInputElement>("manual-h").value,
+    stopX: $<HTMLInputElement>("manual-x").value,
+    stopY: $<HTMLInputElement>("manual-y").value,
   };
+}
+
+function showManualError(message: string | null): void {
+  const node = $("manual-error");
+  node.textContent = message || "";
+  node.classList.toggle("hidden", !message);
+}
+
+function syncConfirmEnabled(): void {
+  const blocked = preferManual && (!manualApplied || !parseManualDraft(readManualDraft()).ok);
+  $<HTMLButtonElement>("confirm-place").disabled = blocked;
+}
+
+function orientNote(kind: string): string {
+  if (kind === "triangle") return "Triangle: base along the tape, apex pointing up, left end of the base on the stop.";
+  if (kind === "rectangle") return "Rectangle: lower-left corner on the stop, width along the tape.";
+  if (kind === "circle") return "Circle: the bounding square sits on the stop. Width is the diameter.";
+  if (kind === "oval") return "Oval: the bounding box sits on the stop, width along the tape.";
+  return "Square: lower-left corner on the stop, sides along the grid.";
+}
+
+function syncManualControls(): void {
+  const kind = $<HTMLSelectElement>("manual-kind").value;
+  const unit = unitOf($<HTMLSelectElement>("manual-unit").value);
+  const unitWord = unit === "mm" ? "mm" : "inches";
+  $("manual-w-label").textContent = `Width ${unitWord}`;
+  $("manual-h-label").textContent = `Height ${unitWord}`;
+  $("manual-h-wrap").classList.toggle("hidden", !isManualKind(kind) || !needsHeight(kind));
+  $("manual-orient").textContent = orientNote(kind);
+  for (const button of $("manual-kind-seg").querySelectorAll("button")) {
+    button.classList.toggle("active", button.dataset.kind === kind);
+  }
+  for (const button of $("manual-unit-seg").querySelectorAll("button")) {
+    button.classList.toggle("active", button.dataset.unit === unit);
+  }
+  $("manual-reuse").classList.toggle("hidden", !loadManualPiece(localStorage));
+  syncConfirmEnabled();
+}
+
+function fillManualForm(piece: ManualPiece): void {
+  $<HTMLSelectElement>("manual-kind").value = piece.kind;
+  $<HTMLSelectElement>("manual-unit").value = piece.unit;
+  const unit = piece.unit;
+  $<HTMLInputElement>("manual-w").value = unit === "mm" ? piece.widthMm.toFixed(1) : piece.widthIn.toFixed(2);
+  $<HTMLInputElement>("manual-h").value = unit === "mm" ? piece.heightMm.toFixed(1) : piece.heightIn.toFixed(2);
+  $<HTMLInputElement>("manual-x").value = piece.stopX.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  $<HTMLInputElement>("manual-y").value = piece.stopY.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  localStorage.setItem(MANUAL_UNIT_KEY, unit);
+  syncManualControls();
+}
+
+function restoreManualMemory(): void {
+  const savedUnit = localStorage.getItem(MANUAL_UNIT_KEY);
+  if (savedUnit === "mm" || savedUnit === "in") $<HTMLSelectElement>("manual-unit").value = savedUnit;
+  const saved = loadManualPiece(localStorage);
+  if (saved) fillManualForm(saved);
+  else syncManualControls();
+}
+
+function setManualKind(kind: string): void {
+  const previous = $<HTMLSelectElement>("manual-kind").value;
+  $<HTMLSelectElement>("manual-kind").value = kind;
+  if ((previous === "square" || previous === "circle") && isManualKind(kind) && needsHeight(kind)) {
+    $<HTMLInputElement>("manual-h").value = $<HTMLInputElement>("manual-w").value;
+  }
+  syncManualControls();
+  noteManualEdited();
+}
+
+function setManualUnit(next: ManualUnit): void {
+  const previous = unitOf($<HTMLSelectElement>("manual-unit").value);
+  if (previous === next) return;
+  const width = $<HTMLInputElement>("manual-w");
+  const height = $<HTMLInputElement>("manual-h");
+  width.value = convertDisplayedSize(width.value, previous, next);
+  height.value = convertDisplayedSize(height.value, previous, next);
+  $<HTMLSelectElement>("manual-unit").value = next;
+  localStorage.setItem(MANUAL_UNIT_KEY, next);
+  const saved = loadManualPiece(localStorage);
+  if (saved) saveManualPiece(localStorage, { ...saved, unit: next });
+  syncManualControls();
+  const parsed = parseManualDraft(readManualDraft());
+  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or stop.");
+}
+
+function noteManualEdited(): void {
+  manualApplied = false;
+  placementConfirmed = false;
+  const parsed = parseManualDraft(readManualDraft());
+  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or stop.");
+  syncConfirmEnabled();
+  if (preferManual) flowStatus("The workpiece changed. Show it on the mat map again, then confirm.");
+}
+
+function moveManualStop(stopX: number, stopY: number, apply: boolean): void {
+  const parsed = parseManualDraft(readManualDraft());
+  if (!parsed.ok) {
+    showManualError(parsed.error || "Fix the workpiece size or stop.");
+    syncConfirmEnabled();
+    return;
+  }
+  const next = clampStop(parsed.piece!, stopX, stopY);
+  $<HTMLInputElement>("manual-x").value = String(next.stopX);
+  $<HTMLInputElement>("manual-y").value = String(next.stopY);
+  noteManualEdited();
+  if (apply) applyManualPlacement();
+  else {
+    const moved = parseManualDraft(readManualDraft());
+    if (moved.ok && moved.piece && workpieceOnMat) {
+      const outline = manualOutline(moved.piece);
+      workpieceOnMat = {
+        ...workpieceOnMat,
+        shape: shapeFromManual(moved.piece, outline),
+        outlineMatMm: outline,
+        centerMatMm: outlineCenter(outline),
+        label: manualLabel(moved.piece),
+      };
+    }
+    manualStop = { x: next.stopX, y: next.stopY };
+    drawView();
+  }
+}
+
+function resumePreview(): void {
+  if (!preferManual) {
+    void runPlacement();
+    return;
+  }
+  openManualPlacement(false);
+  if (!manualApplied) {
+    placementConfirmed = false;
+    syncConfirmEnabled();
+    flowStatus("Show the workpiece on the mat map again, then confirm.");
+    return;
+  }
+  if (!placementConfirmed) applyManualPlacement();
+  else drawView();
+}
+
+function openManualPlacement(reuseSaved: boolean): void {
+  preferManual = true;
+  previewView = "map";
+  $("manual-panel").classList.remove("hidden");
+  hideCameraNext();
+  if (!rectifiedCache) rectifiedCache = blankMatMap();
+  syncManualControls();
+  drawView();
+  if (reuseSaved && loadManualPiece(localStorage) && (designImage || designLines || commands.length) && session.isOpen) {
+    applyManualPlacement();
+  }
 }
 
 function applyManualPlacement(): void {
@@ -4605,20 +4851,27 @@ function applyManualPlacement(): void {
     needUser("Touch the outer ruler corners once, then the corner-stop placement can use the mat map.", "reg");
     return;
   }
-  const piece = readManualPiece();
+  const parsed = parseManualDraft(readManualDraft());
+  if (!parsed.ok || !parsed.piece) {
+    manualApplied = false;
+    placementConfirmed = false;
+    showManualError(parsed.error || "Fix the workpiece size or stop.");
+    syncConfirmEnabled();
+    flowStatus(parsed.error || "Fix the workpiece size or stop.");
+    return;
+  }
+  const piece = parsed.piece;
   const outline = manualOutline(piece);
-  const widthMm = piece.widthIn * MAT_INCH_MM;
-  const heightMm = (piece.kind === "rectangle" ? piece.heightIn : piece.widthIn) * MAT_INCH_MM;
   workpieceOnMat = {
     shape: shapeFromManual(piece, outline),
     outlinePx: [],
     outlineMatMm: outline,
     centerMatMm: outlineCenter(outline),
-    widthMm,
-    heightMm,
-    angleDeg: 0,
+    widthMm: piece.widthMm,
+    heightMm: piece.heightMm,
+    angleDeg: piece.kind === "triangle" ? 90 : 0,
     confidence: 1,
-    label: `${piece.widthIn.toFixed(2)} × ${(piece.kind === "rectangle" ? piece.heightIn : piece.widthIn).toFixed(2)} in ${piece.kind}, against the stop at ${piece.stopX}, ${piece.stopY} in`,
+    label: manualLabel(piece),
   };
   matDetection = null;
   rectifiedCache = blankMatMap();
@@ -4626,15 +4879,23 @@ function applyManualPlacement(): void {
   preferManual = true;
   previewView = "map";
   homography = poseHomography(matFit.pose);
+  placementConfirmed = false;
   if (!fitDetectedWorkpiece()) {
+    manualApplied = false;
+    syncConfirmEnabled();
     drawView();
     return;
   }
   generateDesign();
   clearNeedUser();
-  $("manual-panel").classList.add("hidden");
+  saveManualPiece(localStorage, piece);
+  localStorage.setItem(MANUAL_UNIT_KEY, piece.unit);
+  manualApplied = true;
+  showManualError(null);
+  $("manual-panel").classList.remove("hidden");
+  syncManualControls();
   drawView();
-  flowStatus("Drag to move. Rotate with the buttons or the handle. Confirm when the placement looks right.");
+  flowStatus("Tap or drag the map to move the stop. Confirm when the placement looks right.");
 }
 
 async function frameThenBurn(): Promise<void> {

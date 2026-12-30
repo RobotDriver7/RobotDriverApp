@@ -40,7 +40,7 @@ The optional camera bridge stays under Advanced. It can find the workpiece throu
 
 The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources, mat registration, pointer limits, and PVC clipping. Jobs that leave that sector are blocked.
 
-No camera picture: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the chosen grid point, default (1, 1), and enter the size.
+No camera picture: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the tape or corner stop, enter the caliper size in mm or inches, and tap the mat map to set the stop.
 
 ## Laser
 

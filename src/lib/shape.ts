@@ -343,8 +343,8 @@ export function fitEllipseFromPoints(points: readonly Point2[]): EllipseFit | nu
   const angle = 0.5 * Math.atan2(2 * xy, xx - yy);
   return {
     center: { x: mx, y: my },
-    major: 2 * Math.sqrt(Math.max(lambda1, lambda2)),
-    minor: 2 * Math.sqrt(Math.min(lambda1, lambda2)),
+    major: Math.sqrt(2 * Math.max(lambda1, lambda2)),
+    minor: Math.sqrt(2 * Math.min(lambda1, lambda2)),
     angleDeg: (angle * 180) / Math.PI,
   };
 }

@@ -77,27 +77,6 @@ function maxScaleInside(
     const halfDiag = Math.hypot(designWidth, designHeight) / 2;
     return Math.max(0, (shape.radius - margin) / Math.max(halfDiag, 1e-6));
   }
-  if (shape.kind === "oval") {
-    const a = Math.max(0.5, shape.width / 2 - margin);
-    const b = Math.max(0.5, shape.height / 2 - margin);
-    let lo = 0;
-    let hi = 4;
-    for (let i = 0; i < 24; i++) {
-      const mid = (lo + hi) / 2;
-      const corners = designCorners(center, designWidth * mid, designHeight * mid, rotationDeg);
-      const ok = corners.every((point) => {
-        const rad = (-shape.angleDeg * Math.PI) / 180;
-        const dx = point.x - center.x;
-        const dy = point.y - center.y;
-        const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
-        const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-        return (lx * lx) / (a * a) + (ly * ly) / (b * b) <= 1;
-      });
-      if (ok) lo = mid;
-      else hi = mid;
-    }
-    return lo;
-  }
   let lo = 0;
   let hi = 4;
   for (let i = 0; i < 24; i++) {

@@ -35,7 +35,11 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/id="home"/);
     expect(html).toMatch(/Reset position estimate/);
     expect(html).toMatch(/id="reach-map"/);
-    expect(html).toMatch(/No camera picture: plug the camera's USB-C into this computer, or use corner registration/);
+    expect(html).toMatch(/No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map/);
+    expect(html).toMatch(/data-kind="triangle"/);
+    expect(html).toMatch(/data-kind="oval"/);
+    expect(html).toMatch(/id="manual-unit"/);
+    expect(html).not.toMatch(/Use phone camera instead[\s\S]*Place without a camera picture/);
     expect(html).toMatch(/id="estop"/);
   });
 

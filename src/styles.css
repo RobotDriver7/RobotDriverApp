@@ -276,7 +276,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 .seg { display: flex; gap: 4px; margin: 8px 0; overflow-x: auto; padding: 3px; background: var(--field); border-radius: 14px; }
 .seg button { flex: 1 0 auto; min-height: 40px; border: 0; background: transparent; }
 .seg button.active { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
-#raster-mode { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#raster-mode, .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#manual-kind-seg { flex-wrap: wrap; }
+#manual-error { margin: 6px 0; }
 .stage, .sim { width: 100%; background: #0c0e12; border-radius: 18px; }
 #view { width: auto; max-width: 100%; max-height: min(34vh, 380px); height: auto; display: block; margin: 0 auto; border-radius: 18px; touch-action: none; }
 .sim { height: min(62vh, 420px); display: block; touch-action: none; }

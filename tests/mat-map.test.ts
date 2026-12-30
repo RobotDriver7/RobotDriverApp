@@ -23,7 +23,16 @@ describe("rectified mat map", () => {
   });
 
   it("places a manual piece against the default 1,1 stop", () => {
-    const outline = manualOutline({ kind: "square", widthIn: 3, heightIn: 3, stopX: 1, stopY: 1 });
+    const outline = manualOutline({
+      kind: "square",
+      unit: "in",
+      widthMm: 3 * MAT_INCH_MM,
+      heightMm: 3 * MAT_INCH_MM,
+      widthIn: 3,
+      heightIn: 3,
+      stopX: 1,
+      stopY: 1,
+    });
     const text = outlineReadout(outline, 0);
     expect(text).toMatch(/Center 2\.50, 2\.50 in/);
     expect(text).toMatch(/3\.00 × 3\.00 in/);
