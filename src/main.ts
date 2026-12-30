@@ -7,6 +7,8 @@ import {
   classifyArmFailure,
   onBleDiagnostics,
   rememberedBleDevice,
+  clearBleDiagnostics,
+  listenCommandAllowed,
   scanBluetoothDevice,
 } from "./lib/bluetooth";
 import { applyHomography, composeHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
@@ -322,6 +324,7 @@ let intentionalClose = false;
 let lastLink: "usb" | "ble" | "mock" | null = null;
 let reconnecting = false;
 let blePort: BluetoothSerialPort | null = null;
+let lastBleScanText = "";
 let linkPhase: "offline" | "connected" | "reconnecting" | "disconnected" = "offline";
 let motionBusy = false;
 let lastHeartbeat = 0;
@@ -991,7 +994,7 @@ function refreshBleDiagnostics(): void {
   if (!box) return;
   const scan = blePort?.scan?.length
     ? blePort.scan.map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`).join("\n")
-    : "No services listed yet. Connect Bluetooth or scan.";
+    : lastBleScanText || "No services listed yet. Connect Bluetooth or scan.";
   box.textContent = `${scan}\n\n${bleDiagnosticLog() || "No Bluetooth events yet."}`;
 }
 
@@ -1154,15 +1157,26 @@ $("reconnect-ble").addEventListener("click", () => {
 });
 
 async function runBleScan(targetId: "ble-scan-out" | "ble-diag-out"): Promise<void> {
+  const statusId = targetId === "ble-scan-out" ? "ble-scan-status" : "ble-scan-status-tools";
+  const status = document.getElementById(statusId);
   try {
-    const result = await scanBluetoothDevice();
+    const result = await scanBluetoothDevice(blePort);
     const text = `${result.name}\n${result.rows
       .map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`)
-      .join("\n")}`;
+      .join("\n") || "No services reported."}`;
+    lastBleScanText = text;
     $(targetId).textContent = text;
+    if (status) {
+      status.textContent = result.stayedConnected
+        ? `Scan finished on the open connection. ${result.rows.length} characteristic${result.rows.length === 1 ? "" : "s"} listed. The link stayed connected.`
+        : `Scan finished. ${result.rows.length} characteristic${result.rows.length === 1 ? "" : "s"} listed.`;
+    }
     refreshBleDiagnostics();
   } catch (error) {
-    $(targetId).textContent = error instanceof Error ? error.message : "Bluetooth scan failed";
+    const message = error instanceof Error ? error.message : "Bluetooth scan failed";
+    if (status) status.textContent = message;
+    if (targetId === "ble-scan-out") $(targetId).textContent = message;
+    refreshBleDiagnostics();
   }
 }
 
@@ -1184,6 +1198,54 @@ $("ble-diag-share").addEventListener("click", () => {
       }
     } catch {
       $("ble-diag-out").textContent = `${text}\n\nShare failed. Copy the log instead.`;
+    }
+  })();
+});
+$("ble-diag-clear").addEventListener("click", () => {
+  clearBleDiagnostics();
+  refreshBleDiagnostics();
+  const status = document.getElementById("ble-scan-status-tools");
+  if (status) status.textContent = "Bluetooth log cleared on this device.";
+});
+$("ble-listen").addEventListener("click", () => {
+  void (async () => {
+    $("ble-listen-form").classList.remove("hidden");
+    $("ble-listen-status").classList.remove("hidden");
+    if (!blePort?.connected) {
+      $("ble-listen-status").textContent = "Connect Bluetooth first. Listen does not open a second connection.";
+      return;
+    }
+    try {
+      await blePort.resubscribeNotifications();
+      $("ble-listen-status").textContent = "Listening. Every notification byte is added to the log. Only M115 can be sent from here.";
+      refreshBleDiagnostics();
+    } catch (error) {
+      $("ble-listen-status").textContent = error instanceof Error ? error.message : "Listen could not subscribe.";
+    }
+  })();
+});
+$("ble-listen-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void (async () => {
+    const command = $<HTMLInputElement>("ble-listen-cmd").value.trim() || "M115";
+    if (!listenCommandAllowed(command)) {
+      $("ble-listen-status").textContent = "Listen sends only M115. That query does not move the arm.";
+      return;
+    }
+    if (!blePort?.connected) {
+      $("ble-listen-status").textContent = "Connect Bluetooth first. Listen does not open a second connection.";
+      return;
+    }
+    if (motionBusy || cameraJobRunning || streamer.currentStatus === "running" || jogHoldActive) {
+      $("ble-listen-status").textContent = "Wait until the arm is idle before sending M115.";
+      return;
+    }
+    try {
+      await blePort.write(new TextEncoder().encode("M115\n"));
+      $("ble-listen-status").textContent = "Sent M115. Watch the log for notification bytes.";
+      refreshBleDiagnostics();
+    } catch (error) {
+      $("ble-listen-status").textContent = error instanceof Error ? error.message : "M115 was not sent.";
     }
   })();
 });

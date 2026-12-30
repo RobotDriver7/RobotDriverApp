@@ -79,6 +79,8 @@ Chrome on Android has requested a larger ATT MTU by itself since Chrome 98. Web 
 
 Firmware 2.1.0 contains the Nordic UART UUIDs, NimBLE notify support, and `Bluetooth not enabled. Use M1711 first.` It does not contain `M118` or a serial-port select command. The official app never sends `M1711`, and Jeff's arm already accepts Bluetooth writes without it. This app does not send `M1711` automatically.
 
+Scan Bluetooth services re-reads the open GATT server when a link is already connected. It does not call `requestDevice`, connect, or disconnect in that case, so a scan cannot drop a job. The Bluetooth log keeps the last 2000 lines in local storage on the device and is never uploaded. Diagnostics Listen resubscribes on the current notify characteristic and may send only `M115`.
+
 The connection probe now sends `M115`, then `M1008 A3`, then `M1008 A2`, then `M1114`, waits for notifications after each, and logs the count. If none arrive, the app stays in timed mode. `M1008 A7` is not probed, because its motion effect is not confirmed.
 
 Firmware receive is still line based: a Bluetooth line longer than 94 characters is dropped, a full receive buffer drops a line, and a busy link drops a command.

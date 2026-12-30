@@ -19,7 +19,9 @@ export const BLE_RECONNECT_TRIES = 3;
 /** Official Android app requests ATT MTU 247. Web Bluetooth cannot request or read MTU. */
 export const OFFICIAL_BLE_MTU = 247;
 const REMEMBER_KEY = "huenit-ble-device";
-const DIAG_LIMIT = 800;
+const DIAG_KEY = "huenit-ble-log";
+export const BLE_DIAG_LIMIT = 2000;
+const DIAG_LIMIT = BLE_DIAG_LIMIT;
 
 export interface BleCharacteristic extends EventTarget {
   readonly uuid: string;
@@ -185,8 +187,35 @@ export const BLE_NO_REPLY_HINT =
 
 const diagnostics: string[] = [];
 const diagnosticListeners = new Set<() => void>();
+let diagnosticsLoaded = false;
+
+function loadDiagnostics(): void {
+  if (diagnosticsLoaded) return;
+  diagnosticsLoaded = true;
+  try {
+    const raw = localStorage.getItem(DIAG_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const line of parsed) {
+      if (typeof line === "string") diagnostics.push(line);
+    }
+    if (diagnostics.length > DIAG_LIMIT) diagnostics.splice(0, diagnostics.length - DIAG_LIMIT);
+  } catch {
+    // A blocked or private store still keeps the in-memory log.
+  }
+}
+
+function saveDiagnostics(): void {
+  try {
+    localStorage.setItem(DIAG_KEY, JSON.stringify(diagnostics));
+  } catch {
+    // Quota or private mode. The in-memory log is still available until reload.
+  }
+}
 
 export function bleDiagnosticLog(): string {
+  loadDiagnostics();
   return diagnostics.join("\n");
 }
 
@@ -195,8 +224,21 @@ export function onBleDiagnostics(listener: () => void): () => void {
   return () => diagnosticListeners.delete(listener);
 }
 
-export function clearBleDiagnostics(): void {
+/** Restore the saved log the way a page reload does. */
+export function reloadBleDiagnosticsFromStore(): void {
   diagnostics.length = 0;
+  diagnosticsLoaded = false;
+  loadDiagnostics();
+}
+
+export function clearBleDiagnostics(): void {
+  loadDiagnostics();
+  diagnostics.length = 0;
+  try {
+    localStorage.removeItem(DIAG_KEY);
+  } catch {
+    // Ignore a blocked store.
+  }
   for (const listener of diagnosticListeners) listener();
 }
 
@@ -205,9 +247,16 @@ function stamp(): string {
 }
 
 export function logBle(line: string): void {
+  loadDiagnostics();
   diagnostics.push(`${stamp()}  ${line}`);
   if (diagnostics.length > DIAG_LIMIT) diagnostics.splice(0, diagnostics.length - DIAG_LIMIT);
+  saveDiagnostics();
   for (const listener of diagnosticListeners) listener();
+}
+
+/** Listen mode may send only this non-motion query. */
+export function listenCommandAllowed(command: string): boolean {
+  return command.trim().toUpperCase() === "M115";
 }
 
 function sleep(ms: number): Promise<void> {
@@ -253,7 +302,8 @@ export class BluetoothSerialPort implements BytePort {
     this.handleDrop("gattserverdisconnected");
   };
   private readonly onNotify = (event: Event): void => {
-    const value = (event.target as BleCharacteristic).value;
+    const source = (event.target as BleCharacteristic | null) ?? this.notifyChar;
+    const value = source?.value ?? this.notifyChar?.value;
     if (!value) {
       logBle("notify 0 bytes");
       return;
@@ -297,6 +347,11 @@ export class BluetoothSerialPort implements BytePort {
 
   get connected(): boolean {
     return this.linkUp && !!this.device?.gatt?.connected && !this.closed;
+  }
+
+  /** True while this port still owns the GATT link, including a reconnect. */
+  get holdingLink(): boolean {
+    return !!this.device && !this.closed && !this.intentional;
   }
 
   async connect(options: { acceptAll?: boolean; device?: BleDevice } = {}): Promise<string> {
@@ -356,11 +411,23 @@ export class BluetoothSerialPort implements BytePort {
   }
 
   async resubscribeNotifications(): Promise<void> {
-    if (!this.notifyChar) throw new Error("Bluetooth notify characteristic is not open.");
-    this.notifyChar.removeEventListener("characteristicvaluechanged", this.onNotify);
-    this.notifyChar.addEventListener("characteristicvaluechanged", this.onNotify);
-    await this.notifyChar.startNotifications();
-    logBle("resubscribed notifications on 6e400003");
+    if (!this.device?.gatt?.connected) throw new Error("Bluetooth is not connected.");
+    await this.bindGatt(this.device.gatt);
+    logBle("resubscribed notifications on the current notify characteristic");
+  }
+
+  /** Re-read services on the open GATT server. Does not connect or disconnect. */
+  async refreshServices(): Promise<BleScanRow[]> {
+    const server = this.device?.gatt;
+    if (!server?.connected) throw new Error("Bluetooth is not connected.");
+    this.scan = await scanServices(server);
+    for (const row of this.scan) logBle(`scan ${row.service}  ${row.characteristic}  ${row.properties}`);
+    logBle("scan used the existing connection and left the link open");
+    return this.scan;
+  }
+
+  get deviceName(): string {
+    return this.device?.name || "Bluetooth arm";
   }
 
   /**
@@ -453,17 +520,24 @@ export class BluetoothSerialPort implements BytePort {
       service = await server.getPrimaryService(NUS_SERVICE);
     } catch {
       throw new Error(
-        "Connected, but the Nordic UART service from firmware 2.1.0 was not found. Open Bluetooth diagnostics and pick the write and notify characteristics.",
+        "Connected, but the Nordic UART service from firmware 2.1.0 was not found. Open Bluetooth diagnostics and scan services.",
       );
     }
+    const previousNotify = this.notifyChar;
     this.writeChar = await service.getCharacteristic(NUS_RX);
-    this.notifyChar = await service.getCharacteristic(NUS_TX);
+    const notifyChar = await service.getCharacteristic(NUS_TX);
+    if (previousNotify && previousNotify !== notifyChar) {
+      previousNotify.removeEventListener("characteristicvaluechanged", this.onNotify);
+    }
+    this.notifyChar = notifyChar;
     this.notifyChar.removeEventListener("characteristicvaluechanged", this.onNotify);
     this.notifyChar.addEventListener("characteristicvaluechanged", this.onNotify);
-    await this.notifyChar.startNotifications();
+    const subscribed = await this.notifyChar.startNotifications();
+    const notifyReady = subscribed?.properties?.notify ?? this.notifyChar.properties.notify;
     logBle(
-      `uart write ${this.writeChar.uuid} ${propsOf(this.writeChar)}; notify ${this.notifyChar.uuid} ${propsOf(this.notifyChar)}; listener attached before subscribe`,
+      `uart write ${this.writeChar.uuid} ${propsOf(this.writeChar)}; notify ${this.notifyChar.uuid} ${propsOf(this.notifyChar)}; listener attached before subscribe; startNotifications resolved; browser notify=${notifyReady ? "yes" : "no"}`,
     );
+    if (!notifyReady) logBle("notify characteristic does not report the notify property after subscribe");
   }
 
   private handleDrop(reason: string): void {
@@ -639,7 +713,15 @@ export class BluetoothSerialPort implements BytePort {
   }
 }
 
-export async function scanBluetoothDevice(): Promise<{ name: string; rows: BleScanRow[] }> {
+export async function scanBluetoothDevice(live?: BluetoothSerialPort | null): Promise<{ name: string; rows: BleScanRow[]; stayedConnected: boolean }> {
+  if (live?.connected) {
+    const rows = await live.refreshServices();
+    return { name: live.deviceName, rows, stayedConnected: true };
+  }
+  if (live?.holdingLink) {
+    logBle("scan skipped so a reconnecting Bluetooth link is not interrupted");
+    throw new Error("Bluetooth is reconnecting. The scan did not touch the link.");
+  }
   if (!navigator.bluetooth) throw new Error("Web Bluetooth is not available in this browser.");
   const device = await navigator.bluetooth.requestDevice({
     acceptAllDevices: true,
@@ -647,13 +729,19 @@ export async function scanBluetoothDevice(): Promise<{ name: string; rows: BleSc
   });
   if (!device.gatt) throw new Error("That Bluetooth device has no GATT server.");
   logBle(`scan connect ${device.name || device.id}`);
-  const server = await device.gatt.connect();
-  const rows = await scanServices(server);
-  for (const row of rows) logBle(`scan ${row.service}  ${row.characteristic}  ${row.properties}`);
-  logBle("scan mtu=not exposed by Web Bluetooth; official app requests MTU 247");
-  server.disconnect();
-  logBle("scan disconnect");
-  return { name: device.name || device.id, rows };
+  let server: BleServer | null = null;
+  try {
+    server = await device.gatt.connect();
+    const rows = await scanServices(server);
+    for (const row of rows) logBle(`scan ${row.service}  ${row.characteristic}  ${row.properties}`);
+    logBle("scan mtu=not exposed by Web Bluetooth; official app requests MTU 247");
+    return { name: device.name || device.id, rows, stayedConnected: false };
+  } finally {
+    if (server?.connected) {
+      server.disconnect();
+      logBle("scan disconnect");
+    }
+  }
 }
 
 async function scanServices(server: BleServer): Promise<BleScanRow[]> {

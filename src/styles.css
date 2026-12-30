@@ -283,6 +283,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 .hero-card { padding: 10px; }
 .view-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
 .view-tools button { min-height: 48px; font-weight: 650; }
+#ble-diag-out { max-height: 280px; }
+#ble-listen-form input { flex: 1 1 140px; width: auto; min-width: 0; }
 .code, .console {
   max-height: 180px;
   overflow: auto;

@@ -311,16 +311,17 @@ export class GcodeSession {
     this.armIdleFlush();
   }
 
-  /** Some Bluetooth replies arrive without a trailing newline. */
+  /** Some Bluetooth replies arrive without a trailing newline. Hold a split fragment until it can finish. */
   private armIdleFlush(): void {
     if (this.idleFlush) clearTimeout(this.idleFlush);
     if (!this.buffer.trim()) return;
+    const wait = partialReplyLooksComplete(this.buffer) ? 80 : 1200;
     this.idleFlush = setTimeout(() => {
       this.idleFlush = null;
       const line = this.buffer;
       this.buffer = "";
       if (line.trim()) this.handleLine(line);
-    }, 80);
+    }, wait);
   }
 
   private handleLine(line: string): void {
@@ -394,4 +395,11 @@ export class GcodeSession {
     this.finishJpeg(null);
     this.onClosed(reason);
   }
+}
+
+function partialReplyLooksComplete(text: string): boolean {
+  const line = text.trim();
+  return /^(ok\b|error\b|echo:|busy\b)/i.test(line)
+    || /\bX:\s*-?\d[\d.]*\s+Y:\s*-?\d[\d.]*\s+Z:\s*-?\d/.test(line)
+    || /angleRot:.*angleLeft:.*angleRight:/i.test(line);
 }

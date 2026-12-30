@@ -113,6 +113,7 @@
             <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
             <p class="note">Wi-Fi cannot run a job from this page. Bluetooth is the wireless path.</p>
             <button id="ble-scan" type="button">Scan Bluetooth services</button>
+            <p id="ble-scan-status" class="note">Scan lists services. If the arm is already connected, the scan leaves that link open.</p>
             <pre id="ble-scan-out" class="code"></pre>
           </details>
         </div>
@@ -679,14 +680,25 @@
           <pre id="check-out" class="code"></pre>
         </div>
         <div class="card" id="ble-diag-card">
-          <h2>Bluetooth log</h2>
-          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link.</p>
+          <div class="title-row">
+            <h2>Bluetooth log</h2>
+            <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. Nothing is uploaded. Scan does not drop an open connection. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
+          </div>
+          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link. The last 2000 lines stay on this device.</p>
           <div class="row">
             <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
             <button id="ble-diag-copy" type="button">Copy log</button>
             <button id="ble-diag-share" type="button">Share log</button>
+            <button id="ble-diag-clear" type="button">Clear</button>
             <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
+            <button id="ble-listen" type="button">Listen</button>
           </div>
+          <p id="ble-scan-status-tools" class="note">Scan lists services without dropping an open connection.</p>
+          <form id="ble-listen-form" class="row hidden">
+            <input id="ble-listen-cmd" type="text" value="M115" autocomplete="off" spellcheck="false" aria-label="Listen command" />
+            <button type="submit">Send M115</button>
+          </form>
+          <p id="ble-listen-status" class="note hidden">Listen records every notification byte. Only M115 can be sent from here.</p>
           <pre id="ble-diag-out" class="code"></pre>
         </div>
         <div class="card">

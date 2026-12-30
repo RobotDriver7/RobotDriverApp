@@ -87,7 +87,7 @@ class FakeCharacteristic extends EventTarget {
 class FakeService {
   constructor(
     readonly uuid: string,
-    private readonly characteristics: FakeCharacteristic[],
+    readonly characteristics: FakeCharacteristic[],
   ) {}
   async getCharacteristic(uuid: string): Promise<FakeCharacteristic> {
     const found = this.characteristics.find((item) => item.uuid === uuid);
@@ -106,12 +106,20 @@ class FakeServer {
   failConnects = 0;
   rx: FakeCharacteristic;
   tx: FakeCharacteristic;
+  failScan = false;
+  replaceNotifyOnRead = false;
   private service: FakeService;
 
   constructor(writeProps: { write?: boolean; writeWithoutResponse?: boolean } = { write: true, writeWithoutResponse: true }) {
     this.rx = new FakeCharacteristic(NUS_RX, writeProps, this, writeProps.writeWithoutResponse ? "both" : "with-response");
     this.tx = new FakeCharacteristic(NUS_TX, { notify: true }, this);
     this.service = new FakeService(NUS_SERVICE, [this.rx, this.tx]);
+  }
+
+  refreshNotifyCharacteristic(): FakeCharacteristic {
+    this.tx = new FakeCharacteristic(NUS_TX, { notify: true }, this);
+    this.service.characteristics[1] = this.tx;
+    return this.tx;
   }
 
   async connect(): Promise<FakeServer> {
@@ -124,7 +132,10 @@ class FakeServer {
     return this;
   }
 
+  disconnectCount = 0;
+
   disconnect(): void {
+    this.disconnectCount += 1;
     this.connected = false;
   }
 
@@ -134,6 +145,8 @@ class FakeServer {
   }
 
   async getPrimaryServices(): Promise<FakeService[]> {
+    if (this.failScan) throw new Error("service discovery failed");
+    if (this.replaceNotifyOnRead) this.refreshNotifyCharacteristic();
     return [this.service];
   }
 }
@@ -345,6 +358,108 @@ describe("BLE disconnect and reconnect", () => {
     expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 Y1 F90");
     await port.write(new TextEncoder().encode("G1 X1 F90\n"));
     expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 X1 F90");
+  });
+
+  it("scans the open connection without disconnecting it", async () => {
+    const { port, server } = await openPort();
+    const { scanBluetoothDevice } = await import("../src/lib/bluetooth");
+    const before = server.disconnectCount;
+    const result = await scanBluetoothDevice(port);
+    expect(result.stayedConnected).toBe(true);
+    expect(result.rows.some((row) => row.characteristic === NUS_TX)).toBe(true);
+    expect(server.disconnectCount).toBe(before);
+    expect(server.connected).toBe(true);
+    expect(port.connected).toBe(true);
+  });
+
+  it("does not open a second connection while Bluetooth is reconnecting", async () => {
+    const { port, device, server } = await openPort();
+    const { scanBluetoothDevice } = await import("../src/lib/bluetooth");
+    device.gatt.connected = false;
+    await expect(scanBluetoothDevice(port)).rejects.toThrow(/reconnecting/i);
+    expect(server.disconnectCount).toBe(0);
+  });
+
+  it("disconnects only the scan connection when no arm link is open", async () => {
+    const live = await openPort();
+    await live.port.close();
+    const scanServer = new FakeServer();
+    const scanDevice = new FakeDevice(scanServer);
+    Object.defineProperty(navigator, "bluetooth", {
+      configurable: true,
+      value: { requestDevice: async () => scanDevice },
+    });
+    const { scanBluetoothDevice } = await import("../src/lib/bluetooth");
+    const result = await scanBluetoothDevice(live.port);
+    expect(result.stayedConnected).toBe(false);
+    expect(result.rows.some((row) => row.characteristic === NUS_TX)).toBe(true);
+    expect(scanServer.disconnectCount).toBe(1);
+    expect(scanServer.connected).toBe(false);
+    expect(live.server.connected).toBe(false);
+  });
+
+  it("keeps the live link open when a connected scan fails", async () => {
+    const { port, server } = await openPort();
+    const { scanBluetoothDevice } = await import("../src/lib/bluetooth");
+    server.failScan = true;
+    await expect(scanBluetoothDevice(port)).rejects.toThrow(/service discovery failed/);
+    expect(server.disconnectCount).toBe(0);
+    expect(server.connected).toBe(true);
+    expect(port.connected).toBe(true);
+  });
+
+  it("disconnects a failed scan-only connection without touching another port", async () => {
+    const scanServer = new FakeServer();
+    scanServer.failScan = true;
+    const scanDevice = new FakeDevice(scanServer);
+    Object.defineProperty(navigator, "bluetooth", {
+      configurable: true,
+      value: { requestDevice: async () => scanDevice },
+    });
+    const { scanBluetoothDevice } = await import("../src/lib/bluetooth");
+    await expect(scanBluetoothDevice(null)).rejects.toThrow(/service discovery failed/);
+    expect(scanServer.connectCount).toBe(1);
+    expect(scanServer.disconnectCount).toBe(1);
+    expect(scanServer.connected).toBe(false);
+  });
+
+  it("starts notifications before the first write and logs the browser notify flag", async () => {
+    const { clearBleDiagnostics, bleDiagnosticLog } = await import("../src/lib/bluetooth");
+    clearBleDiagnostics();
+    const { port, server } = await openPort();
+    expect(server.tx.notifyStarted).toBe(1);
+    expect(server.written).toHaveLength(0);
+    expect(bleDiagnosticLog()).toMatch(/startNotifications resolved/);
+    expect(bleDiagnosticLog()).toMatch(/browser notify=yes/);
+    await port.write(new TextEncoder().encode("M115\n"));
+    expect(server.tx.notifyStarted).toBe(1);
+  });
+
+  it("listens on the new notify characteristic after a reconnect", async () => {
+    const { port, device, server } = await openPort();
+    const lines: string[] = [];
+    await port.start((chunk) => lines.push(new TextDecoder().decode(chunk)), () => undefined);
+    const previous = server.tx;
+    server.replaceNotifyOnRead = true;
+    device.gatt.connected = false;
+    await expect(port.write(new TextEncoder().encode("M115\n"))).rejects.toThrow(/disconnected/i);
+    expect(port.connected).toBe(true);
+    expect(server.tx).not.toBe(previous);
+    expect(server.tx.notifyStarted).toBe(1);
+    server.tx.emit("ok\n");
+    expect(lines.join("")).toContain("ok");
+    previous.emit("stale\n");
+    expect(lines.join("")).not.toContain("stale");
+  });
+
+  it("logs an unexpected notification even when no command is waiting", async () => {
+    const { clearBleDiagnostics, bleDiagnosticLog } = await import("../src/lib/bluetooth");
+    clearBleDiagnostics();
+    const { port, server } = await openPort();
+    await port.start(() => undefined, () => undefined);
+    server.tx.emit("busy processing\n");
+    expect(bleDiagnosticLog()).toMatch(/notify \d+ bytes/);
+    expect(bleDiagnosticLog()).toContain("busy processing");
   });
 
   it("delivers notifications after a reconnect", async () => {
