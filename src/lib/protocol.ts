@@ -90,7 +90,7 @@ const FEED_RE = /\bF\s*(-?\d*\.?\d+)/i;
 const AXIS_RE = { x: /\bX\s*(-?\d*\.?\d+)/i, y: /\bY\s*(-?\d*\.?\d+)/i, z: /\bZ\s*(-?\d*\.?\d+)/i };
 
 /** Blind Bluetooth pacing when the arm sends no replies. Feed is mm/min. */
-export function noAckPaceMs(command: string, pose: Pose | null, lastFeed = DEFAULT_FEED): number {
+export function noAckPaceMs(command: string, pose: Pose | null, lastFeed = DEFAULT_FEED, absolute = true): number {
   const text = command.trim();
   const feedMatch = text.match(FEED_RE);
   const feed = feedMatch ? Number(feedMatch[1]) : lastFeed;
@@ -99,15 +99,19 @@ export function noAckPaceMs(command: string, pose: Pose | null, lastFeed = DEFAU
     if (/^M400\b/i.test(text)) return 400;
     return 120;
   }
-  const target = {
-    x: axisOr(text, "x", pose?.x ?? 0),
-    y: axisOr(text, "y", pose?.y ?? HOME_POSE.y),
-    z: axisOr(text, "z", pose?.z ?? 0),
-  };
   const from = pose ?? HOME_POSE;
-  const distance = Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z);
+  const target = {
+    x: axisOr(text, "x", absolute ? from.x : 0),
+    y: axisOr(text, "y", absolute ? from.y : 0),
+    z: axisOr(text, "z", absolute ? from.z : 0),
+  };
+  const distance = absolute
+    ? Math.hypot(target.x - from.x, target.y - from.y, target.z - from.z)
+    : Math.hypot(target.x, target.y, target.z);
   const travelMm = pose ? distance : Math.max(distance, 40);
-  const moveMs = (travelMm / safeFeed) * 60_000;
+  // Firmware boot sets M220 S800, so commanded F is not mm/min. Actual mm/min is F × 8.
+  const mmPerMin = safeFeed * 8;
+  const moveMs = (travelMm / mmPerMin) * 60_000;
   return Math.max(180, Math.ceil(moveMs + 250));
 }
 

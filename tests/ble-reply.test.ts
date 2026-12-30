@@ -5,6 +5,7 @@ import { CMD_QUERY_POSE, noAckPaceMs } from "../src/lib/protocol";
 import { GcodeSession } from "../src/lib/session";
 import { GcodeStreamer } from "../src/lib/streamer";
 import { parseGcode } from "../src/lib/gcode";
+import { jogReleaseCommands, jogTapCommands, parseJogSpec } from "../src/lib/jog";
 
 class MemoryStorage {
   private readonly data = new Map<string, string>();
@@ -143,16 +144,87 @@ describe("BLE replies", () => {
 describe("Bluetooth no-ack pacing", () => {
   it("paces a move from feedrate and distance", () => {
     const ms = noAckPaceMs("G1 X10 Y180 F600", { x: 0, y: 180, z: 0 }, 600);
-    expect(ms).toBeGreaterThanOrEqual(1200);
+    expect(ms).toBeGreaterThanOrEqual(300);
+    expect(ms).toBeLessThan(800);
   });
 
-  it("switches back to acknowledged mode when a Bluetooth reply arrives", async () => {
+  it("paces a relative jog from the step, not from an absolute target", () => {
+    const relative = noAckPaceMs("G1 Z-1 F90", { x: 0, y: 180, z: 30 }, 90, false);
+    const absolute = noAckPaceMs("G1 Z-1 F90", { x: 0, y: 180, z: 30 }, 90, true);
+    expect(relative).toBeLessThan(1500);
+    expect(absolute).toBeGreaterThan(relative + 1000);
+  });
+
+  it("stays in timed mode when a stray Bluetooth byte arrives", async () => {
     const port = new SilentPort();
     const session = new GcodeSession();
     await session.attach(port);
     session.setNoAck(true);
     (session as unknown as { ingestBytes(chunk: Uint8Array): void }).ingestBytes(new TextEncoder().encode("ok\n"));
-    expect(session.repliesExpected).toBe(true);
+    expect(session.repliesExpected).toBe(false);
+    const started = Date.now();
+    await session.command("G91", 1000, { paceNoAck: false });
+    await session.command("G1 Z1 F90", 1000, { paceNoAck: false });
+    await session.command("M4100", 1000, { paceNoAck: false });
+    expect(Date.now() - started).toBeLessThan(800);
+    expect(port.writes).toEqual(["G91", "G1 Z1 F90", "M4100"]);
+    await session.detach();
+  });
+
+  it("jogs a silent mock arm without waiting for ok or sending M400", async () => {
+    const port = new MockArmPort("stock", false);
+    const session = new GcodeSession();
+    await session.attach(port);
+    session.setNoAck(true);
+    const home = { x: 0, y: 180, z: 0 };
+    const started = Date.now();
+    for (const axis of ["Z+", "X+", "Y-", "Z-"] as const) {
+      for (const line of jogTapCommands(parseJogSpec(axis), 1, "smooth", home, false)) {
+        await session.command(line, 1000, { paceNoAck: false });
+      }
+    }
+    for (const line of jogReleaseCommands()) {
+      await session.command(line, 1000, { paceNoAck: false });
+    }
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(port.log.some((line) => line.startsWith("G1 Z1"))).toBe(true);
+    expect(port.log.some((line) => line.startsWith("G1 X1"))).toBe(true);
+    expect(port.log).toContain("M4100");
+    expect(port.log.join(" ")).not.toContain("M400");
+    expect(session.repliesExpected).toBe(false);
+    await session.detach();
+  });
+
+  it("times out a hung write and accepts the next command", async () => {
+    let writes = 0;
+    const port = {
+      writes: [] as string[],
+      async start() {},
+      async write(data: Uint8Array) {
+        writes += 1;
+        this.writes.push(new TextDecoder().decode(data).trim());
+        if (writes === 1) await new Promise(() => undefined);
+      },
+      async close() {},
+    };
+    const session = new GcodeSession();
+    await session.attach(port);
+    session.setNoAck(true);
+    await expect(session.command("G91", 500, { paceNoAck: false })).rejects.toThrow(/timed out/i);
+    await session.command("G1 Z1 F90", 1000, { paceNoAck: false });
+    expect(port.writes).toEqual(["G91", "G1 Z1 F90"]);
+    await session.detach();
+  });
+
+  it("times out a missing acknowledgment and frees the next command", async () => {
+    const port = new SilentPort();
+    const session = new GcodeSession();
+    await session.attach(port);
+    await expect(session.command("M115", 80)).rejects.toThrow(/Timed out waiting for ok/);
+    const pending = session.command("G91", 80);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    (session as unknown as { ingestBytes(chunk: Uint8Array): void }).ingestBytes(new TextEncoder().encode("ok\n"));
+    await expect(pending).resolves.toMatchObject({ ok: true });
     await session.detach();
   });
 

@@ -9,9 +9,13 @@ import {
   jogHoldSegmentMm,
   jogMotionCommands,
   jogMoveCommand,
+  PARK_POSE,
+  jogMoveAllowed,
+  jogRefuseReason,
   jogReleaseCommands,
-  jogSpeedMmS,
   jogTapCommands,
+  parkCommands,
+  jogSpeedMmS,
   lookaheadDepth,
   parseJogSpec,
   reachSpeedScale,
@@ -28,6 +32,7 @@ describe("jog command generation", () => {
     expect(lines[1]).toMatch(/^G1 X0\.707 Y0\.707 F\d+$/);
     expect(lines[1]).not.toMatch(/G0/);
     expect(lines).toContain("M400");
+    expect(jogTapCommands(vector, 1, "smooth", home, false)).not.toContain("M400");
     expect(lines.at(-1)).toBe("G90");
     const feed = Number(lines[1]!.match(/F(\d+)/)?.[1]);
     const straight = jogTapCommands(parseJogSpec("X+"), 1, "smooth", home)[1]!;
@@ -62,6 +67,26 @@ describe("jog command generation", () => {
   it("stops a hold with the official quick-stop and restores absolute mode", () => {
     expect(jogReleaseCommands()).toEqual(["M4100", "G90"]);
     expect(jogReleaseCommands().join(" ")).not.toContain("M410 ");
+    expect(jogReleaseCommands().join(" ")).not.toMatch(/M999|M17/);
+  });
+
+  it("names the height when a jog is refused", () => {
+    expect(jogRefuseReason({ x: 0, y: 180, z: 40 })).toMatch(/At reach limit, move inward/);
+    expect(jogRefuseReason({ x: 0, y: 180, z: 40 })).toMatch(/Z40/);
+  });
+
+  it("always allows a jog back toward the safe zone", () => {
+    const outside = { x: 0, y: 400, z: 0 };
+    expect(jogMoveAllowed(outside, parseJogSpec("Y-"), 10)).toBe(true);
+    expect(jogMoveAllowed(outside, parseJogSpec("Y+"), 10)).toBe(false);
+    expect(jogMoveAllowed(home, parseJogSpec("Y+"), 10)).toBe(true);
+  });
+
+  it("parks with a reachable G1 and never homes with G28 or M1008 A5", () => {
+    expect(PARK_POSE).toEqual({ x: 0, y: 220, z: 30 });
+    expect(parkCommands(true).join(" ")).toMatch(/G1 X0 Y220 Z30/);
+    expect(parkCommands(false)).not.toContain("M400");
+    expect(parkCommands(true).join(" ")).not.toMatch(/G28|M1008 A5/);
   });
 
   it("applies only firmware-confirmed jog accel commands", () => {

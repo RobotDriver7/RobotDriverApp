@@ -194,14 +194,14 @@ export class GcodeSession {
 
     if (this.noAck) {
       try {
-        await port.write(encodeAscii(`${command}\n`));
+        await this.writeWithTimeout(port, encodeAscii(`${command}\n`), timeoutMs);
       } catch (error) {
         const failure = error instanceof Error ? error : new CommandError("Serial write failed");
         if (isBleDisconnectError(failure)) this.handleClose(failure.message);
         throw failure;
       }
       if (paceNoAck) {
-        const pace = noAckPaceMs(command, this.poseHint, this.lastFeed);
+        const pace = noAckPaceMs(command, this.poseHint, this.lastFeed, this.absolute);
         await new Promise((resolve) => setTimeout(resolve, pace));
       }
       this.poseHint = applyMotionPose(command, this.poseHint, this.absolute);
@@ -229,13 +229,28 @@ export class GcodeSession {
     });
 
     try {
-      await port.write(encodeAscii(`${command}\n`));
+      await this.writeWithTimeout(port, encodeAscii(`${command}\n`), timeoutMs);
     } catch (error) {
       const failure = error instanceof Error ? error : new CommandError("Serial write failed");
       this.rejectPending(failure);
       if (isBleDisconnectError(failure)) this.handleClose(failure.message);
+      throw failure;
     }
     return await reply;
+  }
+
+  private async writeWithTimeout(port: BytePort, data: Uint8Array, timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        port.write(data),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new CommandError("Timed out waiting for the Bluetooth write to finish")), Math.max(500, timeoutMs));
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private finishJpeg(frame: Uint8Array | null): void {
@@ -249,8 +264,7 @@ export class GcodeSession {
   private ingestBytes(chunk: Uint8Array): void {
     this.rxBytes += chunk.byteLength;
     if (this.noAck && chunk.byteLength > 0) {
-      this.noAck = false;
-      this.onLog({ kind: "info", text: "Bluetooth reply received. Switching to acknowledged mode." });
+      this.onLog({ kind: "info", text: "Bluetooth bytes arrived while timed mode is on. Jog stays timed until a connection test sees a real reply." });
     }
     if (this.jpegWait) {
       const frames = this.jpegWait.assembler.push(chunk);

@@ -88,6 +88,21 @@ import {
 import { fitDesignToShape } from "./lib/lineup";
 import { BUILTIN_PRESETS, CLEAR_ACRYLIC_NOTE, clampPreset, findPreset, newPresetId, type MaterialPreset } from "./lib/materials";
 import { MockArmPort } from "./lib/mock-arm";
+import { noteBusy, noteWaitingUpdate, shouldActivateUpdate, type UpdateGate } from "./lib/app-update";
+import {
+  clearInterrupt,
+  interruptSummary,
+  loadInterrupt,
+  loadInterruptCommands,
+  safeResumePlan,
+  saveInterrupt,
+  saveInterruptCommands,
+  ScreenWakeLock,
+  splitLongLaserMoves,
+  type InterruptKind,
+  type InterruptReason,
+  type InterruptRecord,
+} from "./lib/job-guard";
 import { calibrationKey, type CalibrationField, type SetupScope } from "./lib/setup-store";
 import {
   applySetupPayload,
@@ -142,6 +157,9 @@ import {
   jogReleaseCommands,
   jogSegmentMs,
   jogSpeedMmS,
+  jogRefuseReason,
+  PARK_POSE,
+  parkCommands,
   jogTapCommands,
   jogTargetReachable,
   jogVectorLength,
@@ -149,6 +167,7 @@ import {
   nextJogPose,
   type JogFeel,
 } from "./lib/jog";
+import { drawReachMap } from "./lib/reach-map";
 import { previouslyGrantedPorts, requestArmPort, serialSupported, WebSerialPort } from "./lib/web-serial";
 import { ArmScene, type SceneView } from "./sim/scene";
 
@@ -183,7 +202,9 @@ const session = new GcodeSession({
   onPose: (pose) => {
     currentPose = pose;
     session.notePose(pose);
-    $("pose").textContent = formatPose(pose);
+    lastConfirmedPose = { ...pose };
+    poseEstimated = false;
+    renderPose();
     scene?.setPose(pose, laser.on, laser.power);
     updatePill();
   },
@@ -215,7 +236,16 @@ let jobStartedAt = 0;
 const streamer = new GcodeStreamer(session, (progress) => {
   const pct = progress.total ? Math.round((progress.sent / progress.total) * 100) : 0;
   $("bar").style.width = `${pct}%`;
-  $("progress-text").textContent = `${progress.message} · ${progress.sent}/${progress.total}`;
+  streamSent = progress.sent;
+  streamTotal = progress.total;
+  const interrupted = loadInterrupt(sessionStorage);
+  if (interrupted && (progress.status === "stopped" || progress.status === "stopping" || progress.status === "error")) {
+    $("progress-text").textContent = interrupted.laserOffSent
+      ? "Job interrupted. Laser commanded off."
+      : "Job interrupted. Check that the laser is off.";
+  } else {
+    $("progress-text").textContent = `${progress.message} · ${progress.sent}/${progress.total}`;
+  }
   if (progress.current) {
     laser = applyLaserCommand(laser, progress.current.command, currentScale());
     setLaserState(laser.on ? `Laser on · ${Math.round(laser.power * 100)}%` : "Laser off");
@@ -242,6 +272,11 @@ let sourceName = "untitled";
 let sourceKind: JobRecord["sourceKind"] = "gcode";
 let sourceText = "";
 let currentPose: Pose = { x: 0, y: 180, z: 0 };
+let lastConfirmedPose: Pose | null = { x: 0, y: 180, z: 0 };
+let poseEstimated = false;
+let navRoot: "home" | "jog" | "tools" | "diagnostics" | "help" = "home";
+let homeStep = "connect";
+let toolsPage = "";
 let laser = emptyLaser();
 let scene: ArmScene | null = null;
 let path: SimulatedPath | null = null;
@@ -284,6 +319,17 @@ let matPlane: MatPlane | null = matFit ? fitMatPlane(matFit.pose.points) : null;
 let regPoints: MatTeachPoint[] = [];
 let regIndex = 0;
 let registering = false;
+const wakeLock = new ScreenWakeLock();
+let activeKind: InterruptKind | null = null;
+let streamSent = 0;
+let streamTotal = 0;
+let streamedCommands: GcodeCommand[] = [];
+let interruptBusy = false;
+let interruptDismissed = false;
+let pointerPulseActive = false;
+let pendingWorker: ServiceWorker | null = null;
+let updateGate: UpdateGate = { busy: false, waiting: false };
+let reloadWhenIdle = false;
 let autoConfirm: ((ok: boolean) => void) | null = null;
 let pointerConfirmed = false;
 let scrapConfirmed = false;
@@ -377,7 +423,7 @@ function updatePill(): void {
     return;
   }
   $("pill-link").textContent = link;
-  $("pill-arm").textContent = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}`;
+  $("pill-arm").textContent = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
   $("pill-laser").classList.toggle("hot", /laser on|guide beam|pointer on/i.test(laserText));
@@ -385,17 +431,57 @@ function updatePill(): void {
   if (next) next.classList.toggle("hidden", !session.isOpen);
   const regPose = document.getElementById("reg-pose");
   if (regPose) regPose.textContent = $("pose").textContent;
+  updateLinkQuality();
+}
+
+function poseIsEstimated(): boolean {
+  return poseEstimated || (lastLink === "ble" && !session.repliesExpected);
+}
+
+function renderPose(): void {
+  const text = formatPose(currentPose);
+  $("pose").textContent = poseIsEstimated() ? `${text} · estimated` : text;
+  const jogPose = document.getElementById("jog-pose");
+  if (jogPose) jogPose.textContent = text;
+  const kind = document.getElementById("pose-kind");
+  if (kind) {
+    kind.textContent = poseIsEstimated()
+      ? "Estimated position. Bluetooth is not confirming XYZ."
+      : "Confirmed position.";
+  }
+  const map = document.getElementById("reach-map") as HTMLCanvasElement | null;
+  if (map) drawReachMap(map, currentPose, poseIsEstimated());
+  const regPose = document.getElementById("reg-pose");
+  if (regPose) regPose.textContent = $("pose").textContent;
+  updateLinkQuality();
+}
+
+function updateLinkQuality(): void {
+  const el = document.getElementById("link-quality");
+  if (!el) return;
+  if (linkPhase === "reconnecting") {
+    el.textContent = "Reconnecting. Keep the phone close.";
+    return;
+  }
+  if (!session.isOpen) {
+    el.textContent = linkPhase === "disconnected" ? "Disconnected. Reconnect to continue." : "Offline. Connect USB, Bluetooth, or the mock arm.";
+    return;
+  }
+  const link = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : "Mock";
+  const replies = session.repliesExpected ? "replies arriving" : "no replies, timed mode";
+  const pose = poseIsEstimated() ? "position estimated" : "position confirmed";
+  el.textContent = `${link} · ${replies} · ${pose}`;
 }
 
 function updateStopButton(): void {
   const status = streamer.currentStatus;
   const streaming = status === "running" || status === "paused" || status === "stopping";
-  const show = streaming || motionBusy || laser.on;
-  $("estop").classList.toggle("hidden", !show);
+  $("estop").classList.toggle("hidden", !session.isOpen);
   $("pause").classList.toggle("hidden", !streaming);
   $("resume").classList.toggle("hidden", status !== "paused");
   $("stop").classList.toggle("hidden", !streaming);
   updateAppState();
+  syncWakeLock();
 }
 
 function haltMotion(reason: string): void {
@@ -531,7 +617,7 @@ function showArmFailure(error: unknown, fallback: string): void {
     return;
   }
   if (kind === "no-reply") {
-    if (lastLink === "ble" && session.isOpen && session.receivedBytes === 0) {
+    if (lastLink === "ble" && session.isOpen) {
       enableBleNoAck();
       showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
       return;
@@ -584,8 +670,10 @@ async function testConnection(): Promise<void> {
     if (lastLink === "ble") showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
     return;
   }
-  if (lastLink === "ble") {
-    $("test-status").textContent = "Testing Bluetooth writes…";
+  if (lastLink === "ble" || !session.repliesExpected) {
+    $("test-status").textContent = lastLink === "ble" ? "Testing Bluetooth writes…" : "Testing the connection…";
+    const bytesBefore = session.receivedBytes;
+    const notesBefore = blePort?.notificationCount ?? 0;
     try {
       await session.command("M115", INTERACTIVE_TIMEOUT_MS);
     } catch (error) {
@@ -596,32 +684,61 @@ async function testConnection(): Promise<void> {
         return;
       }
     }
-    if (session.receivedBytes === 0 || !session.repliesExpected) {
-      enableBleNoAck();
+    if (!session.repliesExpected) await new Promise((resolve) => setTimeout(resolve, 500));
+    const sawReply = session.receivedBytes > bytesBefore || (blePort?.notificationCount ?? 0) > notesBefore;
+    if (!sawReply && (session.receivedBytes === 0 || !session.repliesExpected)) {
+      if (lastLink === "ble") enableBleNoAck();
+      else session.setNoAck(true);
       showBusyBanner(BLE_NO_REPLY_HINT, BLE_NO_REPLY_HINT);
-      $("test-status").textContent = BLE_NO_REPLY_HINT;
+      const timed = `${BLE_NO_REPLY_HINT} ${bleReplySummary()}`;
+      $("test-status").textContent = timed;
+      const diag = document.getElementById("diag-test-status");
+      if (diag) diag.textContent = timed;
+      refreshBleDiagnostics();
+      renderPose();
       return;
     }
-    session.setNoAck(false);
+    if (sawReply) session.setNoAck(false);
+    if (lastLink === "ble") $("test-status").textContent = bleReplySummary();
   }
   $("test-status").textContent = "Testing the connection…";
   try {
     const firmware = await session.command("M115", INTERACTIVE_TIMEOUT_MS);
     const pose = await session.command(CMD_QUERY_POSE_ALT, INTERACTIVE_TIMEOUT_MS);
     hideBusyBanner();
-    $("test-status").textContent = "Connection looks good. The arm answered and the position was read.";
+    const ok = lastLink === "ble" || !session.repliesExpected
+      ? `Connection looks good. The arm answered and the position was read. ${bleReplySummary()}`
+      : "Connection looks good. The arm answered and the position was read.";
+    $("test-status").textContent = ok;
+    const diag = document.getElementById("diag-test-status");
+    if (diag) diag.textContent = ok;
     logLine(`Test ${replyText(firmware.lines, "ok")} · ${replyText(pose.lines, "ok")}`);
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
     const message = error instanceof Error ? error.message : "no reply";
     showArmFailure(error, "no reply");
-    $("test-status").textContent = `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}`;
+    const failed = lastLink === "ble" || !session.repliesExpected
+      ? `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}. ${bleReplySummary()}`
+      : `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}`;
+    $("test-status").textContent = failed;
+    const diag = document.getElementById("diag-test-status");
+    if (diag) diag.textContent = failed;
   }
 }
 
 function enableBleNoAck(): void {
   session.setNoAck(true);
   setLink(BLE_NO_REPLY_HINT);
+}
+
+function bleReplySummary(): string {
+  const notes = blePort?.notificationCount ?? 0;
+  const bytes = session.receivedBytes;
+  const logHasNotify = /(?:^|\n)notify [1-9]\d* bytes/.test(bleDiagnosticLog());
+  if (bytes > 0 || notes > 0 || logHasNotify) {
+    return `Bluetooth replies: yes. Diagnostics log: ${notes} notification${notes === 1 ? "" : "s"}, ${bytes} byte${bytes === 1 ? "" : "s"} received.`;
+  }
+  return "Bluetooth replies: none. The diagnostics log shows no notifications. Jog uses timed mode and does not wait for ok.";
 }
 
 function usbOnlyNote(): string | null {
@@ -670,9 +787,13 @@ async function connectPort(
   if ("open" in port) await port.open();
   await session.attach(port);
   lastLink = kind;
+  if (port instanceof MockArmPort && !port.replies) session.setNoAck(true);
+  poseEstimated = !session.repliesExpected;
   reloadCalibration();
   syncCameraRunDefault();
   linkPhase = "connected";
+  updateStopButton();
+  renderPose();
   delete document.documentElement.dataset.fault;
   lastHeartbeat = 0;
   $("disconnect").removeAttribute("disabled");
@@ -708,6 +829,10 @@ async function connectPort(
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
     showArmFailure(error, "Handshake failed");
   }
+  poseEstimated = !session.repliesExpected;
+  if (session.repliesExpected) lastConfirmedPose = { ...currentPose };
+  renderPose();
+  updateStopButton();
 }
 
 function bindBlePort(port: BluetoothSerialPort): void {
@@ -838,7 +963,8 @@ $("reconnect-usb").addEventListener("click", () => {
 $("mock").addEventListener("click", () => {
   const camera = new URLSearchParams(location.search).get("mockCamera");
   const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
-  void connectPort(new MockArmPort(mode), "Mock arm connected", "mock");
+  const noreply = new URLSearchParams(location.search).get("mockLink") === "ble-noreply";
+  void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock");
 });
 
 $("bluetooth").addEventListener("click", () => {
@@ -900,6 +1026,24 @@ async function runBleScan(targetId: "ble-scan-out" | "ble-diag-out"): Promise<vo
 $("ble-scan").addEventListener("click", () => void runBleScan("ble-scan-out"));
 $("ble-scan-tools").addEventListener("click", () => void runBleScan("ble-diag-out"));
 $("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
+$("ble-diag-share").addEventListener("click", () => {
+  void (async () => {
+    refreshBleDiagnostics();
+    const text = $("ble-diag-out").textContent || bleDiagnosticLog() || "No Bluetooth events yet.";
+    try {
+      if (navigator.share) await navigator.share({ title: "Bluetooth log", text });
+      else {
+        await navigator.clipboard.writeText(text);
+        $("ble-diag-share").textContent = "Copied";
+        window.setTimeout(() => {
+          $("ble-diag-share").textContent = "Share log";
+        }, 1200);
+      }
+    } catch {
+      $("ble-diag-out").textContent = `${text}\n\nShare failed. Copy the log instead.`;
+    }
+  })();
+});
 $("ble-diag-copy").addEventListener("click", () => {
   void (async () => {
     refreshBleDiagnostics();
@@ -944,9 +1088,12 @@ async function emergencyStop(): Promise<void> {
   const cancelledCameraJob = cameraJobRunning;
   heldJog.clear();
   jogReleaseRequested = true;
+  jogHoldActive = false;
+  jogLoop = null;
   window.clearTimeout(jogHoldTimer);
   streamer.stop();
   session.abortWait("Stopped");
+  blePort?.abandonHungWrites();
   watchdog.stop();
   cameraJobRunning = false;
   if (!session.isOpen) {
@@ -1143,7 +1290,7 @@ async function ensureReference(): Promise<boolean> {
 
 function runnableCommands(): GcodeCommand[] {
   const corrected = rewriteMotionWithSkew(gcodeText, skew);
-  return parseGcode(corrected).commands;
+  return splitLongLaserMoves(parseGcode(corrected).commands);
 }
 
 $("run").addEventListener("click", () => {
@@ -1185,9 +1332,7 @@ $("run").addEventListener("click", () => {
     motionBusy = true;
     updateStopButton();
     try {
-      await streamer.run(runCommands, {
-        waitForMotion: $<HTMLInputElement>("wait-motion").checked,
-      });
+      await runGuardedStream(runCommands, { waitForMotion: $<HTMLInputElement>("wait-motion").checked }, "burn");
     } catch (error) {
       $("progress-text").textContent = error instanceof Error ? error.message : "Stream failed";
     } finally {
@@ -1254,6 +1399,9 @@ let jogHoldTimer = 0;
 let jogHoldActive = false;
 let jogReleaseRequested = false;
 let jogLoop: Promise<void> | null = null;
+let jogEpoch = 0;
+let lastJogProgress = 0;
+const JOG_BUSY_LIMIT_MS = 12000;
 
 function jogStepMm(): number {
   const step = Number($<HTMLSelectElement>("step").value);
@@ -1270,93 +1418,148 @@ async function sendJogLines(lines: readonly string[], paceNoAck = true): Promise
   return replies;
 }
 
-async function finishJog(message: string): Promise<void> {
+function setJogStatus(message: string): void {
+  const status = document.getElementById("jog-status");
+  if (status) status.textContent = message;
+  for (const node of document.querySelectorAll<HTMLElement>(".jog-status")) node.textContent = message;
+}
+
+function noteJogProgress(): void {
+  lastJogProgress = Date.now();
+}
+
+function resetJogState(message: string): void {
+  jogEpoch += 1;
+  heldJog.clear();
+  jogReleaseRequested = true;
+  window.clearTimeout(jogHoldTimer);
+  jogHoldActive = false;
+  jogLoop = null;
+  motionBusy = false;
+  if (activeKind === "jog") activeKind = null;
+  session.abortWait("Jog reset");
+  blePort?.abandonHungWrites();
+  delete document.documentElement.dataset.fault;
+  setJogStatus(message);
+  updateStopButton();
+  updateAppState();
+}
+
+async function finishJog(message: string, epoch = jogEpoch): Promise<void> {
+  if (epoch !== jogEpoch) return;
   try {
     await sendJogLines(jogReleaseCommands(), false);
+    if (epoch !== jogEpoch) return;
     if (session.repliesExpected) {
       const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
       if (pose.pose) currentPose = pose.pose;
     }
-    $("pose").textContent = formatPose(currentPose);
+    poseEstimated = !session.repliesExpected;
+    renderPose();
     updatePill();
-    $("jog-status").textContent = message;
+    setJogStatus(message);
   } catch (error) {
+    if (epoch !== jogEpoch) return;
     const lines = error instanceof CommandError ? error.lines : [];
-    $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+    setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`);
     showArmFailure(error, "Jog failed");
   } finally {
-    jogHoldActive = false;
-    jogReleaseRequested = false;
-    motionBusy = false;
-    updateStopButton();
+    if (epoch === jogEpoch) {
+      jogHoldActive = false;
+      jogReleaseRequested = false;
+      if (activeKind === "jog") activeKind = null;
+      motionBusy = false;
+      updateStopButton();
+    }
   }
 }
 
 async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> {
   const distance = jogStepMm();
+  const epoch = jogEpoch;
   if (!jogVectorLength(vector)) return;
+  activeKind = "jog";
   if (!jogTargetReachable(currentPose, vector, distance)) {
-    $("jog-status").textContent = envelopeMessage(nextJogPose(currentPose, vector, distance));
+    setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
+    if (activeKind === "jog") activeKind = null;
     return;
   }
   motionBusy = true;
+  noteJogProgress();
   updateStopButton();
-  $("jog-status").textContent = "Sending jog…";
+  setJogStatus("Sending jog…");
   try {
     await applyJogMotion();
-    const lines = await sendJogLines(jogTapCommands(vector, distance, currentJogFeel(), currentPose));
+    if (epoch !== jogEpoch) return;
+    const lines = await sendJogLines(jogTapCommands(vector, distance, currentJogFeel(), currentPose, session.repliesExpected));
+    if (epoch !== jogEpoch) return;
+    noteJogProgress();
     currentPose = nextJogPose(currentPose, vector, distance);
     if (session.repliesExpected) {
       const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
       if (pose.pose) currentPose = pose.pose;
     }
-    $("pose").textContent = formatPose(currentPose);
+    poseEstimated = !session.repliesExpected;
+    renderPose();
     updatePill();
     hideBusyBanner();
-    $("jog-status").textContent = `Jog reply: ${replyText(lines, "ok")}`;
+    setJogStatus(session.repliesExpected ? `Jog reply: ${replyText(lines, "ok")}` : "Jog sent. Bluetooth is in timed mode, so the arm does not reply.");
   } catch (error) {
+    if (epoch !== jogEpoch) return;
     const lines = error instanceof CommandError ? error.lines : [];
-    $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+    setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`);
     showArmFailure(error, "Jog failed");
   } finally {
-    motionBusy = false;
-    updateStopButton();
+    if (epoch === jogEpoch) {
+      if (activeKind === "jog") activeKind = null;
+      motionBusy = false;
+      updateStopButton();
+    }
   }
 }
 
 async function runJogHold(): Promise<void> {
+  activeKind = "jog";
   jogHoldActive = true;
   jogReleaseRequested = false;
   motionBusy = true;
   updateStopButton();
-  $("jog-status").textContent = "Jogging…";
+  noteJogProgress();
+  setJogStatus("Jogging…");
+  const epoch = jogEpoch;
   const ends: number[] = [];
   try {
     await applyJogMotion();
     await sendJogLines(jogHoldStartCommands(), false);
-    while (!jogReleaseRequested && heldJog.size > 0) {
+    while (epoch === jogEpoch && !jogReleaseRequested && heldJog.size > 0) {
       const vector = combineJogSpecs([...heldJog]);
       if (!jogVectorLength(vector)) break;
       const feel = currentJogFeel();
       const distance = jogHoldSegmentMm(feel, jogStepMm());
       if (!jogTargetReachable(currentPose, vector, distance)) {
-        $("jog-status").textContent = envelopeMessage(nextJogPose(currentPose, vector, distance));
+        setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
         break;
       }
-      const depth = lookaheadDepth(lastLink);
-      while (!jogReleaseRequested && ends.filter((end) => end > Date.now()).length >= depth) {
+      const depth = lookaheadDepth(lastLink === "ble" || !session.repliesExpected ? "ble" : lastLink);
+      while (epoch === jogEpoch && !jogReleaseRequested && ends.filter((end) => end > Date.now()).length >= depth) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      if (jogReleaseRequested || heldJog.size === 0) break;
+      if (epoch !== jogEpoch || jogReleaseRequested || heldJog.size === 0) break;
       const speed = jogSpeedMmS(feel, currentPose, vector);
       await session.command(jogMoveCommand(vector, distance, commandedFeed(speed)), INTERACTIVE_TIMEOUT_MS, { paceNoAck: false });
       currentPose = nextJogPose(currentPose, vector, distance);
       ends.push(Date.now() + jogSegmentMs(distance, speed));
+      noteJogProgress();
+      poseEstimated = !session.repliesExpected;
+      renderPose();
     }
   } catch (error) {
-    showArmFailure(error, "Jog failed");
+    if (epoch === jogEpoch) {
+      setJogStatus(`Jog failed: ${error instanceof Error ? error.message : "no reply"}`);
+      showArmFailure(error, "Jog failed");
+    }
   }
-  await finishJog(jogReleaseRequested ? "Jog stopped." : $("jog-status").textContent || "Jog stopped.");
+  await finishJog(jogReleaseRequested ? "Jog stopped." : document.getElementById("jog-status")?.textContent || "Jog stopped.", epoch);
 }
 
 function beginJogHoldWatch(): void {
@@ -1373,12 +1576,20 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     if (!session.isOpen) {
-      $("jog-status").textContent = "Connect the arm before jogging.";
+      setJogStatus("Connect the arm before jogging.");
       return;
     }
-    button.setPointerCapture(event.pointerId);
+    try {
+      button.setPointerCapture(event.pointerId);
+    } catch {
+      /* Some browsers reject capture. Jog still starts. */
+    }
     heldJog.add(button.dataset.jog ?? "");
-    if (!jogHoldActive) beginJogHoldWatch();
+    noteJogProgress();
+    if (!jogHoldActive && !jogLoop) beginJogHoldWatch();
+    else if (jogLoop && !jogHoldActive) {
+      resetJogState("Jog was stuck. Controls are free. Press again to move.");
+    }
   });
   const release = (event: PointerEvent) => {
     const spec = button.dataset.jog ?? "";
@@ -1397,6 +1608,18 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
   button.addEventListener("pointercancel", release);
 }
 
+for (const button of document.querySelectorAll<HTMLButtonElement>(".jog-reset")) {
+  button.addEventListener("click", () => {
+    resetJogState("Jog controls reset. The arm was not moved.");
+  });
+}
+window.setInterval(() => {
+  if (!session.isOpen) return;
+  if (!(jogHoldActive || jogLoop || (motionBusy && activeKind === "jog"))) return;
+  if (!lastJogProgress || Date.now() - lastJogProgress < JOG_BUSY_LIMIT_MS) return;
+  resetJogState("Jog timed out. Controls are free again. The arm was not reset.");
+}, 500);
+
 $("jog-feel").addEventListener("change", () => {
   localStorage.setItem("huenit-jog-feel", currentJogFeel());
   if (session.isOpen) void applyJogMotion();
@@ -1405,6 +1628,47 @@ if (localStorage.getItem("huenit-jog-feel") === "normal") $<HTMLSelectElement>("
 
 $("home").addEventListener("click", () => {
   if (session.isOpen) void sendLines(homeCommands());
+});
+
+$("park").addEventListener("click", () => {
+  void (async () => {
+    if (!session.isOpen) {
+      setJogStatus("Connect the arm before parking.");
+      return;
+    }
+    if (!localStorage.getItem("huenit-park-asked")) {
+      const ok = await confirmAction("Park moves the arm to a safe mid-reach pose, X0 Y220 Z30. It does not home or look for limit switches. Continue?");
+      if (!ok) return;
+      localStorage.setItem("huenit-park-asked", "1");
+    }
+    try {
+      await sendLines(parkCommands(session.repliesExpected));
+      currentPose = { ...PARK_POSE };
+      poseEstimated = !session.repliesExpected;
+      if (session.repliesExpected) {
+        const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
+        if (pose.pose) {
+          currentPose = pose.pose;
+          lastConfirmedPose = { ...pose.pose };
+          poseEstimated = false;
+        }
+      }
+      renderPose();
+      setJogStatus("Parked at the safe mid-reach pose.");
+    } catch (error) {
+      setJogStatus(`Park failed: ${error instanceof Error ? error.message : "no reply"}`);
+    }
+  })();
+});
+
+$("reset-estimate").addEventListener("click", () => {
+  const pose = lastConfirmedPose ?? PARK_POSE;
+  currentPose = { ...pose };
+  session.notePose(currentPose);
+  poseEstimated = true;
+  renderPose();
+  updatePill();
+  setJogStatus(`Position estimate reset to X${pose.x.toFixed(1)} Y${pose.y.toFixed(1)} Z${pose.z.toFixed(1)}. The arm was not moved.`);
 });
 $("motors-off").addEventListener("click", () => {
   if (session.isOpen) void session.command(CMD_MOTORS_OFF, 5000);
@@ -1446,9 +1710,13 @@ function closeSheets(): void {
   $("more-sheet").classList.add("hidden");
   $("help-sheet").classList.add("hidden");
   $("setup-sheet").classList.add("hidden");
-  $("sheet-backdrop").classList.add("hidden");
   $("more-toggle").setAttribute("aria-expanded", "false");
   stopSetupScan();
+  if (!$("interrupt-sheet").classList.contains("hidden")) {
+    $("sheet-backdrop").classList.remove("hidden");
+    return;
+  }
+  $("sheet-backdrop").classList.add("hidden");
 }
 
 function reloadCalibration(): void {
@@ -1471,17 +1739,141 @@ function reloadCalibration(): void {
   refreshReferenceStatus();
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  materials: "Materials",
+  mat: "Mat setup",
+  lineup: "Line up",
+  placement: "Placement",
+  grid: "Test grid",
+  jobs: "Jobs",
+  path: "3D path",
+  commands: "Commands and reference",
+  stop: "Corner stop",
+  setup: "Move setup",
+};
+
+function rootForTab(name: string): typeof navRoot {
+  if (name === "arm") return "jog";
+  if (name === "diagnostics" || name === "checks") return "diagnostics";
+  if (name === "help" || name === "settings") return "help";
+  if (name === "tools" || name === "jobs" || name === "preview" || name === "manual") return "tools";
+  return "home";
+}
+
+function renderNav(): void {
+  const crumbs: Array<{ label: string; go: () => void }> = [];
+  if (navRoot === "home") {
+    crumbs.push({ label: "Home", go: () => showRoot("home") });
+    if (homeStep === "design") crumbs.push({ label: "Design", go: () => showTab("place", "design") });
+    if (homeStep === "preview") crumbs.push({ label: "Preview", go: () => showTab("place", "preview") });
+    if (homeStep === "burn") crumbs.push({ label: "Burn", go: () => showTab("run", "burn") });
+  } else if (navRoot === "jog") {
+    crumbs.push({ label: "Jog", go: () => showRoot("jog") });
+  } else if (navRoot === "tools") {
+    crumbs.push({ label: "Tools", go: () => showToolsPage("") });
+    if (toolsPage) crumbs.push({ label: TOOL_LABELS[toolsPage] || toolsPage, go: () => showToolsPage(toolsPage) });
+  } else if (navRoot === "diagnostics") {
+    crumbs.push({ label: "Diagnostics", go: () => showRoot("diagnostics") });
+  } else {
+    crumbs.push({ label: "Help", go: () => showRoot("help") });
+  }
+  const crumb = $("nav-crumb");
+  crumb.replaceChildren();
+  crumbs.forEach((item, index) => {
+    if (index > 0) {
+      const sep = document.createElement("span");
+      sep.textContent = ">";
+      crumb.append(sep);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = item.label;
+    button.addEventListener("click", item.go);
+    crumb.append(button);
+  });
+  const sub = (navRoot === "home" && homeStep !== "connect") || (navRoot === "tools" && !!toolsPage);
+  $("nav-back").classList.toggle("hidden", !sub);
+  $("home-flow").classList.toggle("hidden", navRoot !== "home");
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
+    button.classList.toggle("active", button.dataset.root === navRoot);
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [data-flow]")) {
+    button.classList.toggle("active", button.dataset.flow === homeStep);
+  }
+}
+
+function showToolsPage(page: string): void {
+  toolsPage = page;
+  navRoot = "tools";
+  if (page === "jobs") {
+    showTab("jobs");
+    return;
+  }
+  if (page === "path") {
+    showTab("preview");
+    return;
+  }
+  if (page === "commands") {
+    showTab("manual");
+    return;
+  }
+  for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
+  $("tab-tools").classList.remove("hidden");
+  $("tools-index").classList.toggle("hidden", !!page);
+  for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
+    card.classList.toggle("hidden", card.dataset.toolsPage !== page);
+  }
+  closeSheets();
+  renderNav();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function showRoot(root: typeof navRoot): void {
+  navRoot = root;
+  if (root === "home") {
+    if (homeStep === "design") showTab("place", "design");
+    else if (homeStep === "preview") showTab("place", "preview");
+    else if (homeStep === "burn") showTab("run", "burn");
+    else showTab("connect");
+    return;
+  }
+  if (root === "jog") {
+    showTab("arm");
+    renderPose();
+    return;
+  }
+  if (root === "tools") {
+    showToolsPage("");
+    return;
+  }
+  if (root === "diagnostics") {
+    showTab("diagnostics");
+    refreshBleDiagnostics();
+    return;
+  }
+  showTab("help");
+}
+
 function showTab(name: string, flow = ""): void {
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
-  const step = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : "tools");
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
-    button.classList.toggle("active", Boolean(step) && button.dataset.flow === step);
+  navRoot = rootForTab(name);
+  if (navRoot === "home") homeStep = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : homeStep);
+  if (name === "jobs") toolsPage = "jobs";
+  else if (name === "preview") toolsPage = "path";
+  else if (name === "manual") toolsPage = "commands";
+  else if (name === "tools") toolsPage = "";
+  if (name === "tools") {
+    $("tools-index").classList.toggle("hidden", !!toolsPage);
+    for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
+      card.classList.toggle("hidden", card.dataset.toolsPage !== toolsPage);
+    }
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
   closeSheets();
+  renderNav();
   if (name === "preview") {
     ensureScene();
     scene?.resize();
@@ -1489,7 +1881,8 @@ function showTab(name: string, flow = ""): void {
     scene?.render();
   }
   if (name === "jobs") void renderJobs();
-  if (name === "tools") refreshBleDiagnostics();
+  if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
+  if (name === "arm") renderPose();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1518,6 +1911,13 @@ $("more-toggle").addEventListener("click", () => {
 
 for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
   button.addEventListener("click", () => {
+    const root = button.dataset.root as typeof navRoot | undefined;
+    if (root) showRoot(root);
+  });
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [data-flow]")) {
+  button.addEventListener("click", () => {
     const step = button.dataset.flow;
     if (!step) return;
     if (step === "connect") {
@@ -1534,6 +1934,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button"
       showTab("place", "preview");
       $("design-card").classList.add("hidden");
       $("preview-card").classList.remove("hidden");
+      drawView();
       if (registering) {
         showRegistration();
         return;
@@ -1543,13 +1944,33 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button"
     }
     if (step === "burn") {
       showTab("run", "burn");
-      return;
-    }
-    if (step === "tools") {
-      return;
     }
   });
 }
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-tools]")) {
+  button.addEventListener("click", () => showToolsPage(button.dataset.tools ?? ""));
+}
+
+$("nav-back").addEventListener("click", () => {
+  if (navRoot === "tools" && toolsPage) {
+    showToolsPage("");
+    return;
+  }
+  if (navRoot === "home" && homeStep === "burn") {
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    return;
+  }
+  if (navRoot === "home" && homeStep === "preview") {
+    showTab("place", "design");
+    $("design-card").classList.remove("hidden");
+    $("preview-card").classList.add("hidden");
+    return;
+  }
+  showTab("connect");
+});
 
 $("view-reset").addEventListener("click", () => setPreviewView("reset"));
 $("view-top").addEventListener("click", () => setPreviewView("top"));
@@ -1705,7 +2126,34 @@ function setPreviewViewMode(mode: "map" | "photo"): void {
   drawView();
 }
 
+const NO_CAMERA_PICTURE =
+  "No camera picture: plug the camera's USB-C into this computer, or use corner registration.";
+
+function drawNoCameraPicture(): void {
+  if (view.width !== 576 || view.height !== 432) {
+    view.width = 576;
+    view.height = 432;
+  }
+  viewCtx.fillStyle = "#1c2822";
+  viewCtx.fillRect(0, 0, view.width, view.height);
+  viewCtx.fillStyle = "#f4f1ea";
+  viewCtx.font = "600 22px sans-serif";
+  viewCtx.textAlign = "center";
+  const lines = ["No camera picture", "Plug the camera USB-C into this computer,", "or use corner registration."];
+  lines.forEach((line, index) => viewCtx.fillText(line, view.width / 2, 180 + index * 32));
+  viewCtx.textAlign = "start";
+  $("map-readout").textContent = NO_CAMERA_PICTURE;
+  const note = document.getElementById("no-camera-picture");
+  if (note) note.classList.remove("hidden");
+}
+
 function drawView(): void {
+  const noPicture = document.getElementById("no-camera-picture");
+  if (!viewImage && !preferManual && !workpieceOnMat && !matDetection) {
+    drawNoCameraPicture();
+    return;
+  }
+  noPicture?.classList.add("hidden");
   if (previewView === "map" && (workpieceOnMat || matDetection || preferManual)) {
     const size = mapSize();
     if (view.width !== size.width || view.height !== size.height) {
@@ -2071,6 +2519,7 @@ $("restore-bridge").addEventListener("click", () => runRestore());
 $("restore-bridge-advanced").addEventListener("click", () => runRestore());
 $("test-connection").addEventListener("click", () => void testConnection());
 $("test-connection-main").addEventListener("click", () => void testConnection());
+$("test-connection-diag").addEventListener("click", () => void testConnection());
 
 $("detect").addEventListener("click", () => {
   if (!viewImage) {
@@ -2504,7 +2953,7 @@ $("frame").addEventListener("click", () => {
     motionBusy = true;
     updateStopButton();
     try {
-      await streamer.run(parsed.commands, { waitForMotion: true });
+      await runGuardedStream(splitLongLaserMoves(parsed.commands), { waitForMotion: true }, "frame");
     } finally {
       motionBusy = false;
       await laserOff("frame");
@@ -2803,7 +3252,9 @@ async function readPoseA3(): Promise<Pose> {
   const pose = result.pose ?? parsePose(result.lines.join("\n"));
   if (!pose) throw new Error("M1008 A3 did not return a pose.");
   currentPose = pose;
-  $("pose").textContent = formatPose(pose);
+  lastConfirmedPose = { ...pose };
+  poseEstimated = false;
+  renderPose();
   return pose;
 }
 
@@ -2988,14 +3439,25 @@ async function pulsePointerLevel(level: number): Promise<void> {
   const blocked = pointerBlockReason({ pose, mat: matFit?.pose ?? null, scrapConfirmed: true });
   if (blocked) throw new Error(blocked);
   if (!(await confirmPointer())) throw new Error("Pointer cancelled.");
-  await session.command(LASER_ARM_COMMAND, 4000);
-  if (level > 0) await session.command(pointerCommand(level), 4000);
-  laser = { on: level > 0, power: level / 1000, rawS: level, mode: level > 0 ? "constant" : "off", inlinePower: 0 };
-  setLaserState(level > 0 ? "Pointer on" : "Laser off");
-  watchdog.setLaser(level > 0);
-  watchdog.kick();
-  await new Promise((resolve) => setTimeout(resolve, 35));
-  await laserOff("pointer pulse");
+  pointerPulseActive = true;
+  activeKind = "pointer";
+  updateStopButton();
+  try {
+    await session.command(LASER_ARM_COMMAND, 4000);
+    if (loadInterrupt(sessionStorage)) throw new Error("Pointer interrupted.");
+    if (level > 0) await session.command(pointerCommand(level), 4000);
+    if (loadInterrupt(sessionStorage)) throw new Error("Pointer interrupted.");
+    laser = { on: level > 0, power: level / 1000, rawS: level, mode: level > 0 ? "constant" : "off", inlinePower: 0 };
+    setLaserState(level > 0 ? "Pointer on" : "Laser off");
+    watchdog.setLaser(level > 0);
+    watchdog.kick();
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    await laserOff("pointer pulse");
+  } finally {
+    pointerPulseActive = false;
+    if (activeKind === "pointer") activeKind = null;
+    updateStopButton();
+  }
 }
 
 async function measureDotHeight(): Promise<number | null> {
@@ -3108,13 +3570,18 @@ async function runCameraJob(): Promise<void> {
     ),
   ];
   $("progress-text").textContent = "Uploading the design to the camera…";
+  clearInterrupt(sessionStorage);
   cameraJobRunning = true;
   motionBusy = true;
+  activeKind = "camera";
+  streamSent = 0;
+  streamTotal = lines.length;
   updateStopButton();
   try {
     for (const line of lines) {
       if (!cameraJobRunning) break;
       await session.command(line, 4000);
+      streamSent += 1;
     }
     if (cameraJobRunning) {
       $("progress-text").textContent = "Camera job uploaded. The camera finds the workpiece and streams the job. Stop turns the laser off on the arm and cancels the camera job.";
@@ -3123,6 +3590,7 @@ async function runCameraJob(): Promise<void> {
     $("progress-text").textContent = error instanceof Error ? error.message : "Camera job upload failed";
   } finally {
     motionBusy = cameraJobRunning;
+    if (!cameraJobRunning && activeKind === "camera") activeKind = null;
     updateStopButton();
   }
 }
@@ -3182,6 +3650,7 @@ function wireSimpleFlow(): void {
     showTab("place", "preview");
     $("design-card").classList.add("hidden");
     $("preview-card").classList.remove("hidden");
+    drawView();
     if (registering) {
       showRegistration();
       return;
@@ -3314,7 +3783,9 @@ function wireSimpleFlow(): void {
     $<HTMLInputElement>("pointer-s").value = String(pointerRampS);
     $<HTMLInputElement>("pointer-threshold").value = String(pointerRampS);
     $("pointer-status").textContent = `Pointer saved at level ${pointerRampS} for every job.`;
+    pointerRampS = 0;
     clearNeedUser();
+    updateStopButton();
   });
   $("pointer-save").addEventListener("click", () => {
     const level = Math.max(1, Math.min(5, num("pointer-s") || 1));
@@ -3485,12 +3956,13 @@ async function frameThenBurn(): Promise<void> {
   motionBusy = true;
   updateStopButton();
   try {
-    await streamer.run(parseGcode(text).commands, { waitForMotion: true });
+    await runGuardedStream(splitLongLaserMoves(parseGcode(text).commands), { waitForMotion: true }, "frame");
   } finally {
     motionBusy = false;
     await laserOff("pointer frame");
     updateStopButton();
   }
+  if (streamer.currentStatus === "stopped" || loadInterrupt(sessionStorage)) return;
   ($("run") as HTMLButtonElement).dataset.framed = "1";
   $("run").click();
   delete ($("run") as HTMLButtonElement).dataset.framed;
@@ -3853,6 +4325,8 @@ reloadCalibration();
 updateStopButton();
 updateAppState();
 refreshBleDiagnostics();
+renderNav();
+renderPose();
 session.onLine((line) => {
   if (!isCameraHeartbeat(line)) return;
   lastHeartbeat = Date.now();
@@ -3870,6 +4344,258 @@ window.setInterval(() => {
 }, 1000);
 void ensureFilledFonts().catch(() => undefined);
 
+function operationActive(): boolean {
+  const status = streamer.currentStatus;
+  return motionBusy || laser.on || cameraJobRunning || jogHoldActive || heldJog.size > 0 || pointerPulseActive
+    || status === "running" || status === "paused" || status === "stopping";
+}
+
+function jobActive(): boolean {
+  return operationActive() || registering || pointerRampS > 0;
+}
+
+function updateBusy(): boolean {
+  return jobActive() || !$("interrupt-sheet").classList.contains("hidden");
+}
+
+function syncWakeLock(): void {
+  const busy = jobActive();
+  void wakeLock.setWanted(busy && document.visibilityState === "visible").then(() => {
+    document.documentElement.dataset.wakeLock = wakeLock.holding ? "on" : "off";
+  });
+  updateGate = noteBusy(updateGate, updateBusy());
+  if (shouldActivateUpdate(updateGate)) applyPendingUpdate();
+  if (!updateBusy() && reloadWhenIdle) location.reload();
+}
+
+function applyPendingUpdate(): void {
+  const worker = pendingWorker;
+  pendingWorker = null;
+  updateGate = { ...updateGate, waiting: false };
+  reloadWhenIdle = true;
+  worker?.postMessage("SKIP_WAITING");
+}
+
+function rememberStream(commands: GcodeCommand[]): void {
+  streamedCommands = commands;
+  saveInterruptCommands(sessionStorage, commands.map((item) => item.command));
+}
+
+function restoreStreamedCommands(): void {
+  if (streamedCommands.length) return;
+  const saved = loadInterruptCommands(sessionStorage);
+  if (saved.length) streamedCommands = parseGcode(saved.join("\n")).commands;
+}
+
+async function runGuardedStream(
+  commands: GcodeCommand[],
+  options: { waitForMotion?: boolean },
+  kind: InterruptKind,
+): Promise<void> {
+  rememberStream(commands);
+  activeKind = kind;
+  streamSent = 0;
+  streamTotal = commands.length;
+  clearInterrupt(sessionStorage);
+  rememberStream(commands);
+  syncWakeLock();
+  try {
+    await streamer.run(commands, options);
+  } finally {
+    if (activeKind === kind) activeKind = null;
+    syncWakeLock();
+  }
+}
+
+function showInterruptSheet(record: InterruptRecord): void {
+  restoreStreamedCommands();
+  $("interrupt-summary").textContent = interruptSummary(record);
+  const canResume = (record.kind === "burn" || record.kind === "frame") && streamedCommands.length > 0 && safeResumePlan(streamedCommands, record.sent) != null;
+  $("interrupt-resume").classList.toggle("hidden", !canResume);
+  $("interrupt-restart").classList.toggle("hidden", record.kind !== "burn" && record.kind !== "frame");
+  $("interrupt-frame").classList.toggle("hidden", record.kind !== "burn" && record.kind !== "frame");
+  $("interrupt-sheet").classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+  interruptDismissed = false;
+  syncWakeLock();
+}
+
+function currentInterruptKind(): InterruptKind {
+  return activeKind ?? (cameraJobRunning ? "camera" : jogHoldActive || heldJog.size > 0 ? "jog" : pointerPulseActive || pointerRampS > 0 ? "pointer" : registering ? "calibration" : "burn");
+}
+
+function interruptRecord(reason: InterruptReason): InterruptRecord {
+  return {
+    kind: currentInterruptKind(),
+    reason,
+    sent: streamSent,
+    total: streamTotal,
+    percent: streamTotal ? Math.round((streamSent / streamTotal) * 100) : 0,
+    pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
+    laserOffSent: false,
+    stopSent: false,
+    at: Date.now(),
+  };
+}
+
+function shouldInterrupt(): boolean {
+  return operationActive() || pointerRampS > 0 || (registering && (motionBusy || laser.on || jogHoldActive));
+}
+
+async function interruptActive(reason: InterruptReason): Promise<void> {
+  if (interruptBusy) return;
+  if (!shouldInterrupt()) {
+    if (jobActive() && session.isOpen) {
+      try {
+        await session.command("M1601 S0", 1500);
+      } catch {
+        logLine("! Laser off was not acknowledged while the page was hidden");
+      }
+    }
+    void wakeLock.setWanted(false);
+    return;
+  }
+  interruptBusy = true;
+  interruptDismissed = false;
+  const record = interruptRecord(reason);
+  saveInterrupt(sessionStorage, record);
+  if (streamedCommands.length) saveInterruptCommands(sessionStorage, streamedCommands.map((item) => item.command));
+  heldJog.clear();
+  jogReleaseRequested = true;
+  window.clearTimeout(jogHoldTimer);
+  streamer.stop();
+  cameraJobRunning = false;
+  pointerPulseActive = false;
+  session.abortWait("Interrupted");
+  watchdog.stop();
+  if (session.isOpen) {
+    try {
+      for (const command of cameraJobStopLines()) await session.command(command, 2000);
+      record.laserOffSent = true;
+      record.stopSent = true;
+      if (session.repliesExpected) {
+        const pose = await session.command(CMD_QUERY_POSE, 2000);
+        if (pose.pose) {
+          currentPose = pose.pose;
+          record.pose = { x: pose.pose.x, y: pose.pose.y, z: pose.pose.z };
+        }
+      }
+    } catch {
+      logLine("! Interrupt stop was not acknowledged");
+    }
+  }
+  saveInterrupt(sessionStorage, record);
+  laser = emptyLaser();
+  setLaserState(session.isOpen ? "Laser off" : "Laser unknown");
+  motionBusy = false;
+  interruptBusy = false;
+  updateStopButton();
+  $("progress-text").textContent = record.laserOffSent
+    ? "Job interrupted. Laser commanded off."
+    : "Job interrupted. Check that the laser is off.";
+  if (document.visibilityState === "visible") showInterruptSheet(record);
+}
+
+function wireJobGuard(): void {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      void interruptActive("hidden");
+      return;
+    }
+    void wakeLock.reacquireIfWanted().then(() => {
+      document.documentElement.dataset.wakeLock = wakeLock.holding ? "on" : "off";
+    });
+    const record = loadInterrupt(sessionStorage);
+    if (record && !interruptDismissed) showInterruptSheet(record);
+  });
+  document.addEventListener("freeze", () => {
+    void interruptActive("freeze");
+  });
+  const leave = (reason: InterruptReason) => {
+    if (!shouldInterrupt() && !jobActive()) return;
+    if (shouldInterrupt()) saveInterrupt(sessionStorage, interruptRecord(reason));
+    void interruptActive(reason);
+  };
+  window.addEventListener("pagehide", () => leave("pagehide"));
+  window.addEventListener("beforeunload", () => leave("reload"));
+  $("interrupt-close").addEventListener("click", () => {
+    interruptDismissed = true;
+    $("interrupt-sheet").classList.add("hidden");
+    $("sheet-backdrop").classList.add("hidden");
+    syncWakeLock();
+  });
+  $("interrupt-frame").addEventListener("click", () => {
+    void (async () => {
+      const ok = await confirmAction("Re-frame traces the outline with the low-power pointer. Wear goggles. Continue?");
+      if (!ok) return;
+      clearInterrupt(sessionStorage);
+      $("interrupt-sheet").classList.add("hidden");
+      $("sheet-backdrop").classList.add("hidden");
+      $("frame").click();
+    })();
+  });
+  $("interrupt-restart").addEventListener("click", () => {
+    void (async () => {
+      const ok = await confirmAction("Restart from the start? The arm will move and the laser may turn on. Wear goggles. Continue?");
+      if (!ok) return;
+      clearInterrupt(sessionStorage);
+      $("interrupt-sheet").classList.add("hidden");
+      $("sheet-backdrop").classList.add("hidden");
+      $("run").click();
+    })();
+  });
+  $("interrupt-resume").addEventListener("click", () => {
+    void (async () => {
+      restoreStreamedCommands();
+      const record = loadInterrupt(sessionStorage);
+      const plan = record ? safeResumePlan(streamedCommands, record.sent) : null;
+      if (!plan || !session.isOpen) {
+        $("interrupt-summary").textContent = "Connect the arm, then resume. Nothing has moved.";
+        return;
+      }
+      const ok = await confirmAction("Resume from the last safe point with the laser off? Wear goggles. Continue?");
+      if (!ok) return;
+      clearInterrupt(sessionStorage);
+      $("interrupt-sheet").classList.add("hidden");
+      $("sheet-backdrop").classList.add("hidden");
+      motionBusy = true;
+      updateStopButton();
+      try {
+        await session.command("M1601 S0", 3000);
+        await session.command(`G0 X${plan.x.toFixed(2)} Y${plan.y.toFixed(2)} Z${plan.z.toFixed(2)} F1800`, 8000);
+        await runGuardedStream(streamedCommands.slice(plan.startIndex), { waitForMotion: true }, record?.kind === "frame" ? "frame" : "burn");
+      } catch (error) {
+        $("progress-text").textContent = error instanceof Error ? error.message : "Resume failed";
+      } finally {
+        motionBusy = false;
+        await laserOff("resume end");
+        updateStopButton();
+      }
+    })();
+  });
+  const saved = loadInterrupt(sessionStorage);
+  if (saved) showInterruptSheet(saved);
+}
+
+wireJobGuard();
 if ("serviceWorker" in navigator) {
-  void navigator.serviceWorker.register("/sw.js");
+  void navigator.serviceWorker.register("/sw.js").then((registration) => {
+    registration.addEventListener("updatefound", () => {
+      const worker = registration.installing;
+      worker?.addEventListener("statechange", () => {
+        if (worker.state === "installed" && navigator.serviceWorker.controller) {
+          pendingWorker = worker;
+          updateGate = noteWaitingUpdate(updateGate);
+          if (shouldActivateUpdate(updateGate)) applyPendingUpdate();
+        }
+      });
+    });
+  });
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (updateBusy()) {
+      reloadWhenIdle = true;
+      return;
+    }
+    if (reloadWhenIdle || pendingWorker) location.reload();
+  });
 }

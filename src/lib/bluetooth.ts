@@ -13,6 +13,8 @@ export const BLE_CONNECT_SETTLE_MS = 600;
 export const BLE_POST_SUBSCRIBE_MS = 800;
 /** Official Android app keeps at least 150 ms between command writes. */
 export const BLE_COMMAND_GAP_MS = 150;
+/** A write-with-response that never finishes must not freeze the jog queue. */
+export const BLE_WRITE_TIMEOUT_MS = 2500;
 export const BLE_RECONNECT_TRIES = 3;
 /** Official Android app requests ATT MTU 247. Web Bluetooth cannot request or read MTU. */
 export const OFFICIAL_BLE_MTU = 247;
@@ -86,6 +88,7 @@ export interface BluetoothPortOptions {
   backoffMs?: readonly number[];
   chunkSize?: number;
   reconnectTries?: number;
+  writeTimeoutMs?: number;
 }
 
 export function bluetoothSupported(): boolean {
@@ -231,6 +234,8 @@ export class BluetoothSerialPort implements BytePort {
   private pendingDrop: string | null = null;
   private recoverPromise: Promise<void> | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
+  private writeEpoch = 0;
+  private writeModeOverride: "without-response" | null = null;
   private pendingChunks: Uint8Array[] = [];
   private lineEnding: "\n" | "\r\n" = "\n";
   notificationCount = 0;
@@ -241,6 +246,7 @@ export class BluetoothSerialPort implements BytePort {
   private readonly backoffMs: readonly number[];
   private readonly chunkSize: number;
   private readonly reconnectTries: number;
+  private readonly writeTimeoutMs: number;
   private readonly linkListeners = new Set<(state: BleLinkState, reason?: string) => void>();
   private readonly reconnectListeners = new Set<() => void>();
   private readonly onGattDisconnected = (): void => {
@@ -269,6 +275,14 @@ export class BluetoothSerialPort implements BytePort {
     this.backoffMs = options.backoffMs ?? [400, 800, 1600];
     this.chunkSize = options.chunkSize ?? DEFAULT_BLE_CHUNK;
     this.reconnectTries = options.reconnectTries ?? BLE_RECONNECT_TRIES;
+    this.writeTimeoutMs = options.writeTimeoutMs ?? BLE_WRITE_TIMEOUT_MS;
+  }
+
+  /** Drop a hung write so the next jog line can be sent. Does not move the arm. */
+  abandonHungWrites(): void {
+    this.writeEpoch += 1;
+    this.writeQueue = Promise.resolve();
+    logBle("write queue reset after a hung Bluetooth write");
   }
 
   onLinkState(listener: (state: BleLinkState, reason?: string) => void): () => void {
@@ -368,7 +382,11 @@ export class BluetoothSerialPort implements BytePort {
 
   async write(data: Uint8Array): Promise<void> {
     const framed = frameBleLine(data, this.lineEnding);
-    const run = this.writeQueue.then(() => this.writeNow(framed));
+    const epoch = this.writeEpoch;
+    const run = this.writeQueue.then(() => {
+      if (epoch !== this.writeEpoch) throw new Error("Bluetooth write was reset");
+      return this.writeNow(framed);
+    });
     this.writeQueue = run.then(
       () => undefined,
       () => undefined,
@@ -514,6 +532,16 @@ export class BluetoothSerialPort implements BytePort {
     try {
       await this.writeChunks(data);
     } catch (error) {
+      const timedOut = error instanceof Error && /timed out/i.test(error.message);
+      if (timedOut && this.gattConnected()) {
+        logBle("write timed out; reconnecting to free the Bluetooth queue");
+        this.abandonHungWrites();
+        this.handleDrop("Bluetooth write timed out");
+        await this.recover();
+        if (!this.writeChar || !this.gattConnected()) throw new Error("Bluetooth disconnected");
+        await this.writeChunks(data);
+        return;
+      }
       if (!isBleDisconnectError(error) && this.gattConnected()) throw error;
       logBle(`write failed: ${error instanceof Error ? error.message : "unknown"}; reconnecting and resending`);
       this.handleDrop("write failed because GATT disconnected");
@@ -526,7 +554,7 @@ export class BluetoothSerialPort implements BytePort {
   private async writeChunks(data: Uint8Array): Promise<void> {
     const characteristic = this.writeChar;
     if (!characteristic) throw new Error("Bluetooth is not connected.");
-    const mode = bleWriteMode(characteristic);
+    const mode = this.writeModeOverride ?? bleWriteMode(characteristic);
     const gap = this.commandGapMs - (Date.now() - this.lastWriteAt);
     if (this.lastWriteAt > 0 && gap > 0) await sleep(gap);
     if (data.byteLength > this.chunkSize) {
@@ -536,6 +564,7 @@ export class BluetoothSerialPort implements BytePort {
         return;
       } catch (error) {
         if (isBleDisconnectError(error) || !this.gattConnected()) throw error;
+        if (error instanceof Error && /timed out/i.test(error.message)) throw error;
         logBle(
           `whole-line write failed (${error instanceof Error ? error.message : "unknown"}); falling back to ${this.chunkSize}-byte chunks`,
         );
@@ -556,12 +585,43 @@ export class BluetoothSerialPort implements BytePort {
     logBle(`write ${mode} ${chunk.byteLength}B ${bytesPreview(chunk)}`);
     const payload = new Uint8Array(chunk.byteLength);
     payload.set(chunk);
-    if (mode === "without-response" && characteristic.writeValueWithoutResponse) {
-      await characteristic.writeValueWithoutResponse(payload);
-    } else if (characteristic.writeValueWithResponse) {
-      await characteristic.writeValueWithResponse(payload);
-    } else {
-      await characteristic.writeValue(payload);
+    const source = payload as BufferSource;
+    try {
+      await this.writeWithTimeout(characteristic, source, mode);
+    } catch (error) {
+      const timedOut = error instanceof Error && /timed out/i.test(error.message);
+      const canFallback = timedOut
+        && mode === "with-response"
+        && !!characteristic.properties.writeWithoutResponse
+        && !!characteristic.writeValueWithoutResponse
+        && !isBleDisconnectError(error);
+      if (!canFallback) throw error;
+      logBle(`write with response failed (${error instanceof Error ? error.message : "unknown"}); switching to write without response`);
+      this.writeModeOverride = "without-response";
+      await this.writeWithTimeout(characteristic, source, "without-response");
+    }
+  }
+
+  private async writeWithTimeout(
+    characteristic: BleCharacteristic,
+    payload: BufferSource,
+    mode: "without-response" | "with-response",
+  ): Promise<void> {
+    const write = mode === "without-response" && characteristic.writeValueWithoutResponse
+      ? characteristic.writeValueWithoutResponse(payload)
+      : characteristic.writeValueWithResponse
+        ? characteristic.writeValueWithResponse(payload)
+        : characteristic.writeValue(payload);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        write,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Bluetooth ${mode} write timed out`)), this.writeTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

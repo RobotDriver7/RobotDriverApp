@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v15";
+const CACHE = "huenit-shell-v18";
 const SHELL = [
   "/",
   "/index.html",
@@ -17,7 +17,10 @@ const SHELL = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
-  self.skipWaiting();
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {

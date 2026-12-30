@@ -13,7 +13,7 @@ Connect, Design, Preview, Burn.
 3. Register the four outer ruler corners once if the mat has moved. Jog on the placement screen, then save each corner. Preview then finds the workpiece on the mat picture, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid. Drag to move, use the rotate handle, then Confirm.
 4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available. If Bluetooth sends no replies, **Camera-run job (wireless)** uploads the path to the camera. If the arm answers over Bluetooth, Preview and Burn use the camera the same way as USB. The Bluetooth hop to the camera is not yet verified on hardware. USB still streams G-code from the browser.
 
-Material presets, the test grid, corner registration, pointer calibration, height, jog, console, and checks live in Tools.
+Jog is its own tab. Tools holds materials, mat setup, and jobs. Diagnostics holds Test connection, hardware checks, the Bluetooth log, and the console. Help holds the short guide and settings. A floating Stop stays on screen while the arm is connected.
 
 Calibration stays in the browser that saved it. **Move setup to another device** copies the mat registration, pointer, height, reference, and skew with a QR code, a file, or the share sheet. The other device scans the code or opens the link. Nothing is uploaded. Mock setup stays separate from the real arm. Importing never moves the arm or turns the laser on. Trace the frame before the next burn.
 
@@ -26,7 +26,7 @@ Calibration stays in the browser that saved it. **Move setup to another device**
 5. Re-reference to a marked point, then **Burn**. The app waits for `ok` before the next line, and sends `M400` after moves when that option is on.
 6. **Stop** turns the laser off and sends `M4100`, the quick-stop used by HUENIT LAB and the official Android app. `M112` remains an unconfirmed halt fallback.
 
-Jog uses `G1`, not `G0`. Hold a jog button to keep moving, including a diagonal. Smooth is the default. Release sends `M4100`.
+Jog uses `G1`, not `G0`. Hold a jog button to keep moving, including a diagonal. Smooth is the default. Release sends `M4100`. If Bluetooth sends no replies, jog stays in timed mode and does not wait for `ok`. The Jog screen shows XYZ, marks the pose as estimated, and draws a live dot on the reach map. A refused move says **At reach limit, move inward**, and a move back toward the safe zone is still allowed. **Reset position estimate** sets the displayed pose to Park or the last confirmed USB pose and does not move the arm. **Park** moves to X0 Y220 Z30 with `G1` and never homes. A hung Bluetooth write times out and frees the queue. **Jog not responding? Reset** clears the app controls and does not move the arm. Test connection reports whether the Bluetooth diagnostics log shows replies.
 
 Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. Do not send `G28`: the arm has no limit switches. The app blocks `G28` everywhere, including the console.
 
@@ -55,6 +55,8 @@ Clear acrylic will not engrave with a diode laser.
 The test grid engraves a power-versus-speed matrix. Power increases left to right. Speed increases bottom to top.
 
 A watchdog turns the laser off if it stays on with no acknowledged motion for 8 seconds. The first burn of a session asks for confirmation. Any disconnect commands the laser off.
+
+During a job or calibration the screen stays awake. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off, then shows **Job interrupted** with the lines sent, the percent, and the last position. Re-frame, restart, or resume from a laser-off point only after you confirm. Nothing restarts by itself. A browser cannot promise the stop command arrives if the page is already closed. Firmware strings include an inactivity kill message, but no timeout value and no command this app can use to turn a laser timeout on. The page watchdog also depends on the page staying alive. Long laser-on moves are split so a stop can land sooner, and generated jobs already turn the laser off at the end of each segment. An app update waits until the arm is idle.
 
 ## Repeatability
 

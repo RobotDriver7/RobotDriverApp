@@ -92,7 +92,7 @@ This app follows the official sequence as far as the browser allows:
 
 Web Bluetooth cannot request MTU 247, and the page cannot read the negotiated MTU. The official app relies on that MTU so one write carries the whole line. If the browser rejects a whole-line write, this app falls back to 20-byte chunks. A line that the firmware would accept still has to arrive as one assembled line, so chunking is safe only when the peripheral reassembles the writes. That reassembly is what the earlier HUENIT_94E1 test already showed: chunked writes moved the arm.
 
-The earlier silent log wrote `M1711` without response and saw no notifications. That log did not follow the official connect order, write type, or line ending. Whether replies appear after this sequence still has to be confirmed on the arm. The Bluetooth connection test sends `M115` only and does not move the arm.
+The earlier silent log wrote `M1711` without response and saw no notifications. That log did not follow the official connect order, write type, or line ending. Whether replies appear after this sequence still has to be confirmed on the arm. The Bluetooth connection test sends `M115` only, does not move the arm, and reports whether the diagnostics log shows replies. Jog in timed mode does not wait for `ok`. A write-with-response that never finishes times out so the next jog line can be sent.
 
 ## Camera-run jobs
 

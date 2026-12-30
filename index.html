@@ -34,7 +34,7 @@
     </div>
 
     <header class="appbar">
-      <div>
+      <div class="appbar-title">
         <p class="eyebrow">HUENIT</p>
         <h1>robotdriver</h1>
       </div>
@@ -45,8 +45,20 @@
         <span class="pill-sep" aria-hidden="true"></span>
         <span id="pill-laser">Laser off</span>
       </div>
-      <button id="estop" class="estop hidden" type="button">Stop</button>
+      <p id="link-quality" class="note">Offline. Connect USB, Bluetooth, or the mock arm.</p>
     </header>
+
+    <nav class="crumbbar" aria-label="Breadcrumb">
+      <button id="nav-back" class="nav-back hidden" type="button" aria-label="Back">‹</button>
+      <div id="nav-crumb" class="nav-crumb"></div>
+    </nav>
+
+    <nav id="home-flow" class="home-flow" aria-label="Job flow">
+      <button type="button" data-flow="connect" class="active">Connect</button>
+      <button type="button" data-flow="design">Design</button>
+      <button type="button" data-flow="preview">Preview</button>
+      <button type="button" data-flow="burn">Burn</button>
+    </nav>
 
     <main>
       <section id="tab-connect" class="tab">
@@ -186,6 +198,8 @@
                 <button type="button" data-jog="X+Y-">X+ Y−</button>
                 <button type="button" data-jog="Z-">Z−</button>
               </div>
+              <p class="jog-status note">Jog reply appears here.</p>
+              <button class="jog-reset" type="button">Jog not responding? Reset</button>
               <div class="row">
                 <button id="reg-skip" type="button">Skip, corner unreachable</button>
                 <button id="nudge-x-" type="button">X− 0.5</button>
@@ -212,6 +226,7 @@
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
           </div>
+          <p id="no-camera-picture" class="note">No camera picture: plug the camera's USB-C into this computer, or use corner registration.</p>
           <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
           <p id="work-measure" class="note"></p>
           <p id="reach-readout" class="note"></p>
@@ -255,18 +270,23 @@
       </section>
 
       <section id="tab-tools" class="tab hidden">
-        <div class="card"><h2>Tools</h2><p class="note">Material, calibration, checks, jog, history, and manual controls. The main job flow does not need these.</p></div>
-        <div class="card" id="ble-diag-card">
-          <h2>Bluetooth diagnostics</h2>
-          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy this log if a phone drops the link.</p>
-          <div class="row">
-            <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
-            <button id="ble-diag-copy" type="button">Copy log</button>
-            <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
+        <div class="card" id="tools-index">
+          <h2>Tools</h2>
+          <p class="note">Material, calibration, history, and manual controls. The main job flow does not need these.</p>
+          <div class="tools-list">
+            <button type="button" data-tools="materials">Materials</button>
+            <button type="button" data-tools="mat">Mat setup</button>
+            <button type="button" data-tools="lineup">Line up</button>
+            <button type="button" data-tools="placement">Placement</button>
+            <button type="button" data-tools="grid">Test grid</button>
+            <button type="button" data-tools="jobs">Jobs</button>
+            <button type="button" data-tools="path">3D path</button>
+            <button type="button" data-tools="commands">Commands and reference</button>
+            <button type="button" data-tools="stop">Corner stop</button>
+            <button type="button" data-tools="setup">Move setup</button>
           </div>
-          <pre id="ble-diag-out" class="code"></pre>
         </div>
-        <div class="card" id="setup-card">
+        <div class="card hidden" id="setup-card" data-tools-page="setup">
           <div class="title-row">
             <h2>Move setup</h2>
             <button class="help-btn" type="button" data-help="Calibration stays in this browser. Move setup copies the mat registration, pointer, height, reference, and skew to the other device with a QR code or a file. Nothing is uploaded. Mock setup stays separate from the real arm." aria-label="About moving setup">?</button>
@@ -274,16 +294,7 @@
           <p class="note">Calibrate once, then open the same setup on the phone or the computer.</p>
           <button id="setup-open-tools" class="primary" type="button">Move setup to another device</button>
         </div>
-        <div class="card" id="help-card">
-          <h2>Help</h2>
-          <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
-          <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
-          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
-          <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
-          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default.</p>
-          <p class="note">The stock camera does not send shape results through the arm. Registration and the pointer place the mat. The optional camera bridge is only under Advanced.</p>
-        </div>
-        <div class="card" id="stop-card">
+        <div class="card hidden" id="stop-card" data-tools-page="stop">
           <h2>Corner stop</h2>
           <p class="note">Print the L at 100% scale, or cut the SVG. The inner corner sits on the grid point you choose, default (1, 1). Arms are 60 mm long and 12 mm wide. The STL is 4 mm thick.</p>
           <div class="row">
@@ -292,7 +303,7 @@
           </div>
         </div>
         
-        <div class="card" id="auto-card">
+        <div class="card hidden" id="auto-card" data-tools-page="mat">
           <h2>Mat setup</h2>
           <p class="note">Tape the mat or use a corner stop. Register the four outer ruler corners once. If the mat has not moved, reuse that pose.</p>
           <p class="warn">PVC mats can release chlorine if the laser marks them. Burns stay inside the workpiece, with at least a 3 mm margin.</p>
@@ -346,7 +357,7 @@
           <p id="surface-note" class="note">Work Z = mat surface Z + workpiece height + laser focus distance.</p>
         </div>
 
-        <div class="card" id="lineup-card">
+        <div class="card hidden" id="lineup-card" data-tools-page="lineup">
           <h2>Line up</h2>
           <p class="note">A picture is used when one is available. Otherwise register the mat, or seat the piece on the corner stop. The preview opens top-down so the reachable sector stays in view.</p>
           <div class="grid3">
@@ -409,7 +420,7 @@
           </details>
         </div>
 
-        <div class="card">
+        <div class="card hidden" id="materials-card" data-tools-page="materials">
           <h2>Material and focus</h2>
           <p class="note">2.5 W laser, light surface engraving only. Clear acrylic will not engrave.</p>
           <label>Preset <select id="preset"></select></label>
@@ -461,7 +472,7 @@
           </details>
         </div>
 
-        <div class="card">
+        <div class="card hidden" id="placement-card" data-tools-page="placement">
           <h2>Placement</h2>
           <div class="grid2">
             <label>Center X <input id="place-x" type="number" step="0.1" value="0" /></label>
@@ -481,7 +492,7 @@
           <p id="time-estimate" class="note">Job time appears after the job is prepared.</p>
         </div>
 
-        <div class="card">
+        <div class="card hidden" id="grid-card" data-tools-page="grid">
           <h2>Test grid</h2>
           <div class="grid2">
             <label>Power from % <input id="grid-p0" type="number" value="20" min="1" max="100" /></label>
@@ -523,6 +534,7 @@
             <button class="help-btn" type="button" data-help="Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or the laser is on. Wear laser goggles. The green mat can release chlorine if the laser marks it, so the burn stays inside the workpiece." aria-label="About burning">?</button>
           </div>
           <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop appears while the arm is moving or the laser is on.</p>
+          <p class="note">The screen stays awake during a job or calibration. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off. A browser cannot promise that command arrives if the page is closed or frozen. The arm has no laser timeout this app can rely on. Nothing restarts by itself.</p>
           <div id="camera-run-wrap" class="hidden">
             <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
             <p id="camera-run-note" class="note">Camera-run needs the optional bridge. The stock camera path does not run the job on the camera.</p>
@@ -566,14 +578,6 @@
           </div>
           <p id="reference-status" class="note">No reference saved.</p>
         </div>
-        <div class="card">
-          <h2>Console</h2>
-          <pre id="console" class="console"></pre>
-          <form id="manual" class="row">
-            <input id="manual-cmd" type="text" placeholder="G0 X0 Y180 Z10" autocomplete="off" />
-            <button type="submit">Send</button>
-          </form>
-        </div>
       </section>
 
       <section id="tab-jobs" class="tab hidden">
@@ -587,6 +591,9 @@
       <section id="tab-arm" class="tab hidden">
         <div class="card">
           <h2>Jog</h2>
+          <p id="jog-pose" class="pose">X — Y — Z —</p>
+          <p id="pose-kind" class="note">Position is confirmed when the arm replies.</p>
+          <canvas id="reach-map" class="reach-map" width="320" height="280" aria-label="Reach map with the current position"></canvas>
           <label>Step mm
             <select id="step">
               <option>0.1</option>
@@ -601,7 +608,7 @@
               <option value="normal">Normal</option>
             </select>
           </label>
-          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm.</p>
+          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p>
           <div class="jog jog-pad">
             <button type="button" data-jog="X-Y+">X− Y+</button>
             <button type="button" data-jog="Y+">Y+</button>
@@ -615,11 +622,15 @@
             <button type="button" data-jog="Z-">Z−</button>
           </div>
           <div class="row">
+            <button id="park" type="button">Park</button>
             <button id="home" type="button">Home X0 Y180 Z0</button>
             <button id="motors-off" type="button">Motors off</button>
             <button id="motors-on" type="button">Motors on</button>
           </div>
-          <p id="jog-status" class="note">Jog reply appears here.</p>
+          <p id="jog-status" class="jog-status note">Jog reply appears here.</p>
+          <button class="jog-reset" type="button">Jog not responding? Reset</button>
+          <button id="reset-estimate" type="button">Reset position estimate</button>
+          <p class="note">Reset position estimate sets the displayed pose to Park, or to the last confirmed USB pose. It does not move the arm.</p>
         </div>
         <div class="card">
           <h2>Laser</h2>
@@ -634,8 +645,14 @@
         </div>
       </section>
 
-      <section id="tab-checks" class="tab hidden">
+      <section id="tab-diagnostics" class="tab hidden">
         <div class="card">
+          <h2>Diagnostics</h2>
+          <p class="note">Test the link, run hardware checks, and copy the Bluetooth log. These tools do not move the arm unless a check says so.</p>
+          <button id="test-connection-diag" class="primary" type="button">Test connection</button>
+          <p id="diag-test-status" class="note"></p>
+        </div>
+        <div class="card" id="checks-card">
           <h2>Hardware checks</h2>
           <p class="note">These checks do not home the arm. Position reads and these checks need USB when Bluetooth sends commands but the arm returns no replies.</p>
           <button id="run-checks" class="primary" type="button">Run checks</button>
@@ -646,9 +663,37 @@
           <p id="driver-verdict" class="note">M122 and M914 have not been checked. These ask whether the FYSETC E4 TMC2209 StallGuard is exposed.</p>
           <pre id="check-out" class="code"></pre>
         </div>
+        <div class="card" id="ble-diag-card">
+          <h2>Bluetooth log</h2>
+          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link.</p>
+          <div class="row">
+            <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
+            <button id="ble-diag-copy" type="button">Copy log</button>
+            <button id="ble-diag-share" type="button">Share log</button>
+            <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
+          </div>
+          <pre id="ble-diag-out" class="code"></pre>
+        </div>
+        <div class="card">
+          <h2>Console</h2>
+          <pre id="console" class="console"></pre>
+          <form id="manual" class="row">
+            <input id="manual-cmd" type="text" placeholder="G0 X0 Y180 Z10" autocomplete="off" />
+            <button type="submit">Send</button>
+          </form>
+        </div>
       </section>
 
-      <section id="tab-settings" class="tab hidden">
+      <section id="tab-help" class="tab hidden">
+        <div class="card" id="help-card">
+          <h2>Help</h2>
+          <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
+          <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
+          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
+          <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
+          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
+          <p class="note">The stock camera does not send shape results through the arm. Registration and the pointer place the mat. The optional camera bridge is only under Advanced.</p>
+        </div>
         <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
@@ -661,27 +706,33 @@
           </details>
         </div>
       </section>
+
+      <section id="tab-checks" class="tab hidden"></section>
+      <section id="tab-settings" class="tab hidden"></section>
     </main>
 
-    <nav class="flow" aria-label="Job flow">
-      <button type="button" data-flow="connect" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10v8H7z"/><path d="M9 8V6h6v2M9 16v2h6v-2"/></svg>Connect</button>
-      <button type="button" data-flow="design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-1 9-9-3-3-9 9-1 4z"/><path d="M13 7l3 3"/></svg>Design</button>
-      <button type="button" data-flow="preview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 3 3 4-5 5 6"/></svg>Preview</button>
-      <button type="button" data-flow="burn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6"/><path d="M8 14c0 3 1.8 5 4 5s4-2 4-5-4-6-4-6-4 3-4 6z"/></svg>Burn</button>
-      <button type="button" id="more-toggle" data-flow="tools" aria-expanded="false" aria-controls="more-sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>Tools</button>
+    <nav class="flow" aria-label="Main">
+      <button type="button" data-root="home" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg>Home</button>
+      <button type="button" data-root="jog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M12 4l-2.5 2.5M12 4l2.5 2.5M12 20l-2.5-2.5M12 20l2.5-2.5M4 12l2.5-2.5M4 12l2.5 2.5M20 12l-2.5-2.5M20 12l-2.5 2.5"/></svg>Jog</button>
+      <button type="button" data-root="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5a3.5 3.5 0 0 0-4.7 4.7L5 16v3h3l4.8-4.8a3.5 3.5 0 0 0 4.7-4.7L15 12l-3-3z"/></svg>Tools</button>
+      <button type="button" data-root="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l2-6 3 10 2-4h6"/></svg>Diagnostics</button>
+      <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg>Help</button>
     </nav>
+
+    <button id="estop" class="estop hidden" type="button">Stop</button>
 
     <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
     <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="Tools">
       <button type="button" data-tab="preview">3D path</button>
       <button type="button" data-tab="jobs">Jobs</button>
-      <button type="button" data-tab="arm">Arm</button>
-      <button type="button" data-tab="checks">Checks</button>
+      <button type="button" data-tab="arm">Jog</button>
+      <button type="button" data-tab="diagnostics">Diagnostics</button>
       <button type="button" data-tab="settings">Settings</button>
       <button type="button" data-tab="manual">Commands and reference</button>
       <button type="button" data-tab="tools">Mat and laser tools</button>
       <button type="button" id="setup-open-more">Move setup to another device</button>
     </div>
+    <button id="more-toggle" class="hidden" type="button" aria-expanded="false" aria-controls="more-sheet">Tools</button>
 
     <div id="setup-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="setup-sheet-title">
       <div class="title-row">
@@ -726,6 +777,21 @@
       </div>
       <p id="setup-status" class="status" aria-live="polite"></p>
       <button id="setup-close" type="button">Done</button>
+    </div>
+
+    <div id="interrupt-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="interrupt-title">
+      <div class="title-row">
+        <h2 id="interrupt-title">Job interrupted</h2>
+        <button class="help-btn" type="button" data-help="If the screen turns off or you leave the page, the app stops sending moves and commands the laser off. The browser may freeze or close before that command is sent. The arm has no laser timeout this app can turn on. Check the arm, then re-frame before burning again. Nothing restarts by itself. Calibration and saved jobs stay on this device." aria-label="About interrupted jobs">?</button>
+      </div>
+      <p id="interrupt-summary" class="note"></p>
+      <p class="warn">Wear goggles. Confirm the laser is off before touching the workpiece.</p>
+      <div class="row">
+        <button id="interrupt-frame" type="button">Re-frame</button>
+        <button id="interrupt-restart" class="primary" type="button">Restart from start</button>
+        <button id="interrupt-resume" type="button">Resume from safe point</button>
+      </div>
+      <button id="interrupt-close" type="button">Not now</button>
     </div>
 
     <div id="help-sheet" class="help-sheet hidden" role="dialog" aria-modal="true" aria-label="Help">

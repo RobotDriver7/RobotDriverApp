@@ -311,6 +311,41 @@ describe("BLE disconnect and reconnect", () => {
     expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toBe("G1 X10 Y180 Z0 F1200\n");
   });
 
+  it("times out a hung write and lets the next jog line through", async () => {
+    const server = new FakeServer({ write: true, writeWithoutResponse: false });
+    const device = new FakeDevice(server);
+    const port = new BluetoothSerialPort({ settleMs: 0, postSubscribeMs: 0, commandGapMs: 0, backoffMs: [0, 0, 0], writeTimeoutMs: 40 });
+    ports.push(port);
+    await port.connect({ device });
+    let writes = 0;
+    const original = server.rx.writeValue.bind(server.rx);
+    server.rx.writeValue = async (value) => {
+      writes += 1;
+      if (writes === 1) await new Promise(() => undefined);
+      return original(value);
+    };
+    const started = Date.now();
+    await port.write(new TextEncoder().encode("G1 Z1 F90\n"));
+    expect(Date.now() - started).toBeLessThan(1500);
+    await port.write(new TextEncoder().encode("G1 X1 F90\n"));
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 X1 F90");
+  });
+
+  it("falls back to write without response when write-with-response hangs", async () => {
+    const server = new FakeServer({ write: true, writeWithoutResponse: true });
+    const device = new FakeDevice(server);
+    const port = new BluetoothSerialPort({ settleMs: 0, postSubscribeMs: 0, commandGapMs: 0, backoffMs: [0, 0, 0], writeTimeoutMs: 40 });
+    ports.push(port);
+    await port.connect({ device });
+    server.rx.writeValue = async () => {
+      await new Promise(() => undefined);
+    };
+    await port.write(new TextEncoder().encode("G1 Y1 F90\n"));
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 Y1 F90");
+    await port.write(new TextEncoder().encode("G1 X1 F90\n"));
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toContain("G1 X1 F90");
+  });
+
   it("delivers notifications after a reconnect", async () => {
     const { port, device, server } = await openPort();
     const lines: string[] = [];

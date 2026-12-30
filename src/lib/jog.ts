@@ -1,5 +1,5 @@
-import { radiusBandAt, radialDistance, reachable } from "./envelope";
-import { CMD_ABSOLUTE, CMD_QUICKSTOP, CMD_RELATIVE, CMD_WAIT_MOTION, type Pose } from "./protocol";
+import { radiusBandAt, radialDistance, reachPenalty, reachable } from "./envelope";
+import { CMD_ABSOLUTE, CMD_MILLIMETERS, CMD_QUICKSTOP, CMD_RELATIVE, CMD_WAIT_MOTION, type Pose } from "./protocol";
 
 /**
  * Firmware 2.1.0 boot script includes `M220 S800`. LAB converts mm/s to F with
@@ -139,9 +139,35 @@ export function jogTapCommands(
   distanceMm: number,
   feel: JogFeel,
   pose: Pose,
+  repliesExpected = true,
 ): string[] {
   const feed = commandedFeed(jogSpeedMmS(feel, pose, vector));
-  return [CMD_RELATIVE, jogMoveCommand(vector, distanceMm, feed), CMD_WAIT_MOTION, CMD_ABSOLUTE];
+  const lines = [CMD_RELATIVE, jogMoveCommand(vector, distanceMm, feed)];
+  if (repliesExpected) lines.push(CMD_WAIT_MOTION);
+  lines.push(CMD_ABSOLUTE);
+  return lines;
+}
+
+/** Safe mid-reach pose. Verified against the official envelope. Never a home command. */
+export const PARK_POSE: Pose = { x: 0, y: 220, z: 30 };
+
+export function parkCommands(repliesExpected = true): string[] {
+  const lines = [CMD_ABSOLUTE, CMD_MILLIMETERS, `G1 X${PARK_POSE.x} Y${PARK_POSE.y} Z${PARK_POSE.z} F1200`];
+  if (repliesExpected) lines.push(CMD_WAIT_MOTION);
+  return lines;
+}
+
+/** Shown beside the jog pad whenever a move is refused. */
+export function jogRefuseReason(next: Pose): string {
+  return `At reach limit, move inward. X${next.x.toFixed(1)} Y${next.y.toFixed(1)} Z${next.z.toFixed(1)} is outside the reachable sector at this height.`;
+}
+
+/** Allow a move that stays reachable, or that walks an estimated pose back toward the safe zone. */
+export function jogMoveAllowed(pose: Pose, vector: JogVector, distanceMm: number): boolean {
+  const next = nextJogPose(pose, vector, distanceMm);
+  if (reachable(next.x, next.y, next.z)) return true;
+  if (reachable(pose.x, pose.y, pose.z)) return false;
+  return reachPenalty(next) < reachPenalty(pose) - 0.05;
 }
 
 export function jogHoldStartCommands(): string[] {
@@ -153,8 +179,7 @@ export function jogReleaseCommands(): string[] {
 }
 
 export function jogTargetReachable(pose: Pose, vector: JogVector, distanceMm: number): boolean {
-  const next = nextJogPose(pose, vector, distanceMm);
-  return reachable(next.x, next.y, next.z);
+  return jogMoveAllowed(pose, vector, distanceMm);
 }
 
 export function lookaheadDepth(link: "usb" | "ble" | "mock" | null): number {

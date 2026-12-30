@@ -15,7 +15,10 @@ import { mockCameraJpeg } from "./mock-jpeg";
 import { renderPhotoMat } from "./mat-synth";
 
 export class MockArmPort implements BytePort {
-  constructor(private readonly camera: "bridge" | "missing" | "silent" | "stock" = "bridge") {}
+  constructor(
+    private readonly camera: "bridge" | "missing" | "silent" | "stock" = "bridge",
+    readonly replies = true,
+  ) {}
 
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private onClose: ((reason?: string) => void) | null = null;
@@ -61,6 +64,7 @@ export class MockArmPort implements BytePort {
       const line = raw.trim();
       if (!line) continue;
       this.log.push(line);
+      if (!this.replies) continue;
       const reply = this.respond(line);
       const bytes = new TextEncoder().encode(reply);
       queueMicrotask(() => {

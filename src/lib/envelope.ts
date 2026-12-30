@@ -127,6 +127,26 @@ export function firstUnreachable(points: readonly Pose[], stepMm = 4): Pose | nu
   return null;
 }
 
+/**
+ * How far a pose sits outside the reachable sector.
+ * 0 means the pose is reachable. Larger values are farther outside.
+ */
+export function reachPenalty(pose: Pose): number {
+  if (poseReachable(pose)) return 0;
+  const radius = radialDistance(pose.x, pose.y);
+  const azimuth = azimuthDeg(pose.x, pose.y);
+  const band = radiusBandAt(pose.z, azimuth);
+  let penalty = 0;
+  if (!band) penalty += 40 + Math.abs(pose.z);
+  else if (radius < band.inner) penalty += band.inner - radius;
+  else if (radius > band.outer) penalty += radius - band.outer;
+  if (pose.y < 0 && radius > 0 && -pose.y / radius > REAR_COS_LIMIT) {
+    penalty += 20 + (-pose.y / radius - REAR_COS_LIMIT) * 80;
+  }
+  if (penalty === 0) penalty = 1;
+  return penalty;
+}
+
 export function envelopeMessage(pose: Pose): string {
   const band = radiusBandAt(pose.z);
   const reach = band ? ` At Z ${pose.z.toFixed(1)} the arm reaches about ${band.inner.toFixed(0)}–${band.outer.toFixed(0)} mm in front of the base.` : "";
