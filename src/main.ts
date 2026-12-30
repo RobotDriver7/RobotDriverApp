@@ -55,6 +55,11 @@ import {
   isCameraHeartbeat,
 } from "./lib/camera-bridge";
 import { envelopeMessage, firstUnreachable, poseReachable } from "./lib/envelope";
+import {
+  cameraJobStopLines,
+  cameraJobUploadLines,
+  cameraRegLine,
+} from "./lib/camera-job";
 import { installCameraBridge, restoreCameraBridge } from "./lib/camera-install";
 import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
@@ -98,7 +103,6 @@ import {
   parsePose,
   HUENIT_BAUD_CHOICES,
   HUENIT_BAUD_DEFAULT,
-  jogCommands,
   timeoutForCommand,
   type Pose,
 } from "./lib/protocol";
@@ -111,6 +115,25 @@ import { testGridGcode, testGridSizeMm } from "./lib/test-grid";
 import { pointAlong, simulatePath, type SimulatedPath } from "./lib/toolpath";
 import { traceOutline } from "./lib/trace";
 import { LaserWatchdog } from "./lib/watchdog";
+import {
+  BURN_MOTION_COMMANDS,
+  JOG_HOLD_MS,
+  combineJogSpecs,
+  commandedFeed,
+  jogHoldSegmentMm,
+  jogHoldStartCommands,
+  jogMotionCommands,
+  jogMoveCommand,
+  jogReleaseCommands,
+  jogSegmentMs,
+  jogSpeedMmS,
+  jogTapCommands,
+  jogTargetReachable,
+  jogVectorLength,
+  lookaheadDepth,
+  nextJogPose,
+  type JogFeel,
+} from "./lib/jog";
 import { previouslyGrantedPorts, requestArmPort, serialSupported, WebSerialPort } from "./lib/web-serial";
 import { ArmScene, type SceneView } from "./sim/scene";
 
@@ -215,6 +238,7 @@ let calibration: CalibrationPair[] = [];
 let pendingPixel: Point2 | null = null;
 let capturePose: Pose | null = null;
 let placement: JobPlacement = { centerX: 0, centerY: 200, widthMm: 40, heightMm: 40, rotationDeg: 0 };
+let cameraJobRunning = false;
 let cameraLink: CameraSerialLink | null = null;
 let webcamStream: MediaStream | null = null;
 let dragStart: { x: number; y: number; cx: number; cy: number } | null = null;
@@ -495,6 +519,26 @@ async function testConnection(): Promise<void> {
     if (lastLink === "ble") showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
     return;
   }
+  if (lastLink === "ble") {
+    $("test-status").textContent = "Testing Bluetooth writes…";
+    try {
+      await session.command("M115", INTERACTIVE_TIMEOUT_MS);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "no reply";
+      if (/disconnect|gatt/i.test(message)) {
+        showArmFailure(error, "no reply");
+        $("test-status").textContent = `Test failed: ${message}`;
+        return;
+      }
+    }
+    if (session.receivedBytes === 0 || !session.repliesExpected) {
+      enableBleNoAck();
+      showBusyBanner(BLE_NO_REPLY_HINT, BLE_NO_REPLY_HINT);
+      $("test-status").textContent = BLE_NO_REPLY_HINT;
+      return;
+    }
+    session.setNoAck(false);
+  }
   $("test-status").textContent = "Testing M115 and M1008 A3…";
   try {
     const firmware = await session.command("M115", INTERACTIVE_TIMEOUT_MS);
@@ -504,12 +548,6 @@ async function testConnection(): Promise<void> {
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
     const message = error instanceof Error ? error.message : "no reply";
-    if (lastLink === "ble" && session.receivedBytes === 0 && /timed out|no reply/i.test(message)) {
-      enableBleNoAck();
-      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
-      $("test-status").textContent = "Commands reach the arm but no replies over Bluetooth.";
-      return;
-    }
     showArmFailure(error, "no reply");
     $("test-status").textContent = `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}`;
   }
@@ -517,14 +555,26 @@ async function testConnection(): Promise<void> {
 
 function enableBleNoAck(): void {
   session.setNoAck(true);
-  setLink("Bluetooth no-ack mode. Commands are paced because the arm is not sending replies.");
+  setLink(BLE_NO_REPLY_HINT);
 }
 
 function usbOnlyNote(): string | null {
   if (lastLink === "ble" && !session.repliesExpected) {
-    return "USB only. Bluetooth is sending commands without replies, so this needs a USB connection.";
+    return "USB only. Bluetooth can stream timed moves, but position reads, hardware checks, camera snapshots, touch-off, and corner teaching need USB.";
   }
   return null;
+}
+
+function cameraRunSelected(): boolean {
+  const box = document.getElementById("camera-run") as HTMLInputElement | null;
+  return !!box?.checked;
+}
+
+function syncCameraRunDefault(): void {
+  const box = document.getElementById("camera-run") as HTMLInputElement | null;
+  if (!box) return;
+  if (lastLink === "ble") box.checked = !session.repliesExpected;
+  if (lastLink === "usb" || lastLink === "mock") box.checked = false;
 }
 
 async function laserOff(reason: string): Promise<void> {
@@ -548,33 +598,42 @@ async function connectPort(
   if ("open" in port) await port.open();
   await session.attach(port);
   lastLink = kind;
+  syncCameraRunDefault();
   linkPhase = "connected";
   lastHeartbeat = 0;
   $("disconnect").removeAttribute("disabled");
   setLink(label);
   hideBusyBanner();
   try {
-    if (kind === "ble" || kind === "usb") {
+    if (kind === "ble") {
+      session.setNoAck(false);
+      const replied = port instanceof BluetoothSerialPort ? await port.probeForReplies() : false;
+      if (replied || session.receivedBytes > 0) {
+        session.setNoAck(false);
+        syncCameraRunDefault();
+        await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
+      } else {
+        enableBleNoAck();
+        syncCameraRunDefault();
+        await sendLines(["G21", "G90"], INTERACTIVE_TIMEOUT_MS);
+        showBusyBanner(BLE_NO_REPLY_HINT, BLE_NO_REPLY_HINT);
+      }
+      await applyJogMotion();
+      return;
+    }
+    if (kind === "usb") {
       try {
-        await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
+        if (lastLink !== "ble") await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
       } catch (error) {
         logLine(`! ${error instanceof Error ? error.message : "M1711 was not acknowledged"}`);
       }
     }
     await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
+    await applyJogMotion();
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
-    if (kindBleNoReply()) {
-      enableBleNoAck();
-      showBusyBanner("Commands reach the arm but no replies over Bluetooth.", BLE_NO_REPLY_HINT);
-      return;
-    }
     showArmFailure(error, "Handshake failed");
   }
-}
-
-function kindBleNoReply(): boolean {
-  return lastLink === "ble" && session.isOpen && session.receivedBytes === 0;
 }
 
 function bindBlePort(port: BluetoothSerialPort): void {
@@ -608,7 +667,7 @@ function bindBlePort(port: BluetoothSerialPort): void {
     void (async () => {
       if (!session.isOpen) return;
       try {
-        await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
+        if (lastLink !== "ble") await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
       } catch (error) {
         logLine(`! ${error instanceof Error ? error.message : "M1711 was not acknowledged"}`);
       }
@@ -804,26 +863,44 @@ $("disconnect").addEventListener("click", () => {
 });
 
 async function emergencyStop(): Promise<void> {
+  const cancelledCameraJob = cameraJobRunning;
+  heldJog.clear();
+  jogReleaseRequested = true;
+  window.clearTimeout(jogHoldTimer);
   streamer.stop();
   session.abortWait("Stopped");
   watchdog.stop();
+  cameraJobRunning = false;
   if (!session.isOpen) {
     laser = emptyLaser();
     setLaserState("Laser off");
     return;
   }
   try {
-    for (const command of laserOffCommands()) await session.command(command, 3000);
-    await session.command(CMD_QUICKSTOP, 3000);
+    // Laser off and motion stop go to the arm directly. Camera cancel is a second write.
+    for (const command of cameraJobStopLines()) await session.command(command, 3000);
   } catch {
     try {
-      await session.command(CMD_HALT, 3000);
+      for (const command of laserOffCommands()) await session.command(command, 3000);
+      await session.command(CMD_QUICKSTOP, 3000);
     } catch {
-      logLine("! Stop command was not acknowledged");
+      try {
+        await session.command(CMD_HALT, 3000);
+      } catch {
+        logLine("! Stop command was not acknowledged");
+      }
     }
   }
   laser = emptyLaser();
   setLaserState("Laser off");
+  motionBusy = false;
+  updateStopButton();
+  const progress = document.getElementById("progress-text");
+  if (progress) {
+    progress.textContent = cancelledCameraJob
+      ? "Stopped. Laser off, and the camera job was cancelled."
+      : "Stopped. Laser off.";
+  }
 }
 
 $("estop").addEventListener("click", () => void emergencyStop());
@@ -1023,6 +1100,7 @@ $("run").addEventListener("click", () => {
       if (!ok) return;
       sessionBurnConfirmed = true;
     }
+    await restoreBurnMotion();
     const runCommands = runnableCommands();
     jobStartedAt = Date.now();
     jobSeconds = estimateJobSeconds(runCommands).seconds;
@@ -1037,6 +1115,7 @@ $("run").addEventListener("click", () => {
     } finally {
       motionBusy = false;
       await laserOff("job end");
+      await applyJogMotion();
       updateStopButton();
       $("time-left").textContent = jobStartedAt ? `Last job ran in ${formatDuration((Date.now() - jobStartedAt) / 1000)}` : "";
     }
@@ -1067,53 +1146,180 @@ $("manual").addEventListener("submit", (event) => {
   });
 });
 
+function currentJogFeel(): JogFeel {
+  const saved = localStorage.getItem("huenit-jog-feel");
+  const selected = ($("jog-feel") as HTMLSelectElement | null)?.value || saved || "smooth";
+  return selected === "normal" ? "normal" : "smooth";
+}
+
+async function applyMotionProfile(commands: readonly string[]): Promise<void> {
+  if (!session.isOpen) return;
+  for (const line of commands) {
+    try {
+      await session.command(line, INTERACTIVE_TIMEOUT_MS, { paceNoAck: false });
+    } catch (error) {
+      logLine(`! ${error instanceof Error ? error.message : `${line} was not acknowledged`}`);
+    }
+  }
+}
+
+async function applyJogMotion(): Promise<void> {
+  await applyMotionProfile(jogMotionCommands(currentJogFeel()));
+}
+
+async function restoreBurnMotion(): Promise<void> {
+  await applyMotionProfile(BURN_MOTION_COMMANDS);
+}
+
+const heldJog = new Set<string>();
+let jogHoldTimer = 0;
+let jogHoldActive = false;
+let jogReleaseRequested = false;
+let jogLoop: Promise<void> | null = null;
+
+function jogStepMm(): number {
+  const step = Number($<HTMLSelectElement>("step").value);
+  return Number.isFinite(step) && step > 0 ? step : 1;
+}
+
+async function sendJogLines(lines: readonly string[], paceNoAck = true): Promise<string[]> {
+  const replies: string[] = [];
+  for (const line of lines) {
+    const timeout = /^M400\b/i.test(line) ? 20000 : INTERACTIVE_TIMEOUT_MS;
+    const result = await session.command(line, timeout, { paceNoAck });
+    replies.push(...result.lines);
+  }
+  return replies;
+}
+
+async function finishJog(message: string): Promise<void> {
+  try {
+    await sendJogLines(jogReleaseCommands(), false);
+    if (session.repliesExpected) {
+      const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
+      if (pose.pose) currentPose = pose.pose;
+    }
+    $("jog-status").textContent = message;
+  } catch (error) {
+    const lines = error instanceof CommandError ? error.lines : [];
+    $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+    showArmFailure(error, "Jog failed");
+  } finally {
+    jogHoldActive = false;
+    jogReleaseRequested = false;
+    motionBusy = false;
+    updateStopButton();
+  }
+}
+
+async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> {
+  const distance = jogStepMm();
+  if (!jogVectorLength(vector)) return;
+  if (!jogTargetReachable(currentPose, vector, distance)) {
+    $("jog-status").textContent = envelopeMessage(nextJogPose(currentPose, vector, distance));
+    return;
+  }
+  motionBusy = true;
+  updateStopButton();
+  $("jog-status").textContent = "Sending jog…";
+  try {
+    await applyJogMotion();
+    const lines = await sendJogLines(jogTapCommands(vector, distance, currentJogFeel(), currentPose));
+    currentPose = nextJogPose(currentPose, vector, distance);
+    if (session.repliesExpected) {
+      const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
+      if (pose.pose) currentPose = pose.pose;
+    }
+    hideBusyBanner();
+    $("jog-status").textContent = `Jog reply: ${replyText(lines, "ok")}`;
+  } catch (error) {
+    const lines = error instanceof CommandError ? error.lines : [];
+    $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+    showArmFailure(error, "Jog failed");
+  } finally {
+    motionBusy = false;
+    updateStopButton();
+  }
+}
+
+async function runJogHold(): Promise<void> {
+  jogHoldActive = true;
+  jogReleaseRequested = false;
+  motionBusy = true;
+  updateStopButton();
+  $("jog-status").textContent = "Jogging…";
+  const ends: number[] = [];
+  try {
+    await applyJogMotion();
+    await sendJogLines(jogHoldStartCommands(), false);
+    while (!jogReleaseRequested && heldJog.size > 0) {
+      const vector = combineJogSpecs([...heldJog]);
+      if (!jogVectorLength(vector)) break;
+      const feel = currentJogFeel();
+      const distance = jogHoldSegmentMm(feel, jogStepMm());
+      if (!jogTargetReachable(currentPose, vector, distance)) {
+        $("jog-status").textContent = envelopeMessage(nextJogPose(currentPose, vector, distance));
+        break;
+      }
+      const depth = lookaheadDepth(lastLink);
+      while (!jogReleaseRequested && ends.filter((end) => end > Date.now()).length >= depth) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      if (jogReleaseRequested || heldJog.size === 0) break;
+      const speed = jogSpeedMmS(feel, currentPose, vector);
+      await session.command(jogMoveCommand(vector, distance, commandedFeed(speed)), INTERACTIVE_TIMEOUT_MS, { paceNoAck: false });
+      currentPose = nextJogPose(currentPose, vector, distance);
+      ends.push(Date.now() + jogSegmentMs(distance, speed));
+    }
+  } catch (error) {
+    showArmFailure(error, "Jog failed");
+  }
+  await finishJog(jogReleaseRequested ? "Jog stopped." : $("jog-status").textContent || "Jog stopped.");
+}
+
+function beginJogHoldWatch(): void {
+  window.clearTimeout(jogHoldTimer);
+  jogHoldTimer = window.setTimeout(() => {
+    if (heldJog.size === 0 || jogLoop) return;
+    jogLoop = runJogHold().finally(() => {
+      jogLoop = null;
+    });
+  }, JOG_HOLD_MS);
+}
+
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]")) {
-  button.addEventListener("click", () => {
-    const spec = button.dataset.jog ?? "";
-    const axis = spec[0] as "X" | "Y" | "Z";
-    const sign = spec[1] === "-" ? -1 : 1;
-    const step = Number($<HTMLSelectElement>("step").value) * sign;
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
     if (!session.isOpen) {
       $("jog-status").textContent = "Connect the arm before jogging.";
       return;
     }
-    const next = { ...currentPose, [axis.toLowerCase()]: currentPose[axis.toLowerCase() as "x" | "y" | "z"] + step };
-    if (!poseReachable(next)) {
-      $("jog-status").textContent = envelopeMessage(next);
+    button.setPointerCapture(event.pointerId);
+    heldJog.add(button.dataset.jog ?? "");
+    if (!jogHoldActive) beginJogHoldWatch();
+  });
+  const release = (event: PointerEvent) => {
+    const spec = button.dataset.jog ?? "";
+    if (!heldJog.has(spec)) return;
+    heldJog.delete(spec);
+    if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
+    if (heldJog.size > 0) return;
+    window.clearTimeout(jogHoldTimer);
+    if (jogHoldActive || jogLoop) {
+      jogReleaseRequested = true;
       return;
     }
-    $("jog-status").textContent = `Sending jog ${axis}${sign > 0 ? "+" : "−"}…`;
-    motionBusy = true;
-    updateStopButton();
-    void (async () => {
-      const replies: string[] = [];
-      for (const line of jogCommands(axis, step)) {
-        const timeout = /^M400\b/i.test(line) ? 20000 : INTERACTIVE_TIMEOUT_MS;
-        try {
-          const result = await session.command(line, timeout);
-          replies.push(...result.lines);
-        } catch (error) {
-          showArmFailure(error, `No ok after ${line}`);
-          throw error;
-        }
-      }
-      hideBusyBanner();
-      return replies;
-    })()
-      .then((lines) => {
-        $("jog-status").textContent = `Jog reply: ${replyText(lines, "ok")}`;
-      })
-      .catch((error: unknown) => {
-        const lines = error instanceof CommandError ? error.lines : [];
-        $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
-        logLine(`! ${error instanceof Error ? error.message : "Jog failed"}`);
-      })
-      .finally(() => {
-        motionBusy = false;
-        updateStopButton();
-      });
-  });
+    void runJogTap(combineJogSpecs([spec]));
+  };
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
 }
+
+$("jog-feel").addEventListener("change", () => {
+  localStorage.setItem("huenit-jog-feel", currentJogFeel());
+  if (session.isOpen) void applyJogMotion();
+});
+if (localStorage.getItem("huenit-jog-feel") === "normal") $<HTMLSelectElement>("jog-feel").value = "normal";
 
 $("home").addEventListener("click", () => {
   if (session.isOpen) void sendLines(homeCommands());
@@ -2523,6 +2729,21 @@ async function runPlacement(): Promise<void> {
     needUser("Connect the arm, or the mock arm, first.", "");
     return;
   }
+  if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
+    if (!matFit) matFit = loadJson<MatFit>("huenit-mat-fit");
+    if (!matFit) {
+      needUser("Register the mat once over USB so the camera can store that pose. Then Bluetooth can start a camera-run job.", "reg");
+      return;
+    }
+    if (!designLines) {
+      flowStatus("Camera-run job needs a path design: text, shape, QR, or outline. A photo raster still uses USB.");
+      return;
+    }
+    placementConfirmed = false;
+    flowStatus("Camera-run job is selected. The camera will find the workpiece and fit the design. This page cannot show that preview while Bluetooth sends no replies. Confirm to upload the design.");
+    $("confirm-place").removeAttribute("disabled");
+    return;
+  }
   if (lastLink === "mock" && !matFit) {
     matFit = defaultSampleMatPose();
     matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
@@ -2603,6 +2824,11 @@ async function measureDotHeight(): Promise<number | null> {
 }
 
 function startRegistration(): void {
+  const usbOnly = usbOnlyNote();
+  if (usbOnly) {
+    $("auto-status").textContent = usbOnly;
+    return;
+  }
   regPoints = [];
   regIndex = 0;
   drawDiagram();
@@ -2629,6 +2855,11 @@ async function saveCorner(): Promise<void> {
     matFit = fit;
     matPlane = fitMatPlane(fit.pose.points);
     saveJson("huenit-mat-fit", fit);
+    if (session.repliesExpected) {
+      void session.command(cameraRegLine(fit.pose), 4000).catch(() => {
+        logLine("! Camera did not store the mat registration. Camera-run jobs need that pose on the camera.");
+      });
+    }
     $("reg-status").textContent = `${fit.message} ${matPlane?.message ?? ""} ${matReachWarning(fit.pose)}`;
     clearNeedUser();
     if (preferManual) applyManualPlacement();
@@ -2652,7 +2883,78 @@ async function saveCorner(): Promise<void> {
   needUser(`Next corner ${next.label}. Nudge onto the exact outer ruler corner, then save.`, "reg");
 }
 
+async function runCameraJob(): Promise<void> {
+  if (!designLines) {
+    $("progress-text").textContent = "Camera-run job needs a path design.";
+    return;
+  }
+  if (!matFit) matFit = loadJson<MatFit>("huenit-mat-fit");
+  if (!matFit) {
+    $("progress-text").textContent = "Register the mat over USB first so the camera has the mat-to-arm pose.";
+    return;
+  }
+  const pointerS = Number(localStorage.getItem("huenit-pointer-s") || 5);
+  const lines = [
+    cameraRegLine(matFit.pose),
+    ...cameraJobUploadLines(
+      { width: designLines.width, height: designLines.height, lines: designLines.lines },
+      {
+        powerS: Math.round((num("power") || 70) * 10),
+        feed: num("feed") || 1800,
+        z: num("work-z") || 0,
+        marginMm: Math.max(3, num("margin") || 3),
+        pointerS: Math.max(1, Math.min(5, pointerS || 5)),
+      },
+    ),
+  ];
+  $("progress-text").textContent = "Uploading the design to the camera…";
+  cameraJobRunning = true;
+  motionBusy = true;
+  updateStopButton();
+  try {
+    for (const line of lines) {
+      if (!cameraJobRunning) break;
+      await session.command(line, 4000);
+    }
+    if (cameraJobRunning) {
+      $("progress-text").textContent = "Camera job uploaded. The camera finds the workpiece and streams the job. Stop turns the laser off on the arm and cancels the camera job.";
+    }
+  } catch (error) {
+    $("progress-text").textContent = error instanceof Error ? error.message : "Camera job upload failed";
+  } finally {
+    motionBusy = cameraJobRunning;
+    updateStopButton();
+  }
+}
+
 async function runBurn(): Promise<void> {
+  if (cameraRunSelected() && (lastLink === "ble" || lastLink === "mock")) {
+    if (!session.isOpen) {
+      $("progress-text").textContent = "Connect the arm or the mock arm first.";
+      return;
+    }
+    if (!sessionBurnConfirmed) {
+      const ok = await confirmAction(
+        "First burn of this session. The camera will turn the laser on. Wear appropriate eye protection and keep the beam path clear. Continue?",
+      );
+      if (!ok) return;
+      sessionBurnConfirmed = true;
+    }
+    if (lastLink === "ble" && !placementConfirmed) {
+      $("progress-text").textContent = "Confirm the camera-run job before burning.";
+      return;
+    }
+    if (!pointerReady()) {
+      $("progress-text").textContent = "Calibrate the pointer before a camera-run job.";
+      showTab("place", "preview");
+      needUser("One-time pointer calibration on the reference mat. Pulse from zero, stop at the first clearly visible dot. A strip of masking tape or paper on the mat corner is safer than bare PVC.", "pointer");
+      return;
+    }
+    await restoreBurnMotion();
+    await runCameraJob();
+    await applyJogMotion();
+    return;
+  }
   if (!placementConfirmed) {
     $("progress-text").textContent = "Confirm the placement preview before burning.";
     showTab("place", "preview");
@@ -2708,6 +3010,12 @@ function wireSimpleFlow(): void {
     void runPlacement();
   });
   $("confirm-place").addEventListener("click", () => {
+    if (cameraRunSelected() && lastLink === "ble" && !session.repliesExpected) {
+      placementConfirmed = true;
+      flowStatus("Camera-run job confirmed. Burn uploads the design. The camera finds the workpiece, traces the pointer frame, then engraves.");
+      showTab("run", "burn");
+      return;
+    }
     if (!workpieceOnMat) {
       flowStatus("Wait for the placement preview, or recapture.");
       return;
@@ -2749,7 +3057,7 @@ function wireSimpleFlow(): void {
   $("reg-redo").addEventListener("click", () => startRegistration());
   const nudge = (dx: number, dy: number) => {
     if (!session.isOpen) return;
-    void sendLines(["G91", `G0 X${dx} Y${dy} F600`, "M400", "G90", CMD_QUERY_POSE_ALT]);
+    void sendLines(["G91", `G1 X${dx} Y${dy} F${commandedFeed(12)}`, "M400", "G90", CMD_QUERY_POSE_ALT]);
   };
   $("nudge-x-").addEventListener("click", () => nudge(-0.5, 0));
   $("nudge-x+").addEventListener("click", () => nudge(0.5, 0));
@@ -2814,7 +3122,7 @@ function wireSimpleFlow(): void {
   $("paper-down").addEventListener("click", () => {
     if (!session.isOpen) return;
     const next = paperStepZ(currentPose.z, 0.1);
-    void sendLines(["G90", `G0 Z${next.toFixed(2)} F80`, "M400", CMD_QUERY_POSE_ALT]);
+    void sendLines(session.repliesExpected ? ["G90", `G0 Z${next.toFixed(2)} F80`, "M400", CMD_QUERY_POSE_ALT] : ["G90", `G0 Z${next.toFixed(2)} F80`, "M400"]);
   });
   $("paper-save").addEventListener("click", () => {
     localStorage.setItem("huenit-surface-z", String(currentPose.z));
@@ -2827,6 +3135,11 @@ function wireSimpleFlow(): void {
         return;
       }
       if (!session.isOpen) return;
+      const usbOnly = usbOnlyNote();
+      if (usbOnly) {
+        $("touch-status").textContent = usbOnly;
+        return;
+      }
       const ok = await confirmAction("Experimental touch-off. Confirm a spring-loaded probe is fitted, not the laser lens. The arm will lower slowly and stop at contact.");
       if (!ok) return;
       const start = currentPose.z;
@@ -2962,6 +3275,7 @@ async function frameThenBurn(): Promise<void> {
     return;
   }
   if (!(await confirmPointer())) return;
+  await restoreBurnMotion();
   const text = frameGcode(corners, { z: num("work-z"), feed: 1800, minimalPower: false, power: 0, scale: currentScale(), pointerS });
   $("progress-text").textContent = "Pointer frame…";
   motionBusy = true;

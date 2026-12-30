@@ -27,8 +27,8 @@ export const CMD_QUERY_MODULE = "M114";
 export const CMD_ENABLE_BLUETOOTH = "M1711";
 export const CMD_MOTORS_OFF = "M84";
 export const CMD_MOTORS_ON = "M17";
-/** Marlin quick-stop. Not confirmed on HUENIT firmware. */
-export const CMD_QUICKSTOP = "M410";
+/** Official HUENIT quick-stop. LAB and the Android app send M4100, not Marlin M410. */
+export const CMD_QUICKSTOP = "M4100";
 /** Marlin full halt. Not confirmed on HUENIT firmware; may need a power cycle. */
 export const CMD_HALT = "M112";
 
@@ -77,19 +77,6 @@ export function homeCommands(feed = HOME_FEED): string[] {
   ];
 }
 
-export function jogCommands(
-  axis: "X" | "Y" | "Z",
-  deltaMm: number,
-  feed = DEFAULT_FEED,
-): string[] {
-  const delta = Number(deltaMm.toFixed(3));
-  return [
-    CMD_RELATIVE,
-    `G1 ${axis}${delta} F${feed}`,
-    CMD_WAIT_MOTION,
-    CMD_ABSOLUTE,
-  ];
-}
 
 export function formatPose(pose: Pose): string {
   return `X ${pose.x.toFixed(2)}   Y ${pose.y.toFixed(2)}   Z ${pose.z.toFixed(2)}`;

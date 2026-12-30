@@ -11,7 +11,7 @@ Connect, Design, Preview, Burn.
 1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout. Mock arm tries the flow with no hardware.
 2. Choose the design to burn: a photo, text, a shape, or a QR code.
 3. Preview photographs the 8×6 inch mat, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid, with the workpiece, the fitted design, inch readouts, and the reachable-sector edge. Drag to move, use the rotate handle, then Confirm. Raw photo is a toggle.
-4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available.
+4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available. If Bluetooth sends no replies, **Camera-run job (wireless)** uploads the path to the camera. If the arm answers over Bluetooth, Preview and Burn use the camera the same way as USB. The Bluetooth hop to the camera is not yet verified on hardware. USB still streams G-code from the browser.
 
 Material presets, the test grid, corner registration, pointer calibration, height, jog, console, and checks live in Tools.
 
@@ -22,7 +22,9 @@ Material presets, the test grid, corner registration, pointer calibration, heigh
 3. Load a design or a `.gcode` file.
 4. Preview the path. Multi-pass jobs repeat the path in the simulation.
 5. Re-reference to a marked point, then **Burn**. The app waits for `ok` before the next line, and sends `M400` after moves when that option is on.
-6. **Stop** turns the laser off and sends a quick-stop. `M410` and `M112` are assumed Marlin commands and are not confirmed on HUENIT firmware.
+6. **Stop** turns the laser off and sends `M4100`, the quick-stop used by HUENIT LAB and the official Android app. `M112` remains an unconfirmed halt fallback.
+
+Jog uses `G1`, not `G0`. Hold a jog button to keep moving, including a diagonal. Smooth is the default. Release sends `M4100`.
 
 Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. Do not send `G28`: the arm has no limit switches. The app blocks `G28` everywhere, including the console.
 
@@ -60,7 +62,7 @@ Jog to a marked point or corner and save it as the reference. Before each job th
 
 ## Protocol notes
 
-See [PROTOCOL.md](PROTOCOL.md).
+See [PROTOCOL.md](PROTOCOL.md) and [docs/ble-protocol.md](docs/ble-protocol.md).
 
 Confirmed from manufacturer `robot.py`, official docs, LAB, and firmware strings:
 
@@ -68,12 +70,14 @@ Confirmed from manufacturer `robot.py`, official docs, LAB, and firmware strings
 - `G90` / `G91` / `G21`, `G0` / `G1`, `M400`
 - `M1008 A3` pose read. `M1008 A5` is the official home move and is not sent automatically.
 - Laser `M1601` from official LAB
-- Bluetooth Nordic UART UUIDs from firmware 2.1.0
+- Bluetooth Nordic UART UUIDs from firmware 2.1.0 and the official Android app
+- Official Android Bluetooth writes are LF-terminated G-code with response, and the app reads replies from notifications
 
 Not confirmed on a live arm in this environment:
 
 - That firmware 2.1.0 accepts `M1601` even though LAB sends it
 - Camera bridge snapshots on a real arm
 - Bluetooth streaming on a real arm. If Android Chrome reports GATT disconnected, keep the phone close, close the HUENIT phone app, and use Tools → Bluetooth diagnostics → Copy log.
-- `M410` quick-stop and `M112` halt
+- Bluetooth replies on a real arm after the official connect sequence
+- `M112` halt
 - Wi-Fi G-code control. Firmware can join a network, but no browser-reachable port was found.

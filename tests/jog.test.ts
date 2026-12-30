@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import {
+  BURN_MOTION_COMMANDS,
+  SMOOTH_JOG_MOTION_COMMANDS,
+  actualSpeedMmS,
+  combineJogSpecs,
+  commandedFeed,
+  isDiagonal,
+  jogHoldSegmentMm,
+  jogMotionCommands,
+  jogMoveCommand,
+  jogReleaseCommands,
+  jogSpeedMmS,
+  jogTapCommands,
+  lookaheadDepth,
+  parseJogSpec,
+  reachSpeedScale,
+} from "../src/lib/jog";
+
+const home = { x: 0, y: 180, z: 0 };
+
+describe("jog command generation", () => {
+  it("sends a diagonal as one G1 with a vector feed, not two axis moves", () => {
+    const vector = parseJogSpec("X+Y+");
+    expect(isDiagonal(vector)).toBe(true);
+    const lines = jogTapCommands(vector, 1, "smooth", home);
+    expect(lines[0]).toBe("G91");
+    expect(lines[1]).toMatch(/^G1 X0\.707 Y0\.707 F\d+$/);
+    expect(lines[1]).not.toMatch(/G0/);
+    expect(lines).toContain("M400");
+    expect(lines.at(-1)).toBe("G90");
+    const feed = Number(lines[1]!.match(/F(\d+)/)?.[1]);
+    const straight = jogTapCommands(parseJogSpec("X+"), 1, "smooth", home)[1]!;
+    expect(straight).toMatch(new RegExp(`F${feed}$`));
+  });
+
+  it("combines two held axis buttons into one diagonal", () => {
+    expect(combineJogSpecs(["X+", "Y+"])).toEqual({ dx: 1, dy: 1, dz: 0 });
+    expect(combineJogSpecs(["X+", "X-"])).toEqual({ dx: 0, dy: 0, dz: 0 });
+  });
+
+  it("uses a lower path speed in Smooth than in Normal", () => {
+    const vector = parseJogSpec("Y+");
+    expect(jogSpeedMmS("smooth", home, vector)).toBeLessThan(jogSpeedMmS("normal", home, vector));
+    expect(commandedFeed(12)).toBe(90);
+    expect(actualSpeedMmS(90)).toBeCloseTo(12, 5);
+  });
+
+  it("slows a diagonal near the outer reach", () => {
+    const vector = parseJogSpec("X+Y+");
+    const open = reachSpeedScale(home, vector);
+    const edge = reachSpeedScale({ x: 0, y: 360, z: 0 }, vector);
+    expect(edge).toBeLessThan(open);
+  });
+
+  it("holds with larger segments than a tiny tap step", () => {
+    expect(jogHoldSegmentMm("smooth", 0.1)).toBe(4);
+    expect(jogHoldSegmentMm("normal", 1)).toBe(6);
+    expect(jogHoldSegmentMm("smooth", 10)).toBe(10);
+  });
+
+  it("stops a hold with the official quick-stop and restores absolute mode", () => {
+    expect(jogReleaseCommands()).toEqual(["M4100", "G90"]);
+    expect(jogReleaseCommands().join(" ")).not.toContain("M410 ");
+  });
+
+  it("applies only firmware-confirmed jog accel commands", () => {
+    expect(jogMotionCommands("smooth")).toEqual([...SMOOTH_JOG_MOTION_COMMANDS]);
+    expect(jogMotionCommands("normal")).toEqual([...BURN_MOTION_COMMANDS]);
+    expect(jogMotionCommands("smooth").join(" ")).not.toMatch(/M665|M410\b/);
+  });
+
+  it("keeps two segments queued on Bluetooth and three on USB", () => {
+    expect(lookaheadDepth("ble")).toBe(2);
+    expect(lookaheadDepth("usb")).toBe(3);
+  });
+
+  it("does not treat a straight move as a diagonal", () => {
+    expect(jogMoveCommand(parseJogSpec("X-"), 2, 90)).toBe("G1 X-2 F90");
+  });
+});

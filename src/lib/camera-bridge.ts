@@ -2,8 +2,10 @@
 
 export const CAMERA_PING_COMMAND = "M118 P0 CAMPING 1";
 export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
+export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMERA_CHUNK_BYTES = 45;
 export const CAMERA_HEARTBEAT_STALE_MS = 8000;
+export const CAMERA_BRIDGE_VERSION = 3;
 
 export interface CameraImageHeader {
   bytes: number;
@@ -17,10 +19,12 @@ export interface CameraAssembly {
   error: string | null;
   done: boolean;
   pong: string | null;
+  bridgeVersion: number | null;
+  found: string | null;
 }
 
 export function emptyAssembly(): CameraAssembly {
-  return { header: null, chunks: new Map(), error: null, done: false, pong: null };
+  return { header: null, chunks: new Map(), error: null, done: false, pong: null, bridgeVersion: null, found: null };
 }
 
 export function cameraPayload(line: string): string {
@@ -36,8 +40,15 @@ export function isCameraHeartbeat(line: string): boolean {
 
 export function ingestCameraLine(state: CameraAssembly, line: string): CameraAssembly {
   const text = cameraPayload(line);
-  const pong = text.match(/\bCAMPONG\b\s*(\S*)/i);
-  if (pong) state.pong = pong[1] || "1";
+  const pong = text.match(/\bCAMPONG\b\s*(\S*)(?:\s+v?(\d+))?/i);
+  if (pong) {
+    state.pong = pong[1] || "1";
+    state.bridgeVersion = pong[2] ? Number(pong[2]) : null;
+  }
+  const ready = text.match(/\bCAMREADY\b(?:\s+v?(\d+))?/i);
+  if (ready?.[1]) state.bridgeVersion = Number(ready[1]);
+  const found = text.match(/\bCAMFOUND\b\s*(\{.*\})\s*$/i);
+  if (found) state.found = found[1]!;
   const header = text.match(/\bCAMIMG\s+(\d+)\s+(\d+)\s+(\d+)/i);
   if (header) {
     state.header = {

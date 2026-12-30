@@ -133,8 +133,8 @@ export class GcodeSession {
   }
 
   /** Queue a command and wait until the arm answers with ok, an error, or a timeout. */
-  command(line: string, timeoutMs: number): Promise<CommandResult> {
-    const run = this.chain.then(() => this.sendAndWait(line, timeoutMs));
+  command(line: string, timeoutMs: number, options: { paceNoAck?: boolean } = {}): Promise<CommandResult> {
+    const run = this.chain.then(() => this.sendAndWait(line, timeoutMs, options.paceNoAck !== false));
     this.chain = run.then(
       () => undefined,
       () => undefined,
@@ -171,7 +171,7 @@ export class GcodeSession {
     });
   }
 
-  private async sendAndWait(line: string, timeoutMs: number): Promise<CommandResult> {
+  private async sendAndWait(line: string, timeoutMs: number, paceNoAck = true): Promise<CommandResult> {
     const port = this.port;
     if (!port || this.closed) throw new CommandError("Not connected");
     const command = line.trim();
@@ -200,8 +200,10 @@ export class GcodeSession {
         if (isBleDisconnectError(failure)) this.handleClose(failure.message);
         throw failure;
       }
-      const pace = noAckPaceMs(command, this.poseHint, this.lastFeed);
-      await new Promise((resolve) => setTimeout(resolve, pace));
+      if (paceNoAck) {
+        const pace = noAckPaceMs(command, this.poseHint, this.lastFeed);
+        await new Promise((resolve) => setTimeout(resolve, pace));
+      }
       this.poseHint = applyMotionPose(command, this.poseHint, this.absolute);
       return { ok: true, lines: [], pose: this.poseHint };
     }
@@ -246,6 +248,10 @@ export class GcodeSession {
 
   private ingestBytes(chunk: Uint8Array): void {
     this.rxBytes += chunk.byteLength;
+    if (this.noAck && chunk.byteLength > 0) {
+      this.noAck = false;
+      this.onLog({ kind: "info", text: "Bluetooth reply received. Switching to acknowledged mode." });
+    }
     if (this.jpegWait) {
       const frames = this.jpegWait.assembler.push(chunk);
       if (frames[0]) this.finishJpeg(frames[0]);

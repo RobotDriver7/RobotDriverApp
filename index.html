@@ -225,7 +225,7 @@
         <div class="card"><h2>Tools</h2><p class="note">Material, calibration, checks, jog, history, and manual controls. The main job flow does not need these.</p></div>
         <div class="card" id="ble-diag-card">
           <h2>Bluetooth diagnostics</h2>
-          <p class="note">Firmware 2.1.0 uses Nordic UART. Web Bluetooth cannot read the ATT MTU, so writes stay at 20 bytes. Copy this log if a phone drops the link.</p>
+          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy this log if a phone drops the link.</p>
           <div class="row">
             <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
             <button id="ble-diag-copy" type="button">Copy log</button>
@@ -238,6 +238,8 @@
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
           <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
           <p class="note">Pointer calibration runs once on tape or paper at the mat corner. Power stays at or below S5. G28 is never sent.</p>
+          <p class="note">Bluetooth follows the official Android app: Nordic UART, LF lines, write with response, and notifications. If the arm answers, pose reads and camera tools stay available. If it sends no replies, streaming uses timed mode and camera-run is the wireless fallback. Web Bluetooth cannot request the official MTU 247.</p>
+          <p class="note">Jog uses a straight G1 move. A diagonal is one move at the path speed. Hold a jog button to keep moving, then release to stop. Smooth is the default.</p>
         </div>
         <div class="card" id="stop-card">
           <h2>Corner stop</h2>
@@ -355,7 +357,7 @@
           </details>
           <details>
             <summary>Camera bridge install and advanced fallback</summary>
-            <p class="note">Connect DC power to the arm before attaching the camera. Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. The K210 could later return contour coordinates over M118; this version detects shapes in the browser.</p>
+            <p class="note">Connect DC power to the arm before attaching the camera. Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. Bridge v3 can find the workpiece on the camera and, for a Bluetooth camera-run job, stream the fitted path to the arm. USB preview still works from the camera picture.</p>
             <button id="install-bridge" type="button">Install camera bridge</button>
             <button id="restore-bridge-advanced" type="button">Restore stock camera software</button>
             <p class="note">A second camera USB cable is only a fallback.</p>
@@ -475,6 +477,8 @@
         <div id="drop" class="card drop">
           <h2>Burn</h2>
           <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop is always available.</p>
+          <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
+          <p id="camera-run-note" class="note">Camera-run is the fallback when Bluetooth sends no replies. If the arm answers, Preview and Burn use the camera the same way as USB. USB still streams G-code from this page. The Bluetooth hop to the camera is not yet verified on hardware.</p>
           <p id="run-meta" class="note">Confirm a placement first. The job appears here.</p>
           <p class="note">G28 is blocked. The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for motion with M400 after moves</label>
@@ -543,12 +547,23 @@
               <option>50</option>
             </select>
           </label>
-          <div class="jog">
+          <label>Jog feel
+            <select id="jog-feel">
+              <option value="smooth" selected>Smooth</option>
+              <option value="normal">Normal</option>
+            </select>
+          </label>
+          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight G1 move. Release stops the arm.</p>
+          <div class="jog jog-pad">
+            <button type="button" data-jog="X-Y+">X− Y+</button>
             <button type="button" data-jog="Y+">Y+</button>
+            <button type="button" data-jog="X+Y+">X+ Y+</button>
             <button type="button" data-jog="X-">X−</button>
-            <button type="button" data-jog="X+">X+</button>
-            <button type="button" data-jog="Y-">Y−</button>
             <button type="button" data-jog="Z+">Z+</button>
+            <button type="button" data-jog="X+">X+</button>
+            <button type="button" data-jog="X-Y-">X− Y−</button>
+            <button type="button" data-jog="Y-">Y−</button>
+            <button type="button" data-jog="X+Y-">X+ Y−</button>
             <button type="button" data-jog="Z-">Z−</button>
           </div>
           <div class="row">

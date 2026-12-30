@@ -177,6 +177,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 .progress { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 8px 0; }
 #bar { height: 100%; width: 0; background: var(--accent); }
 .jog { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.jog-pad { grid-template-columns: repeat(3, 1fr); }
+.jog-pad button { min-height: 44px; touch-action: none; user-select: none; }
 .drop.drag { outline: 2px dashed var(--accent); }
 .jobs { display: grid; gap: 8px; margin-top: 8px; }
 .job { display: grid; grid-template-columns: 72px 1fr; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }

@@ -5,10 +5,17 @@ export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 export const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 export const NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 export const BLE_NAME_PREFIX = "HUENIT";
-/** Web Bluetooth does not expose ATT MTU. 20 bytes is the safe default payload. */
+/** Web Bluetooth does not expose ATT MTU. 20 bytes is the safe fallback payload. */
 export const DEFAULT_BLE_CHUNK = 20;
-export const BLE_CONNECT_SETTLE_MS = 400;
+/** Official Android app waits 600 ms after GATT connect before MTU and service discovery. */
+export const BLE_CONNECT_SETTLE_MS = 600;
+/** Official Android app waits 800 ms after the notify subscription before calling the link ready. */
+export const BLE_POST_SUBSCRIBE_MS = 800;
+/** Official Android app keeps at least 150 ms between command writes. */
+export const BLE_COMMAND_GAP_MS = 150;
 export const BLE_RECONNECT_TRIES = 3;
+/** Official Android app requests ATT MTU 247. Web Bluetooth cannot request or read MTU. */
+export const OFFICIAL_BLE_MTU = 247;
 const REMEMBER_KEY = "huenit-ble-device";
 const DIAG_LIMIT = 800;
 
@@ -74,6 +81,8 @@ export type BleLinkState = "connected" | "reconnecting" | "disconnected";
 
 export interface BluetoothPortOptions {
   settleMs?: number;
+  postSubscribeMs?: number;
+  commandGapMs?: number;
   backoffMs?: readonly number[];
   chunkSize?: number;
   reconnectTries?: number;
@@ -115,19 +124,23 @@ export function propsOf(characteristic: BleCharacteristic): string {
 }
 
 export function bleWriteMode(characteristic: BleCharacteristic): "without-response" | "with-response" {
+  if (characteristic.properties.write) return "with-response";
   if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
     return "without-response";
   }
   return "with-response";
 }
 
-export function frameBleLine(data: Uint8Array): Uint8Array {
+export function frameBleLine(data: Uint8Array, ending: "\n" | "\r\n" = "\n"): Uint8Array {
   if (data.byteLength === 0) return data;
+  let body = data;
   const last = data[data.byteLength - 1];
-  if (last === 0x0a || last === 0x0d) return data;
-  const framed = new Uint8Array(data.byteLength + 1);
-  framed.set(data);
-  framed[data.byteLength] = 0x0a;
+  if (last === 0x0a) body = data.subarray(0, data.byteLength - (data.byteLength > 1 && data[data.byteLength - 2] === 0x0d ? 2 : 1));
+  else if (last === 0x0d) body = data.subarray(0, data.byteLength - 1);
+  const suffix = ending === "\r\n" ? [0x0d, 0x0a] : [0x0a];
+  const framed = new Uint8Array(body.byteLength + suffix.length);
+  framed.set(body);
+  framed.set(suffix, body.byteLength);
   return framed;
 }
 
@@ -165,7 +178,7 @@ export const NO_REPLY_HINT =
   "The arm did not answer. Another program may be holding it, such as HUENIT LAB, HUENIT Studio, or a firmware update. Close that program, power-cycle the arm, wait 5 seconds, then reconnect.";
 
 export const BLE_NO_REPLY_HINT =
-  "Commands reach the arm but no replies over Bluetooth. Jobs can still run by pacing each move. Position reads, camera snapshots, and checks need USB.";
+  "Commands reach the arm, but it doesn't send replies over Bluetooth. Streaming works in timed mode; use USB for position reads and camera.";
 
 const diagnostics: string[] = [];
 const diagnosticListeners = new Set<() => void>();
@@ -219,8 +232,12 @@ export class BluetoothSerialPort implements BytePort {
   private recoverPromise: Promise<void> | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
   private pendingChunks: Uint8Array[] = [];
+  private lineEnding: "\n" | "\r\n" = "\n";
   notificationCount = 0;
+  private lastWriteAt = 0;
   private readonly settleMs: number;
+  private readonly postSubscribeMs: number;
+  private readonly commandGapMs: number;
   private readonly backoffMs: readonly number[];
   private readonly chunkSize: number;
   private readonly reconnectTries: number;
@@ -247,6 +264,8 @@ export class BluetoothSerialPort implements BytePort {
 
   constructor(options: BluetoothPortOptions = {}) {
     this.settleMs = options.settleMs ?? BLE_CONNECT_SETTLE_MS;
+    this.postSubscribeMs = options.postSubscribeMs ?? BLE_POST_SUBSCRIBE_MS;
+    this.commandGapMs = options.commandGapMs ?? BLE_COMMAND_GAP_MS;
     this.backoffMs = options.backoffMs ?? [400, 800, 1600];
     this.chunkSize = options.chunkSize ?? DEFAULT_BLE_CHUNK;
     this.reconnectTries = options.reconnectTries ?? BLE_RECONNECT_TRIES;
@@ -279,17 +298,22 @@ export class BluetoothSerialPort implements BytePort {
     logBle(`connect start ${device.name || device.id}`);
     const server = await device.gatt.connect();
     logBle(`gatt connected ${device.name || device.id}`);
-    await this.bindGatt(server);
-    rememberBleDevice(device.id, device.name || "HUENIT");
     await sleep(this.settleMs);
     if (!device.gatt.connected) {
       this.handleDrop("disconnected during connect settle");
       await this.recover();
     }
+    await this.bindGatt(server);
+    rememberBleDevice(device.id, device.name || "HUENIT");
+    await sleep(this.postSubscribeMs);
+    if (!device.gatt.connected) {
+      this.handleDrop("disconnected during post-subscribe wait");
+      await this.recover();
+    }
     this.linkUp = true;
     this.emitLink("connected");
     logBle(
-      `ready mtu=not exposed by Web Bluetooth; chunk ${this.chunkSize} bytes; write=${this.writeChar ? bleWriteMode(this.writeChar) : "none"}`,
+      `ready official MTU ${OFFICIAL_BLE_MTU} cannot be requested by Web Bluetooth; whole-line write with ${this.chunkSize}-byte fallback; write=${this.writeChar ? bleWriteMode(this.writeChar) : "none"}; line ending LF`,
     );
     return device.name || "HUENIT Bluetooth";
   }
@@ -317,8 +341,33 @@ export class BluetoothSerialPort implements BytePort {
     }
   }
 
+  async resubscribeNotifications(): Promise<void> {
+    if (!this.notifyChar) throw new Error("Bluetooth notify characteristic is not open.");
+    this.notifyChar.removeEventListener("characteristicvaluechanged", this.onNotify);
+    this.notifyChar.addEventListener("characteristicvaluechanged", this.onNotify);
+    await this.notifyChar.startNotifications();
+    logBle("resubscribed notifications on 6e400003");
+  }
+
+  /**
+   * Official app sends no M1711 and does not poll the notify characteristic.
+   * M115 asks for a reply without moving the arm.
+   */
+  async probeForReplies(): Promise<boolean> {
+    logBle("probe: official sequence, write with response, LF, M115; no M1711");
+    this.lineEnding = "\n";
+    await this.write(new TextEncoder().encode("M115\n"));
+    await sleep(500);
+    if (this.notificationCount > 0) {
+      logBle(`probe: ${this.notificationCount} notification(s) after M115 LF`);
+      return true;
+    }
+    logBle("probe: no notifications after M115");
+    return false;
+  }
+
   async write(data: Uint8Array): Promise<void> {
-    const framed = frameBleLine(data);
+    const framed = frameBleLine(data, this.lineEnding);
     const run = this.writeQueue.then(() => this.writeNow(framed));
     this.writeQueue = run.then(
       () => undefined,
@@ -420,8 +469,9 @@ export class BluetoothSerialPort implements BytePort {
       if (this.intentional || this.closed) throw new Error("Bluetooth disconnected");
       try {
         const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
-        await this.bindGatt(server);
         await sleep(this.settleMs);
+        await this.bindGatt(server);
+        await sleep(this.postSubscribeMs);
         if (!device.gatt.connected) throw new Error("GATT Server is disconnected");
         this.linkUp = true;
         this.closed = false;
@@ -477,18 +527,41 @@ export class BluetoothSerialPort implements BytePort {
     const characteristic = this.writeChar;
     if (!characteristic) throw new Error("Bluetooth is not connected.");
     const mode = bleWriteMode(characteristic);
+    const gap = this.commandGapMs - (Date.now() - this.lastWriteAt);
+    if (this.lastWriteAt > 0 && gap > 0) await sleep(gap);
+    if (data.byteLength > this.chunkSize) {
+      try {
+        await this.writeOne(characteristic, data, mode);
+        this.lastWriteAt = Date.now();
+        return;
+      } catch (error) {
+        if (isBleDisconnectError(error) || !this.gattConnected()) throw error;
+        logBle(
+          `whole-line write failed (${error instanceof Error ? error.message : "unknown"}); falling back to ${this.chunkSize}-byte chunks`,
+        );
+      }
+    }
     for (const chunk of chunkBleBytes(data, this.chunkSize)) {
       if (!this.gattConnected()) throw new Error("GATT Server is disconnected");
-      logBle(`write ${mode} ${chunk.byteLength}B ${bytesPreview(chunk)}`);
-      const payload = new Uint8Array(chunk.byteLength);
-      payload.set(chunk);
-      if (mode === "without-response" && characteristic.writeValueWithoutResponse) {
-        await characteristic.writeValueWithoutResponse(payload);
-      } else if (characteristic.writeValueWithResponse) {
-        await characteristic.writeValueWithResponse(payload);
-      } else {
-        await characteristic.writeValue(payload);
-      }
+      await this.writeOne(characteristic, chunk, mode);
+    }
+    this.lastWriteAt = Date.now();
+  }
+
+  private async writeOne(
+    characteristic: BleCharacteristic,
+    chunk: Uint8Array,
+    mode: "without-response" | "with-response",
+  ): Promise<void> {
+    logBle(`write ${mode} ${chunk.byteLength}B ${bytesPreview(chunk)}`);
+    const payload = new Uint8Array(chunk.byteLength);
+    payload.set(chunk);
+    if (mode === "without-response" && characteristic.writeValueWithoutResponse) {
+      await characteristic.writeValueWithoutResponse(payload);
+    } else if (characteristic.writeValueWithResponse) {
+      await characteristic.writeValueWithResponse(payload);
+    } else {
+      await characteristic.writeValue(payload);
     }
   }
 
@@ -508,7 +581,7 @@ export async function scanBluetoothDevice(): Promise<{ name: string; rows: BleSc
   const server = await device.gatt.connect();
   const rows = await scanServices(server);
   for (const row of rows) logBle(`scan ${row.service}  ${row.characteristic}  ${row.properties}`);
-  logBle("scan mtu=not exposed by Web Bluetooth; chunk 20 bytes");
+  logBle("scan mtu=not exposed by Web Bluetooth; official app requests MTU 247");
   server.disconnect();
   logBle("scan disconnect");
   return { name: device.name || device.id, rows };

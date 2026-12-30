@@ -116,7 +116,7 @@ describe("BLE replies", () => {
   it("subscribes after the notify listener and keeps a reply that arrives during subscribe", async () => {
     const server = new FakeServer();
     const device = new FakeDevice(server);
-    const port = new BluetoothSerialPort({ settleMs: 0, backoffMs: [0, 0, 0] });
+    const port = new BluetoothSerialPort({ settleMs: 0, postSubscribeMs: 0, commandGapMs: 0, backoffMs: [0, 0, 0] });
     const lines: string[] = [];
     await port.connect({ device });
     await port.start((chunk) => lines.push(new TextDecoder().decode(chunk)), () => undefined);
@@ -144,6 +144,16 @@ describe("Bluetooth no-ack pacing", () => {
   it("paces a move from feedrate and distance", () => {
     const ms = noAckPaceMs("G1 X10 Y180 F600", { x: 0, y: 180, z: 0 }, 600);
     expect(ms).toBeGreaterThanOrEqual(1200);
+  });
+
+  it("switches back to acknowledged mode when a Bluetooth reply arrives", async () => {
+    const port = new SilentPort();
+    const session = new GcodeSession();
+    await session.attach(port);
+    session.setNoAck(true);
+    (session as unknown as { ingestBytes(chunk: Uint8Array): void }).ingestBytes(new TextEncoder().encode("ok\n"));
+    expect(session.repliesExpected).toBe(true);
+    await session.detach();
   });
 
   it("streams without waiting for ok and does not send M400", async () => {

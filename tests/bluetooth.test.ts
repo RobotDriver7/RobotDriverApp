@@ -162,7 +162,7 @@ afterEach(async () => {
 
 async function openPort(server = new FakeServer()): Promise<{ port: BluetoothSerialPort; device: FakeDevice; server: FakeServer }> {
   const device = new FakeDevice(server);
-  const port = new BluetoothSerialPort({ settleMs: 0, backoffMs: [0, 0, 0] });
+  const port = new BluetoothSerialPort({ settleMs: 0, postSubscribeMs: 0, commandGapMs: 0, backoffMs: [0, 0, 0] });
   ports.push(port);
   await port.connect({ device });
   return { port, device, server };
@@ -181,6 +181,12 @@ describe("BLE helpers", () => {
   it("chooses write-with-response when writeWithoutResponse is unsupported", () => {
     const server = new FakeServer({ write: true, writeWithoutResponse: false });
     expect(bleWriteMode(server.rx)).toBe("with-response");
+  });
+
+  it("prefers write-with-response even when writeWithoutResponse is advertised", () => {
+    const server = new FakeServer({ write: true, writeWithoutResponse: true });
+    expect(bleWriteMode(server.rx)).toBe("with-response");
+    expect(new TextDecoder().decode(frameBleLine(new TextEncoder().encode("M1711\n"), "\r\n"))).toBe("M1711\r\n");
   });
 
   it("distinguishes a dropped Bluetooth link from a silent arm", () => {
@@ -238,8 +244,8 @@ describe("BLE disconnect and reconnect", () => {
   it("serializes writes so a second line waits for the first", async () => {
     const { port, server } = await openPort();
     const order: string[] = [];
-    const original = server.rx.writeValueWithoutResponse.bind(server.rx);
-    server.rx.writeValueWithoutResponse = async (value) => {
+    const original = server.rx.writeValue.bind(server.rx);
+    server.rx.writeValue = async (value) => {
       const text = new TextDecoder().decode(value instanceof Uint8Array ? value : new Uint8Array(value as ArrayBuffer));
       order.push(`start ${text.trim()}`);
       await new Promise((resolve) => setTimeout(resolve, 15));
@@ -272,6 +278,37 @@ describe("BLE disconnect and reconnect", () => {
     closed = "done";
     expect(closed).toBe("done");
     await session.detach();
+  });
+
+  it("probes with the official LF write and does not send M1711", async () => {
+    const { port, server } = await openPort();
+    const replied = await port.probeForReplies();
+    expect(replied).toBe(false);
+    const written = server.written.map((chunk) => new TextDecoder().decode(chunk)).join("");
+    expect(written).toContain("M115\n");
+    expect(written).not.toContain("M1711");
+    expect(written).not.toContain("\r");
+  });
+
+  it("writes a whole line when the characteristic accepts it", async () => {
+    const { port, server } = await openPort();
+    await port.write(new TextEncoder().encode("G1 X10 Y180 Z0 F1200\n"));
+    expect(server.written).toHaveLength(1);
+    expect(new TextDecoder().decode(server.written[0])).toBe("G1 X10 Y180 Z0 F1200\n");
+  });
+
+  it("falls back to 20-byte chunks when a whole-line write is rejected", async () => {
+    const { port, server } = await openPort();
+    const original = server.rx.writeValue.bind(server.rx);
+    server.rx.writeValue = async (value) => {
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value as ArrayBuffer);
+      if (bytes.byteLength > DEFAULT_BLE_CHUNK) throw new Error("value is longer than the ATT payload");
+      return original(value);
+    };
+    await port.write(new TextEncoder().encode("G1 X10 Y180 Z0 F1200\n"));
+    expect(server.written.length).toBeGreaterThan(1);
+    expect(server.written.every((chunk) => chunk.byteLength <= DEFAULT_BLE_CHUNK)).toBe(true);
+    expect(server.written.map((chunk) => new TextDecoder().decode(chunk)).join("")).toBe("G1 X10 Y180 Z0 F1200\n");
   });
 
   it("delivers notifications after a reconnect", async () => {

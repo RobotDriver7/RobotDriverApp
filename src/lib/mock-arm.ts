@@ -1,7 +1,18 @@
 import type { BytePort } from "./bytes";
 import { decodeAscii } from "./bytes";
-import { cameraImageLines, cameraPayload } from "./camera-bridge";
+import { encodeCamFound, simplifyPolygon, type CamFindResult } from "./camfind";
+import { CAMERA_BRIDGE_VERSION, cameraImageLines, cameraPayload } from "./camera-bridge";
+import {
+  assembleCameraJob,
+  cameraJobGcode,
+  fitCameraJob,
+  type CameraJobDesign,
+  type CameraJobParams,
+} from "./camera-job";
+import { defaultSampleMatPose, matMmToArm } from "./mat-pose";
+import { detectMat, detectWorkpieceOnMat } from "./mat";
 import { mockCameraJpeg } from "./mock-jpeg";
+import { renderMat } from "./mat-synth";
 
 export class MockArmPort implements BytePort {
   constructor(private readonly camera: "bridge" | "missing" | "silent" = "bridge") {}
@@ -16,13 +27,19 @@ export class MockArmPort implements BytePort {
   private beat: ReturnType<typeof setInterval> | null = null;
   private beats = 0;
   readonly log: string[] = [];
+  private camReg: { ox: number; oy: number; ang: number; scale: number } | null = null;
+  private jobChunks: string[] = [];
+  private jobParams: CameraJobParams | null = null;
+  private jobDesign: CameraJobDesign | null = null;
+  private jobStop = false;
+  cameraMoves: string[] = [];
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
     this.onChunk = onChunk;
     this.onClose = onClose;
     this.closed = false;
     if (this.camera === "bridge") {
-      this.emit("CAMREADY\n");
+      this.emit(`CAMREADY v${CAMERA_BRIDGE_VERSION}\n`);
       this.beat = setInterval(() => {
         this.beats += 1;
         this.emit(`CAMALIVE ${this.beats}\n`);
@@ -94,6 +111,7 @@ export class MockArmPort implements BytePort {
       return `X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\n@ current_module: LASER\nok\n`;
     }
     if (upper.startsWith("M115")) return "FIRMWARE_NAME:Marlin HUENIT mock\nok\n";
+    if (upper.startsWith("M4100") || upper.startsWith("M410")) return "ok\n";
     if (upper.includes("G28")) return "error: G28 blocked in mock\n";
     if (upper.startsWith("M118")) {
       if (this.camera === "silent") return "";
@@ -101,7 +119,31 @@ export class MockArmPort implements BytePort {
       if (/^CAMPING\b/i.test(payload)) {
         if (this.camera === "missing") return "ok\n";
         const token = payload.split(/\s+/)[1] ?? "1";
-        return `CAMPONG ${token}\nok\n`;
+        return `CAMPONG ${token} v${CAMERA_BRIDGE_VERSION}\nok\n`;
+      }
+      if (/^CAMFIND\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        const found = mockCamFindLine();
+        return found ? `ok\n${found}\n` : "ok\nCAMERR find_failed\n";
+      }
+      if (/^CAMCAL\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        return "CAMACK cal\nok\n";
+      }
+      if (/^CAMREG\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        const parts = payload.split(/\s+/);
+        this.camReg = {
+          ox: Number(parts[1]),
+          oy: Number(parts[2]),
+          ang: Number(parts[3]),
+          scale: Number(parts[4]),
+        };
+        return "CAMACK reg\nok\n";
+      }
+      if (/^CAMJOB\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        return this.handleCameraJob(payload);
       }
       if (/^CAMSNAP\b/i.test(payload)) {
         if (this.camera === "missing") return "ok\n";
@@ -112,6 +154,94 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("BAD")) return "Unknown command\n";
     return "ok\n";
   }
+
+  private handleCameraJob(payload: string): string {
+    const parts = payload.split(/\s+/);
+    const op = (parts[1] ?? "").toUpperCase();
+    if (op === "BEGIN") {
+      this.jobChunks = [];
+      this.jobDesign = null;
+      this.jobStop = false;
+      return "CAMACK job\nok\n";
+    }
+    if (op === "P") {
+      this.jobParams = {
+        powerS: Number((parts[2] ?? "S0").slice(1)),
+        feed: Number((parts[3] ?? "F1800").slice(1)),
+        z: Number((parts[4] ?? "Z0").slice(1)),
+        marginMm: Number((parts[5] ?? "M3").slice(1)),
+        pointerS: Number((parts[6] ?? "D5").slice(1)),
+      };
+      return "ok\n";
+    }
+    if (op === "D" && parts[2]) {
+      this.jobChunks.push(parts[2]);
+      return "ok\n";
+    }
+    if (op === "END") {
+      this.jobDesign = assembleCameraJob(this.jobChunks, Number(parts[2]));
+      return this.jobDesign ? "ok\n" : "CAMERR job_crc\nok\n";
+    }
+    if (op === "STOP") {
+      this.jobStop = true;
+      return "CAMJOB STOPPED\nok\n";
+    }
+    if (op === "RUN") {
+      if (this.jobStop || !this.jobDesign || !this.jobParams) return "CAMERR job_incomplete\nok\n";
+      const pose = defaultSampleMatPose().pose;
+      const reg = this.camReg ?? { ox: pose.origin.x, oy: pose.origin.y, ang: pose.angleDeg, scale: pose.scale };
+      const found = mockCamFindResult();
+      if (!found) return "CAMERR find_failed\nok\n";
+      const centerMat = { x: 2.4 * 25.4 + 1.5 * 25.4, y: 1.7 * 25.4 + 1.5 * 25.4 };
+      const center = matMmToArm(
+        { origin: { x: reg.ox, y: reg.oy }, angleDeg: reg.ang, scale: reg.scale, points: [] },
+        centerMat,
+      );
+      const fitted = fitCameraJob(
+        this.jobDesign,
+        { center, widthMm: 3 * 25.4, heightMm: 3 * 25.4, angleDeg: 12 + reg.ang },
+        this.jobParams.marginMm,
+      );
+      if (!fitted) return "CAMERR no_fit\nok\n";
+      const gcode = cameraJobGcode(fitted, this.jobParams);
+      this.cameraMoves = gcode;
+      for (const command of gcode) {
+        if (this.jobStop) break;
+        this.respond(command);
+      }
+      return this.jobStop ? "CAMJOB STOPPED\nok\n" : "CAMJOB DONE\nok\n";
+    }
+    return "ok\n";
+  }
+}
+
+export function mockCamFindResult(): CamFindResult | null {
+  const image = renderMat({
+    rotationDeg: 14,
+    perspective: 0.4,
+    workpiece: { xIn: 2.4, yIn: 1.7, wIn: 3, hIn: 3, angleDeg: 12, color: [92, 62, 40] },
+  });
+  const mat = detectMat(image);
+  if (!mat) return null;
+  const piece = detectWorkpieceOnMat(image, mat);
+  if (!piece) return null;
+  return {
+    version: CAMERA_BRIDGE_VERSION,
+    cornersPx: mat.cornersPx,
+    kind: piece.shape.kind,
+    centerPx: piece.shape.centroid,
+    angleDeg: piece.angleDeg,
+    widthPx: piece.shape.width,
+    heightPx: piece.shape.height,
+    polygonPx: simplifyPolygon(piece.outlinePx, 16),
+    confidence: Math.min(mat.confidence, piece.confidence),
+    orientationCertain: mat.orientationCertain,
+  };
+}
+
+export function mockCamFindLine(): string | null {
+  const result = mockCamFindResult();
+  return result ? encodeCamFound(result) : null;
 }
 
 function axis(line: string, letter: string): number | null {

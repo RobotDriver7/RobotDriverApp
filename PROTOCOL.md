@@ -29,7 +29,7 @@ Official HUENIT LAB, unpacked from LAB 1.0.262 and checked against later LAB bui
 - `M1601 S0` laser off
 - `M1601 S-2` disable the laser module
 - Low-power guide: `M1601 S-1` then `M1601 S50`
-- LAB stop path: `M410` then `M1601 S-2`
+- LAB stop path: `M4100` then `M1601 S-2`. The official Android app also sends `M4100` for E-stop.
 
 LAB 1.0.262 rewrites generated `M3` to `M1601 S+(10*power)` and `M5` to `M1601 S0`. This app does the same when the HUENIT dialect is selected. Marlin `M3` / `M5` remains an advanced fallback.
 
@@ -68,9 +68,40 @@ Through the arm USB or Bluetooth link, after the camera button starts the bridge
 - Checksum is `sum(bytes) & 0xFFFF`
 - Chunks are 45 bytes
 
-This bridge is from the ledicarus control-center notes. It was not re-proven on hardware in this environment. The K210 returning contour coordinates over `M118` is a future improvement; this app detects shapes in the browser.
+This bridge is from the ledicarus control-center notes. Camera-to-USB `M118 P0` was reported proven on 2026-12-20. Host-to-camera `M118 P0` is the same Marlin broadcast and is what the snapshot path uses, but it was not re-proven on hardware in this environment.
+
+## Camera-run job
+
+A wireless job can stay on the camera so the phone does not need Bluetooth replies:
+
+1. Over USB, register the mat and send `M118 P0 CAMREG ox oy angle scale`. The camera stores that pose on `/flash/camreg.txt`.
+2. The phone uploads a normalized path as `M118 P0 CAMJOB BEGIN`, `CAMJOB P ...`, `CAMJOB D <base64>`, `CAMJOB END <sum16>`, then `CAMJOB RUN`.
+3. The camera runs CAMFIND, maps the workpiece through the stored registration, fits the design inside the workpiece minus the margin, traces the pointer frame at or below `S5`, then streams G-code to the arm.
+
+Source findings, not a live hardware pass:
+
+- Stock HUENIT camera `robot.py` opens UART1 pins 6/7 at 115200, writes `G0` / `G1` / `M400`, and waits for `ok`. Official camera samples and HUENIT OS call `robot.moveG0`. The manual says the camera reset button stops the camera and the connected arm. Camera-originated motion is the manufacturer’s own path. It was not re-run on an arm here.
+- Firmware 2.1.0 Bluetooth receive assembles a line, queues it, and the drain path logs Marlin `enqueueing "`. Bluetooth writes already moved the arm in the HUENIT_94E1 test. That makes a Bluetooth `M118 P0` line eligible for the same G-code interpreter as USB. Whether that `M118 P0` is printed on the camera UART is still unverified. The firmware binary has no literal `M118` string; Marlin dispatch is numeric, so that absence is not proof the command is missing.
+- Bluetooth writes follow the official app: one LF-terminated line, write with response. If the browser rejects that write, the line is split into 20-byte chunks. Firmware 2.1.0 drops a Bluetooth line longer than 94 characters, drops a line when the receive buffer is full, and drops a command when Bluetooth is busy. Each queued command slot is 128 bytes. Camera UART is 115200. Upload lines stay at or under 90 characters and are paced. Without replies, the phone cannot confirm a chunk arrived. A bad checksum makes the camera refuse `CAMJOB RUN`.
+
+Stop sends `M1601 S0` and `M4100` to the arm directly, then `M118 P0 CAMJOB STOP`. The direct arm stop does not depend on the camera hop. Camera cancel does. The camera turns the laser off if a commanded move gets no `ok` for 8 seconds, and again at the end of the job.
+
+USB jobs still stream G-code from the browser. Camera-run job is the Bluetooth fallback when the arm sends no replies. If Bluetooth notifications arrive, Preview and Burn use the same reply-dependent camera path as USB. The official Android app does not send camera commands.
 
 A second camera USB cable at 1,500,000 baud is only an advanced fallback.
+
+## Jog
+
+Firmware 2.1.0 boot script, confirmed in the image strings:
+
+- `M201 X3000 Y3000 Z3000`, `M203 X3000 Y3000 Z3000`
+- `M204 P400 R400 T400`
+- `M205 X10 Y10 Z10 B5000`
+- `M220 S800` feedrate override. LAB converts mm/s to `F` with ×7.5 because of that override.
+- No `M665` string. This app does not send `M665`.
+- Firmware 2.1.0 strings do not contain `M410` or `M4100`. HUENIT LAB and the official Android app use `M4100` as quick-stop. This app uses that same stop. It does not send `M410`.
+
+LAB `robot.py` documents `G0` as an arc / endpoint move and `G1` as a straight TCP line. Jog uses `G91` and one `G1` with a moderate `F`. A diagonal is one `G1 X… Y…` and `F` is the path speed. Smooth jog also sends the gentler `M204` / `M205` values above, then burns restore the boot `M204` / `M205`. Hold-to-jog keeps two segments queued on Bluetooth and three on USB, without `M400` between them. Release sends `M4100`.
 
 ## Bluetooth
 
@@ -85,11 +116,15 @@ Confirmed from HUENIT arm firmware 2.1.0 strings, including the gganada update i
 - Advertising timeout is 60 seconds (`BLE: Advertising timeout`). That is not a connected idle timeout.
 - Firmware logs `BLE: Client connected` and `BLE: Client disconnected`. A second central, such as the HUENIT phone app, can take or drop the link.
 
-Pairing: hold the arm button 3 seconds until the blue light blinks. The official Android package `com.huenit.app` uses Bluetooth. The APK is still unavailable here. Desktop LAB uses USB and does not need these UUIDs.
+Pairing: hold the arm button 3 seconds until the blue light blinks. The official Android package `com.huenit.app` 1.0.2 uses the same Nordic UART service. Desktop LAB uses USB and does not need these UUIDs. The official Bluetooth sequence is in [docs/ble-protocol.md](docs/ble-protocol.md).
 
-The browser cannot read the ATT MTU, so writes are framed as complete lines and chunked to 20 bytes. The write uses `writeWithoutResponse` only when the characteristic advertises that property; otherwise it uses write with response. After connect, the app waits briefly before the first write, because Android Chrome can report GATT connected before the link is ready. The notify listener is attached to `6E400003` before `startNotifications`, and again after reconnect. Writes go to `6E400002`. Replies are decoded with TextDecoder, including partial chunks, `\n`, and `\r\n`. A reply with no trailing newline is accepted after a short idle. Every raw notification byte is logged in Bluetooth diagnostics. `M1711` is sent after the UART characteristics are open. Firmware asks for `M1711` before Bluetooth G-code is accepted. No separate BLE reply handshake was found in firmware 2.1.0 strings. The official phone APK is still unavailable, and desktop LAB uses USB.
+The official app waits 600 ms after connect, requests MTU 247, discovers services, enables notifications, then waits 800 ms. It writes each command as one LF-terminated string with response, and it does not send `M1711`. Web Bluetooth cannot request MTU. This app follows the same waits, write type, and LF ending, writes the whole line when the browser accepts it, and falls back to 20-byte chunks if that write is rejected.
 
-A real Android session showed writes reaching the arm, including motion, while every command timed out with no reply. If Bluetooth writes succeed and no notification bytes arrive, the app switches to no-ack mode: it paces each line from feedrate and distance, keeps one line in flight, and marks position reads, camera snapshots, and checks as USB only.
+A real HUENIT_94E1 log from Android Chrome showed the expected characteristics, then wrote `M1711` without response and received zero notifications. That log did not follow the official sequence. The arm had already moved during an earlier test, so the writes reached it. Whether notifications arrive after the official sequence still needs a hardware check.
+
+This app starts in acknowledged mode and sends `M115` as the Bluetooth reply probe. `M115` does not move the arm. If a notification arrives, pose reads, hardware checks, camera snapshots, touch-off, and corner teaching stay available. If none arrive, it switches to timed mode: motion is paced from feedrate and distance, and other commands use a short fixed delay. Those reply-dependent tools are then USB only. A Bluetooth connection test sends no motion and, when no reply arrives, reports: Commands reach the arm, but it doesn't send replies over Bluetooth. Streaming works in timed mode; use USB for position reads and camera.
+
+The notify listener is attached to `6E400003` before `startNotifications`, and again after reconnect. Writes go to `6E400002`. Replies are decoded with TextDecoder, including partial chunks, `\n`, and `\r\n`. Every raw notification byte is logged in Bluetooth diagnostics.
 
 A real Android drop was reported as `writeValueWithoutResponse` while the GATT server was already disconnected, with the status pill still showing the last pose. The app now listens for `gattserverdisconnected`, checks `device.gatt.connected` before every write, reconnects with backoff, reopens the UART characteristics, and resubscribes to notifications. Tools includes Bluetooth diagnostics: services, characteristic properties, connect and disconnect times, the MTU note, and raw notifications, with Copy log.
 
