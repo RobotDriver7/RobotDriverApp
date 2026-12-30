@@ -70,12 +70,10 @@ async function writeCameraFile(repl: RawRepl, path: string, source: string): Pro
   }
 }
 
-/**
- * One-time install: plug the camera into the computer, back up stock main.py,
- * then write the bridge. The camera cannot be programmed through the arm.
- */
-export async function installCameraBridge(onStatus: (text: string) => void): Promise<void> {
-  if (!navigator.serial) throw new Error("Web Serial is not available.");
+async function withCameraRepl<T>(onStatus: (text: string) => void, work: (repl: RawRepl) => Promise<T>): Promise<T> {
+  if (!navigator.serial) {
+    throw new Error("Camera install needs desktop Chrome or Edge. Plug the camera into the computer with its own USB-C cable.");
+  }
   const serialPort = await navigator.serial.requestPort();
   const port = new WebSerialPort(serialPort, BAUD);
   await port.open();
@@ -88,24 +86,56 @@ export async function installCameraBridge(onStatus: (text: string) => void): Pro
     await port.setSignals({ dataTerminalReady: true, requestToSend: false });
     await sleep(2500);
     await enterRaw(repl);
-    onStatus("Backing up stock main.py…");
-    let backup = "";
+    return await work(repl);
+  } finally {
     try {
-      backup = await execRaw(repl, "f=open('/flash/main.py')\nprint(f.read())\nf.close()");
+      await repl.write("\x02");
     } catch {
-      backup = "";
+      // Port may already be closed.
     }
-    if (backup.trim()) {
-      await writeCameraFile(repl, "/flash/main.py.bak", backup);
+    await port.close();
+  }
+}
+
+async function readCameraFile(repl: RawRepl, path: string): Promise<string> {
+  try {
+    return await execRaw(repl, `f=open(${JSON.stringify(path)})\nprint(f.read())\nf.close()`);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * One-time install: plug the camera into the computer, back up stock main.py,
+ * then write the bridge. The camera cannot be programmed through the arm.
+ */
+export async function installCameraBridge(onStatus: (text: string) => void): Promise<void> {
+  await withCameraRepl(onStatus, async (repl) => {
+    onStatus("Backing up stock main.py…");
+    const current = await readCameraFile(repl, "/flash/main.py");
+    const looksLikeBridge = current.includes("bridge.py") || current.includes("/flash/bridge.py");
+    if (current.trim() && !looksLikeBridge) {
+      await writeCameraFile(repl, "/flash/main.py.bak", current);
     }
     onStatus("Writing bridge.py and main.py…");
     const bridge = await fetch("/camera/bridge.py").then((response) => response.text());
     const main = await fetch("/camera/main.py").then((response) => response.text());
     await writeCameraFile(repl, "/flash/bridge.py", bridge);
     await writeCameraFile(repl, "/flash/main.py", main);
-    await repl.write("\x02");
     onStatus("Bridge installed. Remount the camera on the arm and press its button so the bridge starts.");
-  } finally {
-    await port.close();
-  }
+  });
+}
+
+/** Restore the stock camera main.py from the backup written during install. */
+export async function restoreCameraBridge(onStatus: (text: string) => void): Promise<void> {
+  await withCameraRepl(onStatus, async (repl) => {
+    onStatus("Looking for the stock main.py backup…");
+    const backup = await readCameraFile(repl, "/flash/main.py.bak");
+    if (!backup.trim()) {
+      throw new Error("No /flash/main.py.bak backup was found on this camera.");
+    }
+    onStatus("Restoring stock main.py…");
+    await writeCameraFile(repl, "/flash/main.py", backup);
+    onStatus("Stock camera software restored. Remount the camera on the arm.");
+  });
 }

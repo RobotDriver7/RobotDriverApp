@@ -1,7 +1,15 @@
 import * as THREE from "three";
+import { sampleEnvelope } from "../lib/envelope";
 import { ARM_MODEL, inverseKinematics } from "../lib/kinematics";
 import type { Pose } from "../lib/protocol";
 import type { SimulatedPath } from "../lib/toolpath";
+
+export type SceneView = "top" | "front" | "iso";
+
+const MIN_RADIUS = 280;
+const MAX_RADIUS = 920;
+const MIN_PHI = 0.12;
+const MAX_PHI = 1.42;
 
 export class ArmScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -13,28 +21,33 @@ export class ArmScene {
   private readonly beam: THREE.Mesh;
   private readonly pathGroup = new THREE.Group();
   private readonly burnGroup = new THREE.Group();
-  private dragging = false;
-  private lastX = 0;
-  private lastY = 0;
-  private theta = 0.7;
-  private phi = 1.05;
-  private radius = 620;
+  private readonly envelopeGroup = new THREE.Group();
+  private readonly pointers = new Map<number, { x: number; y: number }>();
+  private theta = 0;
+  private phi = 0.18;
+  private radius = 640;
+  private target = new THREE.Vector3(0, 8, 150);
+  private pinchStart = 0;
+  private radiusStart = 640;
+  private envelopeZ = Number.NaN;
+  private dark = true;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.scene.background = new THREE.Color(0xe7e1d6);
     this.camera = new THREE.PerspectiveCamera(42, 1, 1, 4000);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb7b1a6, 1.1));
-    const key = new THREE.DirectionalLight(0xffffff, 0.8);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6d675f, 1.15));
+    const key = new THREE.DirectionalLight(0xffffff, 0.85);
     key.position.set(180, 260, 140);
     this.scene.add(key);
+    this.applyTheme(true);
 
     const table = new THREE.Mesh(
-      new THREE.CircleGeometry(280, 48),
-      new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.9 }),
+      new THREE.CircleGeometry(460, 64),
+      new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.92 }),
     );
     table.rotation.x = -Math.PI / 2;
+    table.position.y = -0.4;
     this.scene.add(table);
 
     const white = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: 0.45 });
@@ -79,16 +92,27 @@ export class ArmScene {
 
     this.beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.6, 1.4, ARM_MODEL.toolDrop, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0 }),
+      new THREE.MeshBasicMaterial({ color: 0xff6a2a, transparent: true, opacity: 0 }),
     );
     this.beam.position.y = -ARM_MODEL.toolDrop / 2 - 28;
     wrist.add(this.beam);
 
+    this.scene.add(this.envelopeGroup);
     this.scene.add(this.pathGroup);
     this.scene.add(this.burnGroup);
+    this.setEnvelopeZ(0);
     this.bindOrbit();
     this.resize();
+    this.setView("top");
     this.setPose({ x: 0, y: 180, z: 0 }, false, 0);
+  }
+
+  applyTheme(dark: boolean): void {
+    this.dark = dark;
+    this.scene.background = new THREE.Color(dark ? 0x12151a : 0xe7e1d6);
+    const z = Number.isFinite(this.envelopeZ) ? this.envelopeZ : 0;
+    this.envelopeZ = Number.NaN;
+    this.setEnvelopeZ(z);
   }
 
   resize(): void {
@@ -97,6 +121,94 @@ export class ArmScene {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
+  }
+
+  setView(view: SceneView): void {
+    if (view === "top") {
+      this.theta = 0;
+      this.phi = 0.16;
+      this.radius = 680;
+      this.target.set(0, 0, 90);
+    } else if (view === "front") {
+      this.theta = 0;
+      this.phi = 1.22;
+      this.radius = 620;
+      this.target.set(0, 40, 120);
+    } else {
+      this.theta = 0.7;
+      this.phi = 1.02;
+      this.radius = 640;
+      this.target.set(0, 36, 120);
+    }
+    this.clampView();
+  }
+
+  setEnvelopeZ(z: number): void {
+    if (Math.abs(z - this.envelopeZ) < 0.05) return;
+    this.envelopeZ = z;
+    this.clearGroup(this.envelopeGroup);
+    const samples = sampleEnvelope(z, 3);
+    if (samples.length < 2) return;
+
+    const shade = new THREE.Mesh(
+      new THREE.CircleGeometry(450, 64),
+      new THREE.MeshBasicMaterial({
+        color: this.dark ? 0x3a1512 : 0x8d3b32,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    shade.rotation.x = -Math.PI / 2;
+    shade.position.y = 0.15;
+    this.envelopeGroup.add(shade);
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+    samples.forEach((sample, index) => {
+      const rad = (sample.azimuthDeg * Math.PI) / 180;
+      const sx = Math.sin(rad);
+      const sy = Math.cos(rad);
+      positions.push(sample.inner * sx, 0.35, sample.inner * sy);
+      positions.push(sample.outer * sx, 0.35, sample.outer * sy);
+      if (index > 0) {
+        const a = (index - 1) * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const sector = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        color: 0xff7a33,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.envelopeGroup.add(sector);
+
+    const outline: THREE.Vector3[] = [];
+    for (const sample of samples) {
+      const rad = (sample.azimuthDeg * Math.PI) / 180;
+      outline.push(new THREE.Vector3(sample.outer * Math.sin(rad), 0.5, sample.outer * Math.cos(rad)));
+    }
+    for (let i = samples.length - 1; i >= 0; i--) {
+      const sample = samples[i]!;
+      const rad = (sample.azimuthDeg * Math.PI) / 180;
+      outline.push(new THREE.Vector3(sample.inner * Math.sin(rad), 0.5, sample.inner * Math.cos(rad)));
+    }
+    if (outline[0]) outline.push(outline[0].clone());
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(outline),
+      new THREE.LineBasicMaterial({ color: 0xffb086 }),
+    );
+    this.envelopeGroup.add(line);
   }
 
   setPose(pose: Pose, laserOn: boolean, power: number): void {
@@ -118,7 +230,7 @@ export class ArmScene {
         this.toScene(segment.to),
       ]);
       const color = segment.burn
-        ? new THREE.Color().setHSL(0.05, 0.85, 0.28 + segment.power * 0.25)
+        ? new THREE.Color().setHSL(0.05, 0.9, 0.42 + segment.power * 0.2)
         : new THREE.Color(0x8aa0b2);
       const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color }));
       (segment.burn ? this.burnGroup : this.pathGroup).add(line);
@@ -127,23 +239,22 @@ export class ArmScene {
 
   render(): void {
     this.camera.position.set(
-      this.radius * Math.sin(this.phi) * Math.sin(this.theta),
-      this.radius * Math.cos(this.phi),
-      this.radius * Math.sin(this.phi) * Math.cos(this.theta),
+      this.target.x + this.radius * Math.sin(this.phi) * Math.sin(this.theta),
+      this.target.y + this.radius * Math.cos(this.phi),
+      this.target.z + this.radius * Math.sin(this.phi) * Math.cos(this.theta),
     );
-    this.camera.lookAt(0, 40, 120);
+    this.camera.lookAt(this.target);
     this.renderer.render(this.scene, this.camera);
   }
 
   private toScene(pose: Pose): THREE.Vector3 {
-    // Robot Y is forward, Z is up. Three.js Y is up.
-    return new THREE.Vector3(pose.x, pose.z + 0.4, pose.y);
+    return new THREE.Vector3(pose.x, pose.z + 0.6, pose.y);
   }
 
   private clearGroup(group: THREE.Group): void {
     for (const child of [...group.children]) {
       group.remove(child);
-      const mesh = child as THREE.Line;
+      const mesh = child as THREE.Mesh;
       mesh.geometry?.dispose();
       const material = mesh.material;
       if (Array.isArray(material)) material.forEach((item) => item.dispose());
@@ -151,28 +262,67 @@ export class ArmScene {
     }
   }
 
+  private clampView(): void {
+    this.radius = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, this.radius));
+    this.phi = Math.min(MAX_PHI, Math.max(MIN_PHI, this.phi));
+    this.target.x = Math.min(180, Math.max(-180, this.target.x));
+    this.target.y = Math.min(80, Math.max(0, this.target.y));
+    this.target.z = Math.min(280, Math.max(20, this.target.z));
+  }
+
   private bindOrbit(): void {
+    this.canvas.style.touchAction = "none";
+    const stopScroll = (event: Event) => event.preventDefault();
+    this.canvas.addEventListener("touchstart", stopScroll, { passive: false });
+    this.canvas.addEventListener("touchmove", stopScroll, { passive: false });
+
     this.canvas.addEventListener("pointerdown", (event) => {
-      this.dragging = true;
-      this.lastX = event.clientX;
-      this.lastY = event.clientY;
       this.canvas.setPointerCapture(event.pointerId);
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.pointers.size === 2) {
+        const points = [...this.pointers.values()];
+        this.pinchStart = Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y);
+        this.radiusStart = this.radius;
+      }
     });
+
     this.canvas.addEventListener("pointermove", (event) => {
-      if (!this.dragging) return;
-      this.theta -= (event.clientX - this.lastX) * 0.008;
-      this.phi = Math.min(1.45, Math.max(0.25, this.phi + (event.clientY - this.lastY) * 0.008));
-      this.lastX = event.clientX;
-      this.lastY = event.clientY;
+      const previous = this.pointers.get(event.pointerId);
+      if (!previous) return;
+      const dx = event.clientX - previous.x;
+      const dy = event.clientY - previous.y;
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (this.pointers.size === 1) {
+        this.theta -= dx * 0.008;
+        this.phi += dy * 0.008;
+        this.clampView();
+        return;
+      }
+
+      if (this.pointers.size >= 2) {
+        const points = [...this.pointers.values()];
+        const span = Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y);
+        if (this.pinchStart > 8) this.radius = this.radiusStart * (this.pinchStart / Math.max(8, span));
+        this.target.x -= dx * 0.35;
+        this.target.z += dy * 0.35;
+        this.clampView();
+      }
     });
-    this.canvas.addEventListener("pointerup", () => {
-      this.dragging = false;
-    });
+
+    const release = (event: PointerEvent) => {
+      this.pointers.delete(event.pointerId);
+      if (this.pointers.size < 2) this.pinchStart = 0;
+    };
+    this.canvas.addEventListener("pointerup", release);
+    this.canvas.addEventListener("pointercancel", release);
+
     this.canvas.addEventListener(
       "wheel",
       (event) => {
         event.preventDefault();
-        this.radius = Math.min(1200, Math.max(280, this.radius + event.deltaY * 0.4));
+        this.radius += event.deltaY * 0.45;
+        this.clampView();
       },
       { passive: false },
     );

@@ -3,7 +3,7 @@ import type { Pose } from "./protocol";
 /**
  * Visual model only. HUENIT does not publish link lengths.
  * Proportions are fitted so the official home pose (X0 Y180 Z0) and the
- * documented reach envelope (about 390 mm, Y up to about 370) are reachable.
+ * official checkXYZ envelope (about 123–377 mm at Z 0, rear limit 0.98) are reachable.
  * The firmware maps Cartesian G-code to joints internally.
  */
 export const ARM_MODEL = {

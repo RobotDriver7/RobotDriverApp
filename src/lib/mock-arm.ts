@@ -4,6 +4,8 @@ import { cameraImageLines, cameraPayload } from "./camera-bridge";
 import { mockCameraJpeg } from "./mock-jpeg";
 
 export class MockArmPort implements BytePort {
+  constructor(private readonly camera: "bridge" | "missing" | "silent" = "bridge") {}
+
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private onClose: ((reason?: string) => void) | null = null;
   private closed = false;
@@ -11,12 +13,26 @@ export class MockArmPort implements BytePort {
   private y = 180.03;
   private z = -0.08;
   private absolute = true;
+  private beat: ReturnType<typeof setInterval> | null = null;
+  private beats = 0;
   readonly log: string[] = [];
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
     this.onChunk = onChunk;
     this.onClose = onClose;
     this.closed = false;
+    if (this.camera === "bridge") {
+      this.emit("CAMREADY\n");
+      this.beat = setInterval(() => {
+        this.beats += 1;
+        this.emit(`CAMALIVE ${this.beats}\n`);
+      }, 3000);
+    }
+  }
+
+  private emit(text: string): void {
+    if (this.closed) return;
+    this.onChunk?.(new TextEncoder().encode(text));
   }
 
   async setSignals(): Promise<void> {}
@@ -39,6 +55,8 @@ export class MockArmPort implements BytePort {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
     this.onClose?.("Mock arm closed");
   }
 
@@ -63,8 +81,10 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("M115")) return "FIRMWARE_NAME:Marlin HUENIT mock\nok\n";
     if (upper.includes("G28")) return "error: G28 blocked in mock\n";
     if (upper.startsWith("M118")) {
+      if (this.camera === "silent") return "";
       const payload = cameraPayload(line);
       if (/^CAMPING\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
         const token = payload.split(/\s+/)[1] ?? "1";
         return `CAMPONG ${token}\nok\n`;
       }

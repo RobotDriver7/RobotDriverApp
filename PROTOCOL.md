@@ -35,9 +35,28 @@ Firmware 2.1.0 string tables examined here do not contain `M1601`. The command i
 
 `M1402` was not found. Firmware 2.1.0 `M1403` is solenoid timing (`P` / `U` / `C` / `K`). Module tracking uses `M1600`. `M114` replies include `current_module`.
 
+## Work envelope
+
+The preview and the job checks use the official HUENIT workspace test, not a full circle and not the brochure sector.
+
+- HUENIT LAB 1.0.262 `resources/robot_blocks/robot.py` `checkXYZ()` accepts a pose only inside a Z-dependent radial band, and rejects it when `y < 0` and `(-y) / hypot(x, y) > 0.98`. That rear limit leaves about 337° of base sweep and a dead wedge of about 23° behind the arm.
+- Firmware 2.1.0 from gganada/Huenit_update_repo stores the same radial constants and the float `0.98`, and reports `No reachable to X` and `POS REJECT: unreachable`.
+- ledicarus/huenit-control-center ports the same `checkXYZ` test, including `0.98`.
+- LAB 2.1.2 Blockly `checkXYZ` keeps the radial polynomial. Its angle line is written `-0.93 > ix` and never rejects a pose, so it is not used as the limit.
+- At Z = 0 the official check reaches about 123–377 mm straight ahead. Inner and outer radius change with Z.
+- Published figures are different: arm reach 390 mm without a module; laser working range `425 mm radius x 220°`; Yanko Design says the arm rotates up to 200°. The 0–270° SDK limit is the suction wrist (`M9996`), not the base.
+
+Jobs, frames, and lineups that leave the official sector are blocked. The shaded area in the preview is outside that sector.
+
 ## Camera bridge
 
 The camera cannot be programmed through the arm. One-time install: plug the camera into the computer and write the bridge.
+
+Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.
+
+The bridge needs both `/flash/bridge.py` and the launcher `/flash/main.py`. Stock firmware runs `/flash/main.py` only when the camera button is pressed at the stock screen, so the button must be pressed after every power-up. The eye LEDs change when the bridge starts. Amber means the launcher failed.
+
+The camera then sends `CAMREADY`, then `CAMALIVE` every 3 seconds. The app shows Camera bridge running while that heartbeat is fresh. If it is absent, press the camera button.
 
 Through the arm USB or Bluetooth link, after the camera button starts the bridge:
 

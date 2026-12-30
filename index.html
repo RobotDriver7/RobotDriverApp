@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#1c2430" />
+    <meta name="theme-color" content="#101318" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon-192.png" />
@@ -13,58 +13,66 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <title>HUENIT G-code</title>
+    <title>robotdriver</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="unsupported" class="banner hidden" role="alert">
       USB serial needs Chrome or Edge. On a phone, use Bluetooth in Chrome on Android. iPhone browsers cannot open Bluetooth or USB serial.
     </div>
+    <div id="busy-banner" class="banner hidden" role="alert">
+      <p id="busy-text">The arm did not answer. It may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.</p>
+      <p class="note">Close that program, power-cycle the arm, wait 5 seconds, then reconnect.</p>
+      <button id="test-connection" type="button">Test connection</button>
+      <p id="test-status" class="note"></p>
+    </div>
 
-    <header class="top">
+    <header class="appbar">
       <div>
-        <p class="eyebrow">HUENIT arm</p>
-        <h1>Laser runner</h1>
+        <p class="eyebrow">HUENIT</p>
+        <h1>robotdriver</h1>
+      </div>
+      <div id="status-pill" class="status-pill" aria-live="polite">
+        <span id="pill-link">Offline</span>
+        <span id="pill-arm">Idle</span>
+        <span id="pill-laser">Laser off</span>
       </div>
       <button id="estop" class="estop" type="button">Stop</button>
     </header>
 
-    <section class="card connect">
-      <div class="row">
-        <button id="connect" class="primary" type="button">Connect USB</button>
-        <button id="reconnect-usb" type="button">Reconnect USB</button>
-        <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
-        <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
-      </div>
-      <div class="row">
-        <button id="mock" type="button">Mock arm</button>
-        <button id="disconnect" type="button" disabled>Disconnect</button>
-      </div>
-      <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
-      <p id="pose" class="pose">X — Y — Z —</p>
-      <details>
-        <summary>Other connections</summary>
-        <label>Baud <select id="baud"></select></label>
-        <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
-        <p class="note">Wi-Fi: the arm firmware can join a network and ping, but it exposes no browser WebSocket or HTTP G-code port. A browser cannot open raw TCP, so Wi-Fi jobs need a small bridge later. Bluetooth is the wireless path that works from this page.</p>
-        <button id="ble-scan" type="button">Scan Bluetooth services</button>
-        <pre id="ble-scan-out" class="code"></pre>
-      </details>
-    </section>
-
-    <nav class="tabs" aria-label="Sections">
-      <button type="button" data-tab="place" class="active">Place</button>
-      <button type="button" data-tab="preview">Preview</button>
-      <button type="button" data-tab="run">Run</button>
-      <button type="button" data-tab="jobs">Jobs</button>
-      <button type="button" data-tab="arm">Arm</button>
-      <button type="button" data-tab="checks">Checks</button>
-    </nav>
-
     <main>
-      <section id="tab-place" class="tab">
-        <div class="card">
-          <h2>1. Photo or design</h2>
+      <section id="tab-connect" class="tab">
+        <div class="card connect">
+          <h2>Connect</h2>
+          <p class="note">Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available on desktop Chrome or Edge.</p>
+          <div class="row">
+            <button id="connect" class="primary" type="button">Connect USB</button>
+            <button id="reconnect-usb" type="button">Reconnect USB</button>
+            <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
+            <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
+          </div>
+          <div class="row">
+            <button id="mock" type="button">Mock arm</button>
+            <button id="disconnect" type="button" disabled>Disconnect</button>
+            <button id="test-connection-main" type="button">Test connection</button>
+          </div>
+          <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
+          <p id="pose" class="pose">X — Y — Z —</p>
+          <p id="camera-bridge-status" class="note">Camera bridge: not heard yet. After every power-up, press the camera button.</p>
+          <details>
+            <summary>Other connections</summary>
+            <label>Baud <select id="baud"></select></label>
+            <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
+            <p class="note">Wi-Fi: the arm firmware can join a network and ping, but it exposes no browser WebSocket or HTTP G-code port. A browser cannot open raw TCP, so Wi-Fi jobs need a small bridge later. Bluetooth is the wireless path that works from this page.</p>
+            <button id="ble-scan" type="button">Scan Bluetooth services</button>
+            <pre id="ble-scan-out" class="code"></pre>
+          </details>
+        </div>
+      </section>
+
+      <section id="tab-place" class="tab hidden">
+        <div class="card" id="design-card">
+          <h2>Design</h2>
           <p class="note">Take a photo, pick one from the gallery, or start from text, a shape, or a QR code.</p>
           <div class="row">
             <label class="filebtn">Take photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
@@ -79,6 +87,12 @@
               <option value="threshold">Threshold</option>
             </select>
           </label>
+          <div class="seg" data-seg="raster-mode" role="group" aria-label="Engrave mode">
+            <button type="button" data-value="outline">Outline</button>
+            <button type="button" data-value="dither">Dither</button>
+            <button type="button" data-value="grayscale">Gray</button>
+            <button type="button" data-value="threshold">Threshold</button>
+          </div>
           <div class="grid2">
             <label>Text <input id="design-text" type="text" value="HUENIT" /></label>
             <label>Text size mm <input id="text-size" type="number" value="8" min="3" max="40" /></label>
@@ -107,9 +121,9 @@
           <p id="file-meta" class="note">No design loaded yet.</p>
         </div>
 
-        <div class="card">
-          <h2>2. Line up</h2>
-          <p class="note">Camera lineup is the recommended flow when a snapshot works. Corner teaching is the fallback.</p>
+        <div class="card" id="lineup-card">
+          <h2>Line up</h2>
+          <p class="note">Camera lineup is the recommended flow when a snapshot works. Corner teaching is the fallback. The preview opens top-down so the reachable sector stays in view.</p>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
@@ -121,20 +135,41 @@
             <button id="lineup" class="primary" type="button">Line up workpiece</button>
           </div>
           <p id="camera-status" class="note">Snap uses the camera bridge on the arm USB or Bluetooth link: M118 P0 CAMPING, then CAMSNAP.</p>
+          <div id="camera-next" class="next-card hidden">
+            <h2>Install camera bridge</h2>
+            <p id="camera-next-reason" class="note"></p>
+            <ol>
+              <li>Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.</li>
+              <li>The bridge needs both files on the camera: <code>/flash/bridge.py</code> and the launcher <code>/flash/main.py</code>.</li>
+              <li>Unplug the camera from the arm and plug it into a computer with the camera’s own USB-C cable.</li>
+              <li>On desktop Chrome or Edge, press Install camera bridge and choose the camera port. The installer backs up the stock main.py first.</li>
+              <li>Remount the camera on the arm. Stock firmware runs <code>/flash/main.py</code> only when the camera button is pressed at the stock screen, so press that button after every power-up.</li>
+              <li>The eye LEDs change when the bridge starts. Amber means the launcher failed.</li>
+              <li>The camera then sends CAMREADY, then CAMALIVE every 3 seconds. This page shows Camera bridge running when that heartbeat arrives. If it does not, press the camera button.</li>
+              <li>Reconnect this page to the arm, move to the capture pose, and snap again.</li>
+            </ol>
+            <p class="note">A phone cannot program the camera. Use a computer for the one-click install, or use the phone camera now.</p>
+            <div class="row">
+              <button id="install-bridge-card" class="primary" type="button">Install camera bridge</button>
+              <button id="restore-bridge" type="button">Restore stock camera software</button>
+              <button id="use-phone-camera" type="button">Use phone camera instead</button>
+            </div>
+            <p id="install-status" class="note"></p>
+          </div>
           <div class="stage">
             <canvas id="view" width="640" height="480"></canvas>
             <video id="video" playsinline muted hidden></video>
           </div>
           <p id="shape-status" class="note">No workpiece detected yet.</p>
-          <div class="grid2">
-            <label>Margin mm <input id="margin" type="number" value="3" min="0" max="20" step="0.5" /></label>
-            <label>Triangle center
-              <select id="center-mode">
-                <option value="centroid">Centroid</option>
-                <option value="incenter">Incenter</option>
-              </select>
-            </label>
-          </div>
+          <label class="slider">Margin <output id="margin-out">3 mm</output>
+            <input id="margin" type="range" value="3" min="0" max="20" step="0.5" />
+          </label>
+          <label>Triangle center
+            <select id="center-mode">
+              <option value="centroid">Centroid</option>
+              <option value="incenter">Incenter</option>
+            </select>
+          </label>
           <div class="row">
             <button id="accept-lineup" type="button">Accept lineup</button>
             <button id="nudge-left" type="button">Move left</button>
@@ -163,8 +198,9 @@
           </details>
           <details>
             <summary>Camera bridge install and advanced fallback</summary>
-            <p class="note">One-time: plug the camera into the computer, install the bridge, then remount it and press the camera button. The K210 could later return contour coordinates over M118; this version detects shapes in the browser.</p>
+            <p class="note">Connect DC power to the arm before attaching the camera. Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. The K210 could later return contour coordinates over M118; this version detects shapes in the browser.</p>
             <button id="install-bridge" type="button">Install camera bridge</button>
+            <button id="restore-bridge-advanced" type="button">Restore stock camera software</button>
             <p class="note">A second camera USB cable is only a fallback.</p>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera serial</button>
@@ -176,9 +212,13 @@
           <p class="note">2.5 W laser, light surface engraving only. Clear acrylic will not engrave.</p>
           <label>Preset <select id="preset"></select></label>
           <p id="preset-note" class="note"></p>
+          <label class="slider">Power <output id="power-out">70%</output>
+            <input id="power" type="range" min="1" max="100" value="70" />
+          </label>
+          <label class="slider">Speed <output id="feed-out">1800 mm/min</output>
+            <input id="feed" type="range" min="60" max="6000" step="20" value="1800" />
+          </label>
           <div class="grid2">
-            <label>Power % <input id="power" type="number" min="1" max="100" value="70" /></label>
-            <label>Speed mm/min <input id="feed" type="number" min="60" max="6000" value="1800" /></label>
             <label>Passes <input id="passes" type="number" min="1" max="8" value="1" /></label>
             <label>Z step per pass <input id="z-step" type="number" min="0" max="2" step="0.05" value="0" /></label>
             <label>Line interval mm <input id="interval" type="number" min="0.05" max="1" step="0.01" value="0.15" /></label>
@@ -227,6 +267,7 @@
             <button id="frame" type="button">Frame job</button>
           </div>
           <label class="check"><input id="frame-power" type="checkbox" /> Frame at minimal laser power</label>
+          <p id="envelope-status" class="note">Reachable sector follows the official HUENIT workspace check. Jobs outside it are blocked.</p>
           <p id="time-estimate" class="note">Job time appears after G-code is generated.</p>
         </div>
 
@@ -246,8 +287,15 @@
       </section>
 
       <section id="tab-preview" class="tab hidden">
-        <div class="card">
+        <div class="card hero-card" id="sim-card">
           <canvas id="sim" class="sim"></canvas>
+          <div class="view-tools" role="group" aria-label="Preview views">
+            <button id="view-reset" type="button">Reset view</button>
+            <button id="view-top" type="button">Top</button>
+            <button id="view-front" type="button">Front</button>
+            <button id="view-iso" type="button">Iso</button>
+          </div>
+          <p class="note">One finger orbits. Two fingers pinch to zoom and drag to pan. Zoom and pan stay inside the work area. The orange sector is reachable at the current Z. The shaded ring is outside the arm.</p>
           <div class="row">
             <button id="play" type="button">Play</button>
             <button id="pause-preview" type="button">Pause</button>
@@ -260,11 +308,11 @@
 
       <section id="tab-run" class="tab hidden">
         <div id="drop" class="card drop">
-          <h2>3. Frame, then burn</h2>
+          <h2>Frame, then burn</h2>
           <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
           <p id="run-meta" class="note">Drop a G-code file here.</p>
           <pre id="preview-code" class="code"></pre>
-          <p class="note">G28 is blocked. The arm has no limit switches.</p>
+          <p class="note">G28 is blocked. The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for motion with M400 after moves</label>
           <label class="check"><input id="need-reference" type="checkbox" checked /> Re-reference before each job</label>
           <div class="progress"><div id="bar"></div></div>
@@ -336,6 +384,7 @@
             <button id="motors-off" type="button">Motors off</button>
             <button id="motors-on" type="button">Motors on</button>
           </div>
+          <p id="jog-status" class="note">Jog reply appears here.</p>
         </div>
         <div class="card">
           <h2>Laser</h2>
@@ -358,15 +407,53 @@
           <pre id="check-out" class="code"></pre>
         </div>
       </section>
+
+      <section id="tab-settings" class="tab hidden">
+        <div class="card">
+          <h2>Settings</h2>
+          <button id="theme-toggle" type="button">Use light theme</button>
+          <p class="note">Dark is the default. The orange accent marks the laser and the reachable sector.</p>
+          <h2>Work area</h2>
+          <p class="note">The preview draws the official reachable sector, not a full circle. HUENIT LAB 1.0.262 <code>checkXYZ</code> and firmware 2.1.0 reject a pose behind the arm when <code>(-Y) / radius &gt; 0.98</code>, which leaves about 337° of base sweep and a rear dead wedge of about 23°. Inner and outer radius depend on Z. At Z 0 the arm reaches about 123–377 mm in front of the base.</p>
+          <p class="note">Published figures differ: arm reach 390 mm without a module, laser working range 425 mm radius by 220°, and one review says the arm rotates up to 200°. Those brochure numbers are not the software check. The 0–270° limit in the SDK is the suction wrist, not the base.</p>
+        </div>
+      </section>
     </main>
 
     <nav class="flow" aria-label="Job flow">
-      <button type="button" data-flow="connect">Connect</button>
-      <button type="button" data-flow="design">Design</button>
-      <button type="button" data-flow="lineup">Line up</button>
-      <button type="button" data-flow="frame">Frame</button>
-      <button type="button" data-flow="burn">Burn</button>
+      <button type="button" data-flow="connect" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h4v3H7zm6 0h4v3h-4zM8 14h8v2H8z"/><path d="M4 4h16v16H4z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        Connect
+      </button>
+      <button type="button" data-flow="design">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l4-9 4 5 3-3 5 7H4z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        Design
+      </button>
+      <button type="button" data-flow="lineup">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2"/></svg>
+        Line up
+      </button>
+      <button type="button" data-flow="frame">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        Frame
+      </button>
+      <button type="button" data-flow="burn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2 4-2 5 0 9 3-2 5 1 4 4a6 6 0 1 1-10-1c1-3 4-4 6-12z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        Burn
+      </button>
+      <button type="button" id="more-toggle" aria-expanded="false" aria-controls="more-sheet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
+        More
+      </button>
     </nav>
+
+    <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="More">
+      <button type="button" data-tab="preview">Preview</button>
+      <button type="button" data-tab="jobs">Jobs</button>
+      <button type="button" data-tab="arm">Arm</button>
+      <button type="button" data-tab="checks">Checks</button>
+      <button type="button" data-tab="settings">Settings</button>
+    </div>
 
     <dialog id="confirm">
       <form method="dialog">

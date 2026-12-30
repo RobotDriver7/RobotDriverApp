@@ -3,6 +3,7 @@
 export const CAMERA_PING_COMMAND = "M118 P0 CAMPING 1";
 export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
 export const CAMERA_CHUNK_BYTES = 45;
+export const CAMERA_HEARTBEAT_STALE_MS = 8000;
 
 export interface CameraImageHeader {
   bytes: number;
@@ -26,6 +27,11 @@ export function cameraPayload(line: string): string {
   const text = line.trim();
   const relay = text.match(/^M118\s+(?:P\d+\s+)?(.+)$/i);
   return (relay?.[1] ?? text).trim();
+}
+
+export function isCameraHeartbeat(line: string): boolean {
+  const text = cameraPayload(line);
+  return /^(CAMREADY|CAMALIVE)\b/i.test(text);
 }
 
 export function ingestCameraLine(state: CameraAssembly, line: string): CameraAssembly {
@@ -100,6 +106,51 @@ export function finishCameraImage(state: CameraAssembly): Uint8Array {
     throw new Error("Camera snapshot checksum did not match.");
   }
   return data;
+}
+
+export type CameraPingKind = "pong" | "no-ack" | "no-pong" | "error";
+
+export interface CameraPingDiagnosis {
+  kind: CameraPingKind;
+  message: string;
+}
+
+/** Separate a silent arm from an arm that answered ok but the camera bridge did not. */
+export function classifyCameraPing(input: {
+  timedOut: boolean;
+  ack: boolean;
+  lines: readonly string[];
+  pong: string | null;
+  error?: string;
+}): CameraPingDiagnosis {
+  if (input.pong) {
+    return { kind: "pong", message: `Camera bridge answered CAMPONG ${input.pong}.` };
+  }
+  const reply = input.lines.map((line) => line.trim()).filter(Boolean).join(" | ");
+  if (input.timedOut && !input.ack && input.lines.length === 0) {
+    return {
+      kind: "no-ack",
+      message:
+        "The arm sent no reply to M118 P0 CAMPING. M118 may be unsupported, or the arm may be busy or held by another program.",
+    };
+  }
+  if (input.timedOut && !input.ack) {
+    return {
+      kind: "no-ack",
+      message: `The arm did not answer ok after M118 P0 CAMPING. Reply so far: ${reply || "none"}. M118 may be unsupported, or the arm may be busy.`,
+    };
+  }
+  if (input.error) {
+    return {
+      kind: "error",
+      message: `The arm rejected the camera ping: ${input.error}`,
+    };
+  }
+  return {
+    kind: "no-pong",
+    message:
+      "The arm answered ok, but the camera did not reply CAMPONG. Press the camera button to start the bridge. If the eye LEDs turn amber, the launcher failed. The bridge needs both /flash/bridge.py and /flash/main.py.",
+  };
 }
 
 export function cameraImageLines(jpeg: Uint8Array): string[] {

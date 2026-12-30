@@ -28,7 +28,11 @@ Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. Do not send `G28`: the arm has no
 
 The AI camera is mounted on the arm. The primary capture path is the arm link: move to the capture pose, ping the camera bridge with `M118 P0 CAMPING 1`, then `M118 P0 CAMSNAP 35 half`.
 
+Connect DC power to the arm before attaching the camera. The bridge needs both `/flash/bridge.py` and `/flash/main.py`. After every power-up, press the camera button so the launcher starts. Amber eye LEDs mean the launcher failed. The app watches for `CAMALIVE` and shows Camera bridge running when the heartbeat is present.
+
 Install the bridge once by plugging the camera into the computer. The camera cannot be programmed through the arm. If the bridge is missing, use the phone or webcam, then calibrate that view at the same capture pose.
+
+The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources. Jobs that leave that sector are blocked.
 
 A second serial connection to the camera’s own USB port is only under **Advanced**.
 

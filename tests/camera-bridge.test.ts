@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   cameraImageLines,
+  classifyCameraPing,
+  isCameraHeartbeat,
   emptyAssembly,
   finishCameraImage,
   ingestCameraLine,
@@ -43,5 +45,41 @@ describe("camera bridge", () => {
     expect(frame[0]).toBe(0xff);
     expect(frame[1]).toBe(0xd8);
     await session.detach();
+  });
+
+  it("reports ok without CAMPONG when the mock camera bridge is missing", async () => {
+    const port = new MockArmPort("missing");
+    const session = new GcodeSession();
+    await session.attach(port);
+    const state = emptyAssembly();
+    const stop = session.onLine((line) => ingestCameraLine(state, line));
+    const result = await session.command("M118 P0 CAMPING 1", 3000);
+    stop();
+    const diagnosis = classifyCameraPing({
+      timedOut: false,
+      ack: result.ok,
+      lines: result.lines,
+      pong: state.pong,
+    });
+    expect(diagnosis.kind).toBe("no-pong");
+    await session.detach();
+  });
+
+  it("separates a silent arm from an arm that answered without CAMPONG", () => {
+    const silent = classifyCameraPing({ timedOut: true, ack: false, lines: [], pong: null });
+    expect(silent.kind).toBe("no-ack");
+    expect(silent.message).toMatch(/no reply|busy|unsupported/i);
+    const missing = classifyCameraPing({ timedOut: false, ack: true, lines: ["ok"], pong: null });
+    expect(missing.kind).toBe("no-pong");
+    expect(missing.message).toMatch(/bridge/i);
+    const ready = classifyCameraPing({ timedOut: false, ack: true, lines: ["CAMPONG 1", "ok"], pong: "1" });
+    expect(ready.kind).toBe("pong");
+  });
+
+  it("recognizes CAMREADY and CAMALIVE heartbeats, including M118 relay lines", () => {
+    expect(isCameraHeartbeat("CAMREADY")).toBe(true);
+    expect(isCameraHeartbeat("CAMALIVE 4")).toBe(true);
+    expect(isCameraHeartbeat("M118 P0 CAMALIVE 2")).toBe(true);
+    expect(isCameraHeartbeat("ok")).toBe(false);
   });
 });

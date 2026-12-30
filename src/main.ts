@@ -1,13 +1,17 @@
 import { BluetoothSerialPort, bluetoothSupported, rememberedBleDevice, scanBluetoothDevice } from "./lib/bluetooth";
 import { applyHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
 import {
+  CAMERA_HEARTBEAT_STALE_MS,
   CAMERA_PING_COMMAND,
   CAMERA_SNAP_COMMAND,
+  classifyCameraPing,
   emptyAssembly,
   finishCameraImage,
   ingestCameraLine,
+  isCameraHeartbeat,
 } from "./lib/camera-bridge";
-import { installCameraBridge } from "./lib/camera-install";
+import { envelopeMessage, firstUnreachable, poseReachable } from "./lib/envelope";
+import { installCameraBridge, restoreCameraBridge } from "./lib/camera-install";
 import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
 import { fitDesignToCorners } from "./lib/corners";
@@ -43,6 +47,7 @@ import {
   CMD_MOTORS_ON,
   CMD_QUERY_MODULE,
   CMD_QUERY_POSE,
+  CMD_QUERY_POSE_ALT,
   CMD_QUICKSTOP,
   formatPose,
   homeCommands,
@@ -54,7 +59,7 @@ import {
 } from "./lib/protocol";
 import { rememberUsb, rememberedUsb } from "./lib/reconnect";
 import { applySkew, rewriteMotionWithSkew, type ReferenceMark, type SkewCalibration } from "./lib/reference";
-import { GcodeSession } from "./lib/session";
+import { CommandError, GcodeSession } from "./lib/session";
 import { detectWorkpieceShape, mapShape, type CenterMode, type ShapeDetection } from "./lib/shape";
 import { GcodeStreamer } from "./lib/streamer";
 import { testGridGcode, testGridSizeMm } from "./lib/test-grid";
@@ -62,7 +67,7 @@ import { pointAlong, simulatePath, type SimulatedPath } from "./lib/toolpath";
 import { traceOutline } from "./lib/trace";
 import { LaserWatchdog } from "./lib/watchdog";
 import { previouslyGrantedPorts, requestArmPort, serialSupported, WebSerialPort } from "./lib/web-serial";
-import { ArmScene } from "./sim/scene";
+import { ArmScene, type SceneView } from "./sim/scene";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -91,12 +96,15 @@ const session = new GcodeSession({
     currentPose = pose;
     $("pose").textContent = formatPose(pose);
     scene?.setPose(pose, laser.on, laser.power);
+    updatePill();
   },
   onClosed: (reason) => {
     watchdog.stop();
     laser = emptyLaser();
-    $("laser-state").textContent = "Laser off";
+    setLaserState("Laser off");
     $("disconnect").setAttribute("disabled", "true");
+    lastHeartbeat = 0;
+    $("camera-bridge-status").textContent = "Camera bridge: not heard yet. After every power-up, press the camera button.";
     setLink(reason ? `Disconnected: ${reason}. Laser should be off; reconnecting if this was a dropout.` : "Disconnected");
     if (!intentionalClose) void autoReconnect(reason);
   },
@@ -111,7 +119,7 @@ const streamer = new GcodeStreamer(session, (progress) => {
   $("progress-text").textContent = `${progress.message} · ${progress.sent}/${progress.total}`;
   if (progress.current) {
     laser = applyLaserCommand(laser, progress.current.command, currentScale());
-    $("laser-state").textContent = laser.on ? `Laser on · ${Math.round(laser.power * 100)}%` : "Laser off";
+    setLaserState(laser.on ? `Laser on · ${Math.round(laser.power * 100)}%` : "Laser off");
     watchdog.setLaser(laser.on);
     watchdog.kick();
   }
@@ -162,6 +170,8 @@ let intentionalClose = false;
 let lastLink: "usb" | "ble" | "mock" | null = null;
 let reconnecting = false;
 let blePort: BluetoothSerialPort | null = null;
+let lastHeartbeat = 0;
+let envelopeBlock = "";
 
 const view = $<HTMLCanvasElement>("view");
 const viewCtx = view.getContext("2d")!;
@@ -186,10 +196,72 @@ function logLine(text: string): void {
 
 function setLink(text: string): void {
   $("link-status").textContent = text;
+  updatePill();
+}
+
+function setLaserState(text: string): void {
+  $("laser-state").textContent = text;
+  updatePill();
+}
+
+function updatePill(): void {
+  const link = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
+  $("pill-link").textContent = session.isOpen ? link : "Offline";
+  $("pill-arm").textContent = session.isOpen ? `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}` : "Idle";
+  const laserText = $("laser-state").textContent || "Laser off";
+  $("pill-laser").textContent = laserText;
+  $("pill-laser").classList.toggle("hot", /laser on|guide beam/i.test(laserText));
 }
 
 function num(id: string): number {
   return Number($<HTMLInputElement>(id).value);
+}
+
+function axisValue(command: string, letter: string): number | null {
+  const match = command.match(new RegExp(`${letter}\\s*(-?\\d*\\.?\\d+)`, "i"));
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function syncSliderLabels(): void {
+  $("power-out").textContent = `${Math.round(num("power"))}%`;
+  $("feed-out").textContent = `${Math.round(num("feed"))} mm/min`;
+  $("margin-out").textContent = `${num("margin")} mm`;
+}
+
+function wireChrome(): void {
+  const saved = localStorage.getItem("huenit-theme");
+  const theme = saved === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  $("theme-toggle").textContent = theme === "dark" ? "Use light theme" : "Use dark theme";
+  scene?.applyTheme(theme === "dark");
+  $("theme-toggle").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("huenit-theme", next);
+    $("theme-toggle").textContent = next === "dark" ? "Use light theme" : "Use dark theme";
+    scene?.applyTheme(next === "dark");
+  });
+  for (const id of ["power", "feed", "margin"]) {
+    $(id).addEventListener("input", () => syncSliderLabels());
+  }
+  $("work-z").addEventListener("change", () => scene?.setEnvelopeZ(num("work-z") || 0));
+  const mode = $<HTMLSelectElement>("raster-mode");
+  const syncSeg = () => {
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
+      button.classList.toggle("active", button.dataset.value === mode.value);
+    }
+  };
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
+    button.addEventListener("click", () => {
+      mode.value = button.dataset.value ?? "outline";
+      syncSeg();
+    });
+  }
+  syncSeg();
+  syncSliderLabels();
+  updatePill();
 }
 
 function loadJson<T>(key: string): T | null {
@@ -243,14 +315,66 @@ async function confirmAction(text: string): Promise<boolean> {
   return value === "ok";
 }
 
-async function sendLines(lines: string[]): Promise<void> {
-  for (const line of lines) await session.command(line, timeoutForCommand(line));
+const INTERACTIVE_TIMEOUT_MS = 4000;
+
+function showBusyBanner(detail: string): void {
+  $("busy-banner").classList.remove("hidden");
+  $("busy-text").textContent = detail;
+}
+
+function hideBusyBanner(): void {
+  $("busy-banner").classList.add("hidden");
+}
+
+function replyText(lines: readonly string[] | undefined, fallback: string): string {
+  const text = (lines ?? []).map((line) => line.trim()).filter(Boolean).join(" | ");
+  return text || fallback;
+}
+
+async function sendLines(lines: string[], timeoutMs?: number): Promise<string[]> {
+  const replies: string[] = [];
+  for (const line of lines) {
+    try {
+      const result = await session.command(line, timeoutMs ?? timeoutForCommand(line));
+      replies.push(...result.lines);
+    } catch (error) {
+      const timedOut = error instanceof CommandError && /Timed out/i.test(error.message);
+      if (timedOut) {
+        showBusyBanner(
+          `No ok after ${line}. The arm may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.`,
+        );
+      }
+      throw error;
+    }
+  }
+  hideBusyBanner();
+  return replies;
+}
+
+async function testConnection(): Promise<void> {
+  if (!session.isOpen) {
+    $("test-status").textContent = "Connect the arm first.";
+    return;
+  }
+  $("test-status").textContent = "Testing M115 and M1008 A3…";
+  try {
+    const firmware = await session.command("M115", INTERACTIVE_TIMEOUT_MS);
+    const pose = await session.command(CMD_QUERY_POSE_ALT, INTERACTIVE_TIMEOUT_MS);
+    hideBusyBanner();
+    $("test-status").textContent = `M115: ${replyText(firmware.lines, "ok")} · M1008 A3: ${replyText(pose.lines, "ok")}`;
+  } catch (error) {
+    const lines = error instanceof CommandError ? error.lines : [];
+    showBusyBanner(
+      "The arm did not answer the connection test. It may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.",
+    );
+    $("test-status").textContent = `Test failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+  }
 }
 
 async function laserOff(reason: string): Promise<void> {
   watchdog.stop();
   laser = emptyLaser();
-  $("laser-state").textContent = "Laser off";
+  setLaserState("Laser off");
   if (!session.isOpen) return;
   try {
     for (const command of laserOffCommands()) await session.command(command, 5000);
@@ -268,12 +392,18 @@ async function connectPort(
   if ("open" in port) await port.open();
   await session.attach(port);
   lastLink = kind;
+  lastHeartbeat = 0;
   $("disconnect").removeAttribute("disabled");
   setLink(label);
   try {
-    const handshake = ["G21", "G90", "M115", CMD_QUERY_POSE];
-    if (kind === "ble" || kind === "usb") handshake.splice(2, 0, CMD_ENABLE_BLUETOOTH);
-    await sendLines(handshake);
+    if (kind === "ble" || kind === "usb") {
+      try {
+        await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
+      } catch (error) {
+        logLine(`! ${error instanceof Error ? error.message : "M1711 was not acknowledged"}`);
+      }
+    }
+    await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
   }
@@ -346,7 +476,9 @@ $("reconnect-usb").addEventListener("click", () => {
 });
 
 $("mock").addEventListener("click", () => {
-  void connectPort(new MockArmPort(), "Mock arm connected", "mock");
+  const camera = new URLSearchParams(location.search).get("mockCamera");
+  const mode = camera === "missing" || camera === "silent" ? camera : "bridge";
+  void connectPort(new MockArmPort(mode), "Mock arm connected", "mock");
 });
 
 $("bluetooth").addEventListener("click", () => {
@@ -422,7 +554,7 @@ async function emergencyStop(): Promise<void> {
   watchdog.stop();
   if (!session.isOpen) {
     laser = emptyLaser();
-    $("laser-state").textContent = "Laser off";
+    setLaserState("Laser off");
     return;
   }
   try {
@@ -436,7 +568,7 @@ async function emergencyStop(): Promise<void> {
     }
   }
   laser = emptyLaser();
-  $("laser-state").textContent = "Laser off";
+  setLaserState("Laser off");
 }
 
 $("estop").addEventListener("click", () => void emergencyStop());
@@ -605,6 +737,13 @@ $("run").addEventListener("click", () => {
       $("progress-text").textContent = "Load G-code first.";
       return;
     }
+    refreshEnvelope(simulatePath(commands, { x: 0, y: 180, z: 0 }, currentScale()).points);
+    if (envelopeBlock) {
+      $("progress-text").textContent = envelopeBlock;
+      showTab("preview");
+      setPreviewView("top");
+      return;
+    }
     if (fileContainsG28(commands)) {
       $("progress-text").textContent = "This file contains G28. G28 is blocked because the arm has no limit switches.";
       return;
@@ -644,6 +783,16 @@ $("manual").addEventListener("submit", (event) => {
   const input = $<HTMLInputElement>("manual-cmd");
   const command = rewriteLaserGcode(input.value.trim(), num("power") || 70);
   if (!command || !session.isOpen) return;
+  const next = {
+    x: axisValue(command, "X") ?? currentPose.x,
+    y: axisValue(command, "Y") ?? currentPose.y,
+    z: axisValue(command, "Z") ?? currentPose.z,
+  };
+  if (/^G0?0?\b|^G1\b/i.test(command) && !poseReachable(next)) {
+    logLine(`! ${envelopeMessage(next)}`);
+    input.value = "";
+    return;
+  }
   input.value = "";
   void session.command(command, timeoutForCommand(command)).catch((error: unknown) => {
     logLine(`! ${error instanceof Error ? error.message : "Command failed"}`);
@@ -656,10 +805,43 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     const axis = spec[0] as "X" | "Y" | "Z";
     const sign = spec[1] === "-" ? -1 : 1;
     const step = Number($<HTMLSelectElement>("step").value) * sign;
-    if (!session.isOpen) return;
-    void sendLines(jogCommands(axis, step)).catch((error: unknown) => {
-      logLine(`! ${error instanceof Error ? error.message : "Jog failed"}`);
-    });
+    if (!session.isOpen) {
+      $("jog-status").textContent = "Connect the arm before jogging.";
+      return;
+    }
+    const next = { ...currentPose, [axis.toLowerCase()]: currentPose[axis.toLowerCase() as "x" | "y" | "z"] + step };
+    if (!poseReachable(next)) {
+      $("jog-status").textContent = envelopeMessage(next);
+      return;
+    }
+    $("jog-status").textContent = `Sending jog ${axis}${sign > 0 ? "+" : "−"}…`;
+    void (async () => {
+      const replies: string[] = [];
+      for (const line of jogCommands(axis, step)) {
+        const timeout = /^M400\b/i.test(line) ? 20000 : INTERACTIVE_TIMEOUT_MS;
+        try {
+          const result = await session.command(line, timeout);
+          replies.push(...result.lines);
+        } catch (error) {
+          if (error instanceof CommandError && /Timed out/i.test(error.message)) {
+            showBusyBanner(
+              `No ok after ${line}. The arm may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.`,
+            );
+          }
+          throw error;
+        }
+      }
+      hideBusyBanner();
+      return replies;
+    })()
+      .then((lines) => {
+        $("jog-status").textContent = `Jog reply: ${replyText(lines, "ok")}`;
+      })
+      .catch((error: unknown) => {
+        const lines = error instanceof CommandError ? error.lines : [];
+        $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+        logLine(`! ${error instanceof Error ? error.message : "Jog failed"}`);
+      });
   });
 }
 
@@ -681,7 +863,7 @@ $("laser-on").addEventListener("click", () => {
     if (currentDialect() === "huenit") await session.command(LASER_ARM_COMMAND, 5000);
     await session.command(laserOnCommand(power, currentScale()), 5000);
     laser = { on: true, power, rawS: 0, mode: "constant", inlinePower: 0 };
-    $("laser-state").textContent = `Laser on · ${Math.round(power * 100)}%`;
+    setLaserState(`Laser on · ${Math.round(power * 100)}%`);
     watchdog.setLaser(true);
   })();
 });
@@ -697,51 +879,82 @@ $("laser-guide").addEventListener("click", () => {
       await session.command(laserOnCommand(0.05, currentScale()), 5000);
     }
     laser = { on: true, power: 0.05, rawS: 50, mode: "constant", inlinePower: 0 };
-    $("laser-state").textContent = "Guide beam on";
+    setLaserState("Guide beam on");
     watchdog.setLaser(true);
   })();
 });
 
-function showTab(name: string): void {
+function showTab(name: string, flow = ""): void {
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".tabs button")) {
+  const step = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : "");
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
+    button.classList.toggle("active", Boolean(step) && button.dataset.flow === step);
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
+  $("more-sheet").classList.add("hidden");
+  $("more-toggle").setAttribute("aria-expanded", "false");
   if (name === "preview") {
+    ensureScene();
     scene?.resize();
+    scene?.setEnvelopeZ(num("work-z") || 0);
     scene?.render();
   }
   if (name === "jobs") void renderJobs();
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-for (const button of document.querySelectorAll<HTMLButtonElement>(".tabs button")) {
+function setPreviewView(view: SceneView | "reset"): void {
+  ensureScene();
+  scene?.setView(view === "reset" ? "top" : view);
+  scene?.render();
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
   button.addEventListener("click", () => showTab(button.dataset.tab ?? "place"));
 }
+
+$("more-toggle").addEventListener("click", () => {
+  const sheet = $("more-sheet");
+  const open = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !open);
+  $("more-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+});
 
 for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
   button.addEventListener("click", () => {
     const step = button.dataset.flow;
+    if (!step) return;
     if (step === "connect") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      showTab("connect");
       return;
     }
     if (step === "design" || step === "lineup") {
-      showTab("place");
-      const target = step === "design" ? document.querySelector("#tab-place .card") : $("lineup").closest(".card");
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      showTab("place", step);
+      if (step === "lineup") setPreviewView("top");
+      const target = step === "design" ? $("design-card") : $("lineup-card");
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     if (step === "frame") {
+      showTab("preview", "frame");
+      setPreviewView("top");
       $("frame").click();
       return;
     }
     if (step === "burn") {
-      showTab("run");
+      showTab("run", "burn");
       $("run").click();
     }
   });
 }
+
+$("view-reset").addEventListener("click", () => setPreviewView("reset"));
+$("view-top").addEventListener("click", () => setPreviewView("top"));
+$("view-front").addEventListener("click", () => setPreviewView("front"));
+$("view-iso").addEventListener("click", () => setPreviewView("iso"));
 
 function refreshPreview(): void {
   path = simulatePath(commands, { x: 0, y: 180, z: 0 }, currentScale());
@@ -753,6 +966,7 @@ function refreshPreview(): void {
   $("preview-status").textContent = path.segments.length
     ? `${path.segments.length} moves, ${burns} burned, ${passes} pass${passes === 1 ? "" : "es"}. Travel is blue-gray. Burned path follows laser power.`
     : "No motion in this file.";
+  refreshEnvelope(path.points);
 }
 
 function ensureScene(): void {
@@ -945,12 +1159,51 @@ async function showJpeg(frame: Uint8Array): Promise<void> {
   drawView();
 }
 
+function showCameraNext(reason: string): void {
+  $("camera-next").classList.remove("hidden");
+  $("camera-next-reason").textContent = reason;
+}
+
+function hideCameraNext(): void {
+  $("camera-next").classList.add("hidden");
+}
+
+async function waitForPong(state: ReturnType<typeof emptyAssembly>, timeoutMs: number): Promise<void> {
+  const started = Date.now();
+  while (!state.pong && Date.now() - started < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+}
+
 async function snapArmCamera(): Promise<Uint8Array> {
   const state = emptyAssembly();
   const stop = session.onLine((line) => ingestCameraLine(state, line));
   try {
-    await session.command(CAMERA_PING_COMMAND, 8000);
-    if (!state.pong) throw new Error("Camera did not answer CAMPING. Install the bridge, remount the camera, and press its button.");
+    let ack = false;
+    let timedOut = false;
+    let lines: string[] = [];
+    let pingError = "";
+    try {
+      const result = await session.command(CAMERA_PING_COMMAND, INTERACTIVE_TIMEOUT_MS);
+      ack = result.ok;
+      lines = result.lines;
+    } catch (error) {
+      timedOut = error instanceof CommandError && /Timed out/i.test(error.message);
+      lines = error instanceof CommandError ? error.lines : [];
+      pingError = error instanceof Error ? error.message : "Camera ping failed";
+      if (!timedOut) {
+        const diagnosis = classifyCameraPing({ timedOut, ack, lines, pong: state.pong, error: pingError });
+        throw new Error(diagnosis.message);
+      }
+    }
+    await waitForPong(state, 1500);
+    const diagnosis = classifyCameraPing({ timedOut, ack, lines, pong: state.pong, error: pingError || undefined });
+    if (diagnosis.kind !== "pong") {
+      if (diagnosis.kind === "no-ack") {
+        showBusyBanner(diagnosis.message);
+      }
+      throw new Error(diagnosis.message);
+    }
     const finished = new Promise<void>((resolve, reject) => {
       const started = Date.now();
       const timer = window.setInterval(() => {
@@ -982,37 +1235,43 @@ $("snap-arm").addEventListener("click", () => {
       return;
     }
     $("camera-status").textContent = "Pinging the camera bridge…";
+    hideCameraNext();
     try {
       const frame = await snapArmCamera();
       await showJpeg(frame);
       $("camera-status").textContent = "Frame received through the arm link. Line up the workpiece next.";
     } catch (error) {
-      $("camera-status").textContent =
-        error instanceof Error
-          ? `${error.message} Use the phone or webcam if the bridge is not installed.`
-          : "Camera snapshot failed. Use the phone or webcam.";
+      const message = error instanceof Error ? error.message : "Camera snapshot failed.";
+      $("camera-status").textContent = message;
+      showCameraNext(message);
     }
   })();
 });
 
+async function startPhoneCamera(): Promise<void> {
+  webcamStream?.getTracks().forEach((track) => track.stop());
+  webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+  const video = $<HTMLVideoElement>("video");
+  video.srcObject = webcamStream;
+  await video.play();
+  view.width = video.videoWidth || 640;
+  view.height = video.videoHeight || 480;
+  viewCtx.drawImage(video, 0, 0, view.width, view.height);
+  viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
+  $("camera-status").textContent = "Phone or webcam view. Calibrate this view at the capture pose before mapping to the arm.";
+  drawView();
+}
+
 $("webcam").addEventListener("click", () => {
-  void (async () => {
-    try {
-      webcamStream?.getTracks().forEach((track) => track.stop());
-      webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-      const video = $<HTMLVideoElement>("video");
-      video.srcObject = webcamStream;
-      await video.play();
-      view.width = video.videoWidth || 640;
-      view.height = video.videoHeight || 480;
-      viewCtx.drawImage(video, 0, 0, view.width, view.height);
-      viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
-      $("camera-status").textContent = "Phone or webcam view. Calibrate this view at the capture pose before mapping to the arm.";
-      drawView();
-    } catch (error) {
-      $("camera-status").textContent = error instanceof Error ? error.message : "Camera permission failed";
-    }
-  })();
+  void startPhoneCamera().catch((error: unknown) => {
+    $("camera-status").textContent = error instanceof Error ? error.message : "Camera permission failed";
+  });
+});
+
+$("use-phone-camera").addEventListener("click", () => {
+  void startPhoneCamera().catch((error: unknown) => {
+    $("camera-status").textContent = error instanceof Error ? error.message : "Camera permission failed";
+  });
 });
 
 $("cam-serial").addEventListener("click", () => {
@@ -1039,13 +1298,29 @@ $("cam-serial").addEventListener("click", () => {
   })();
 });
 
-$("install-bridge").addEventListener("click", () => {
-  void installCameraBridge((text) => {
-    $("camera-status").textContent = text;
-  }).catch((error: unknown) => {
-    $("camera-status").textContent = error instanceof Error ? error.message : "Camera bridge install failed";
+function setInstallStatus(text: string): void {
+  $("camera-status").textContent = text;
+  $("install-status").textContent = text;
+}
+
+function runInstall(): void {
+  void installCameraBridge(setInstallStatus).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Camera bridge install failed");
   });
-});
+}
+
+function runRestore(): void {
+  void restoreCameraBridge(setInstallStatus).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
+  });
+}
+
+$("install-bridge").addEventListener("click", () => runInstall());
+$("install-bridge-card").addEventListener("click", () => runInstall());
+$("restore-bridge").addEventListener("click", () => runRestore());
+$("restore-bridge-advanced").addEventListener("click", () => runRestore());
+$("test-connection").addEventListener("click", () => void testConnection());
+$("test-connection-main").addEventListener("click", () => void testConnection());
 
 $("detect").addEventListener("click", () => {
   if (!viewImage) {
@@ -1106,6 +1381,12 @@ $("lineup").addEventListener("click", () => {
 });
 
 $("accept-lineup").addEventListener("click", () => {
+  const blocked = placementOutside();
+  if (blocked) {
+    $("shape-status").textContent = blocked;
+    $("envelope-status").textContent = blocked;
+    return;
+  }
   $("shape-status").textContent = "Lineup accepted. Frame the job before burning.";
 });
 
@@ -1191,6 +1472,8 @@ function applyPreset(preset: MaterialPreset): void {
   $<HTMLInputElement>("work-z").value = String(preset.focusZ ?? 0);
   $<HTMLInputElement>("z-step").value = String(preset.zStepMm ?? 0);
   $("preset-note").textContent = `${preset.builtin ? "Starting point. " : "Saved preset. "}${preset.notes}`;
+  syncSliderLabels();
+  scene?.setEnvelopeZ(num("work-z") || 0);
   updateFocusNote();
 }
 
@@ -1286,8 +1569,35 @@ $("scale").addEventListener("change", () => {
   setLaserDialect(currentDialect(), currentScale());
 });
 
+function refreshEnvelope(points: readonly Pose[]): void {
+  scene?.setEnvelopeZ(num("work-z") || 0);
+  const hit = firstUnreachable(points);
+  if (hit) {
+    envelopeBlock = envelopeMessage(hit);
+    $("envelope-status").textContent = envelopeBlock;
+    return;
+  }
+  envelopeBlock = "";
+  $("envelope-status").textContent = points.length
+    ? "This path stays inside the reachable sector."
+    : "Reachable sector follows the official HUENIT workspace check. Jobs outside it are blocked.";
+}
+
+function placementOutside(): string {
+  const z = num("work-z") || 0;
+  const corners = placementCorners(placementFromInputs()).map((corner) => ({ x: corner.x, y: corner.y, z }));
+  const hit = firstUnreachable(corners);
+  return hit ? envelopeMessage(hit) : "";
+}
+
 function generateDesign(): void {
   setLaserDialect(currentDialect(), currentScale());
+  const blocked = placementOutside();
+  if (blocked) {
+    $("envelope-status").textContent = blocked;
+    $("file-meta").textContent = blocked;
+    return;
+  }
   const place = placementFromInputs();
   const power = num("power") / 100;
   const feed = num("feed");
@@ -1378,9 +1688,15 @@ $("grid-generate").addEventListener("click", () => {
   };
   const size = testGridSizeMm(options);
   writePlacement({ ...place, widthMm: size.width, heightMm: size.height });
+  const blocked = placementOutside();
+  if (blocked) {
+    $("envelope-status").textContent = blocked;
+    return;
+  }
   sourceKind = "gcode";
   loadGcode(testGridGcode({ ...options, placement: placementFromInputs() }), "laser-test-grid.gcode");
   showTab("preview");
+  setPreviewView("top");
 });
 
 $("frame").addEventListener("click", () => {
@@ -1392,6 +1708,12 @@ $("frame").addEventListener("click", () => {
       if (!ok) return;
     }
     const corners = placementCorners(placementFromInputs()).map((corner) => applySkew(corner, skew));
+    const outside = firstUnreachable(corners.map((corner) => ({ x: corner.x, y: corner.y, z: num("work-z") })));
+    if (outside) {
+      $("envelope-status").textContent = envelopeMessage(outside);
+      $("progress-text").textContent = envelopeMessage(outside);
+      return;
+    }
     const text = frameGcode(corners, {
       z: num("work-z"),
       feed: 1800,
@@ -1612,6 +1934,18 @@ setLaserDialect("huenit", "s1000");
 refreshReferenceStatus();
 ensureScene();
 drawSample();
+wireChrome();
+session.onLine((line) => {
+  if (!isCameraHeartbeat(line)) return;
+  lastHeartbeat = Date.now();
+  $("camera-bridge-status").textContent = "Camera bridge running";
+});
+window.setInterval(() => {
+  if (!session.isOpen) return;
+  if (lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS) return;
+  $("camera-bridge-status").textContent =
+    "Camera bridge not running. Press the camera button. Amber eye LEDs mean the launcher failed.";
+}, 1000);
 void ensureFilledFonts().catch(() => undefined);
 
 if ("serviceWorker" in navigator) {
