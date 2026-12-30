@@ -1,4 +1,14 @@
-import { BluetoothSerialPort, bluetoothSupported, rememberedBleDevice, scanBluetoothDevice } from "./lib/bluetooth";
+import {
+  BLUETOOTH_DISCONNECTED_HINT,
+  BluetoothSerialPort,
+  NO_REPLY_HINT,
+  bleDiagnosticLog,
+  bluetoothSupported,
+  classifyArmFailure,
+  onBleDiagnostics,
+  rememberedBleDevice,
+  scanBluetoothDevice,
+} from "./lib/bluetooth";
 import { applyHomography, composeHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
 import { clipLaserGcode } from "./lib/clip";
 import { judgeM122, judgeM914, stallIndicated } from "./lib/drivers";
@@ -133,13 +143,22 @@ const session = new GcodeSession({
     updatePill();
   },
   onClosed: (reason) => {
+    haltMotion("link closed");
     watchdog.stop();
     laser = emptyLaser();
-    setLaserState("Laser off");
+    const bleDrop = lastLink === "ble" || /bluetooth|gatt/i.test(reason ?? "");
+    setLaserState(bleDrop ? "Laser unknown" : "Laser off");
     $("disconnect").setAttribute("disabled", "true");
     lastHeartbeat = 0;
+    linkPhase = "disconnected";
     $("camera-bridge-status").textContent = "Camera bridge: not heard yet. After every power-up, press the camera button.";
-    setLink(reason ? `Disconnected: ${reason}. Laser should be off; reconnecting if this was a dropout.` : "Disconnected");
+    if (bleDrop) {
+      setLink(BLUETOOTH_DISCONNECTED_HINT);
+      showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
+    } else {
+      setLink(reason ? `Disconnected: ${reason}. Laser should be off; reconnecting if this was a dropout.` : "Disconnected");
+    }
+    updateStopButton();
     if (!intentionalClose) void autoReconnect(reason);
   },
 });
@@ -157,6 +176,7 @@ const streamer = new GcodeStreamer(session, (progress) => {
     watchdog.setLaser(laser.on);
     watchdog.kick();
   }
+  updateStopButton();
   if (jobSeconds > 0 && progress.total > 0) {
     const left = jobSeconds * (1 - progress.sent / progress.total);
     $("time-left").textContent = progress.status === "running" || progress.status === "paused"
@@ -204,6 +224,8 @@ let intentionalClose = false;
 let lastLink: "usb" | "ble" | "mock" | null = null;
 let reconnecting = false;
 let blePort: BluetoothSerialPort | null = null;
+let linkPhase: "offline" | "connected" | "reconnecting" | "disconnected" = "offline";
+let motionBusy = false;
 let lastHeartbeat = 0;
 let envelopeBlock = "";
 let matDetection: MatDetection | null = null;
@@ -253,15 +275,44 @@ function setLink(text: string): void {
 function setLaserState(text: string): void {
   $("laser-state").textContent = text;
   updatePill();
+  updateStopButton();
 }
 
 function updatePill(): void {
   const link = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
-  $("pill-link").textContent = session.isOpen ? link : "Offline";
-  $("pill-arm").textContent = session.isOpen ? `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}` : "Idle";
+  if (linkPhase === "reconnecting") {
+    $("pill-link").textContent = "Reconnecting";
+    $("pill-arm").textContent = "—";
+    $("pill-laser").textContent = "Laser unknown";
+    $("pill-laser").classList.remove("hot");
+    return;
+  }
+  if (!session.isOpen || linkPhase === "disconnected") {
+    $("pill-link").textContent = linkPhase === "disconnected" ? "Disconnected" : "Offline";
+    $("pill-arm").textContent = "Idle";
+    $("pill-laser").textContent = linkPhase === "disconnected" && lastLink === "ble" ? "Laser unknown" : "Laser off";
+    $("pill-laser").classList.remove("hot");
+    return;
+  }
+  $("pill-link").textContent = link;
+  $("pill-arm").textContent = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}`;
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
-  $("pill-laser").classList.toggle("hot", /laser on|guide beam/i.test(laserText));
+  $("pill-laser").classList.toggle("hot", /laser on|guide beam|pointer on/i.test(laserText));
+}
+
+function updateStopButton(): void {
+  const status = streamer.currentStatus;
+  const streaming = status === "running" || status === "paused" || status === "stopping";
+  const show = streaming || motionBusy || laser.on;
+  $("estop").classList.toggle("hidden", !show);
+}
+
+function haltMotion(reason: string): void {
+  streamer.stop();
+  session.abortWait(reason);
+  motionBusy = false;
+  updateStopButton();
 }
 
 function num(id: string): number {
@@ -372,9 +423,27 @@ async function confirmAction(text: string): Promise<boolean> {
 
 const INTERACTIVE_TIMEOUT_MS = 4000;
 
-function showBusyBanner(detail: string): void {
+function showBusyBanner(detail: string, hint = ""): void {
   $("busy-banner").classList.remove("hidden");
   $("busy-text").textContent = detail;
+  $("busy-hint").textContent = hint;
+}
+
+function showArmFailure(error: unknown, fallback: string): void {
+  const message = error instanceof Error ? error.message : fallback;
+  const kind = classifyArmFailure(message);
+  if (kind === "bluetooth-disconnected" || lastLink === "ble" && /disconnect|gatt/i.test(message)) {
+    linkPhase = session.isOpen ? "reconnecting" : "disconnected";
+    setLaserState("Laser unknown");
+    showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
+    updatePill();
+    return;
+  }
+  if (kind === "no-reply") {
+    showBusyBanner("No reply from the arm.", NO_REPLY_HINT);
+    return;
+  }
+  showBusyBanner(message, "");
 }
 
 function hideBusyBanner(): void {
@@ -388,27 +457,35 @@ function replyText(lines: readonly string[] | undefined, fallback: string): stri
 
 async function sendLines(lines: string[], timeoutMs?: number): Promise<string[]> {
   const replies: string[] = [];
-  for (const line of lines) {
-    try {
-      const result = await session.command(line, timeoutMs ?? timeoutForCommand(line));
-      replies.push(...result.lines);
-    } catch (error) {
-      const timedOut = error instanceof CommandError && /Timed out/i.test(error.message);
-      if (timedOut) {
-        showBusyBanner(
-          `No ok after ${line}. The arm may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.`,
-        );
+  const moving = lines.some((line) => /^G0\b|^G1\b|^M400\b/i.test(line.trim()));
+  if (moving) {
+    motionBusy = true;
+    updateStopButton();
+  }
+  try {
+    for (const line of lines) {
+      try {
+        const result = await session.command(line, timeoutMs ?? timeoutForCommand(line));
+        replies.push(...result.lines);
+      } catch (error) {
+        showArmFailure(error, `No ok after ${line}`);
+        throw error;
       }
-      throw error;
+    }
+    hideBusyBanner();
+    return replies;
+  } finally {
+    if (moving) {
+      motionBusy = false;
+      updateStopButton();
     }
   }
-  hideBusyBanner();
-  return replies;
 }
 
 async function testConnection(): Promise<void> {
   if (!session.isOpen) {
-    $("test-status").textContent = "Connect the arm first.";
+    $("test-status").textContent = lastLink === "ble" ? BLUETOOTH_DISCONNECTED_HINT : "Connect the arm first.";
+    if (lastLink === "ble") showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
     return;
   }
   $("test-status").textContent = "Testing M115 and M1008 A3…";
@@ -419,17 +496,16 @@ async function testConnection(): Promise<void> {
     $("test-status").textContent = `M115: ${replyText(firmware.lines, "ok")} · M1008 A3: ${replyText(pose.lines, "ok")}`;
   } catch (error) {
     const lines = error instanceof CommandError ? error.lines : [];
-    showBusyBanner(
-      "The arm did not answer the connection test. It may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.",
-    );
-    $("test-status").textContent = `Test failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
+    const message = error instanceof Error ? error.message : "no reply";
+    showArmFailure(error, "no reply");
+    $("test-status").textContent = `Test failed: ${message}. Raw reply: ${replyText(lines, "none")}`;
   }
 }
 
 async function laserOff(reason: string): Promise<void> {
   watchdog.stop();
   laser = emptyLaser();
-  setLaserState("Laser off");
+  setLaserState(session.isOpen ? "Laser off" : lastLink === "ble" ? "Laser unknown" : "Laser off");
   if (!session.isOpen) return;
   try {
     for (const command of laserOffCommands()) await session.command(command, 5000);
@@ -447,9 +523,11 @@ async function connectPort(
   if ("open" in port) await port.open();
   await session.attach(port);
   lastLink = kind;
+  linkPhase = "connected";
   lastHeartbeat = 0;
   $("disconnect").removeAttribute("disabled");
   setLink(label);
+  hideBusyBanner();
   try {
     if (kind === "ble" || kind === "usb") {
       try {
@@ -461,21 +539,73 @@ async function connectPort(
     await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
+    showArmFailure(error, "Handshake failed");
   }
+}
+
+function bindBlePort(port: BluetoothSerialPort): void {
+  blePort = port;
+  port.onLinkState((state, reason) => {
+    refreshBleDiagnostics();
+    if (state === "reconnecting") {
+      linkPhase = "reconnecting";
+      haltMotion(reason || "Bluetooth disconnected");
+      setLaserState("Laser unknown");
+      setLink("Bluetooth reconnecting…");
+      showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
+      updatePill();
+      return;
+    }
+    if (state === "disconnected") {
+      linkPhase = "disconnected";
+      setLaserState("Laser unknown");
+      setLink(BLUETOOTH_DISCONNECTED_HINT);
+      updatePill();
+      return;
+    }
+    if (state === "connected" && session.isOpen) {
+      linkPhase = "connected";
+      setLink(`Bluetooth: ${rememberedBleDevice()?.name || "HUENIT"}`);
+      hideBusyBanner();
+      updatePill();
+    }
+  });
+  port.onReconnected(() => {
+    void (async () => {
+      if (!session.isOpen) return;
+      try {
+        await session.command(CMD_ENABLE_BLUETOOTH, INTERACTIVE_TIMEOUT_MS);
+      } catch (error) {
+        logLine(`! ${error instanceof Error ? error.message : "M1711 was not acknowledged"}`);
+      }
+      await laserOff("bluetooth reconnect");
+    })();
+  });
+}
+
+function refreshBleDiagnostics(): void {
+  const box = document.getElementById("ble-diag-out");
+  if (!box) return;
+  const scan = blePort?.scan?.length
+    ? blePort.scan.map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`).join("\n")
+    : "No services listed yet. Connect Bluetooth or scan.";
+  box.textContent = `${scan}\n\n${bleDiagnosticLog() || "No Bluetooth events yet."}`;
 }
 
 async function autoReconnect(reason?: string): Promise<void> {
   if (reconnecting || intentionalClose || lastLink === "mock" || !lastLink) return;
   reconnecting = true;
+  linkPhase = "reconnecting";
+  updatePill();
   for (let attempt = 1; attempt <= 3; attempt++) {
     setLink(`Link dropped${reason ? `: ${reason}` : ""}. Reconnecting (${attempt}/3)…`);
     await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
     try {
       if (lastLink === "ble") {
         const port = new BluetoothSerialPort();
+        bindBlePort(port);
         const name = await port.reconnectRemembered();
         if (!name) continue;
-        blePort = port;
         await connectPort(port, `Bluetooth reconnected: ${name}`, "ble");
         await laserOff("reconnect");
         reconnecting = false;
@@ -496,7 +626,14 @@ async function autoReconnect(reason?: string): Promise<void> {
     }
   }
   reconnecting = false;
-  setLink("Disconnected. Laser off could not be confirmed after the dropout. Reconnect and check the arm.");
+  linkPhase = "disconnected";
+  setLaserState(lastLink === "ble" ? "Laser unknown" : "Laser off");
+  setLink(
+    lastLink === "ble"
+      ? BLUETOOTH_DISCONNECTED_HINT
+      : "Disconnected. Laser off could not be confirmed after the dropout. Reconnect and check the arm.",
+  );
+  updatePill();
 }
 
 $("connect").addEventListener("click", () => {
@@ -544,8 +681,8 @@ $("bluetooth").addEventListener("click", () => {
     }
     try {
       const port = new BluetoothSerialPort();
+      bindBlePort(port);
       const name = await port.connect();
-      blePort = port;
       await connectPort(port, `Bluetooth: ${name}`, "ble");
     } catch (error) {
       setLink(error instanceof Error ? error.message : "Bluetooth connection failed");
@@ -561,6 +698,7 @@ $("reconnect-ble").addEventListener("click", () => {
     }
     try {
       const port = new BluetoothSerialPort();
+      bindBlePort(port);
       const name = await port.reconnectRemembered();
       if (!name) {
         const remembered = rememberedBleDevice();
@@ -571,7 +709,6 @@ $("reconnect-ble").addEventListener("click", () => {
         );
         return;
       }
-      blePort = port;
       await connectPort(port, `Bluetooth: ${name}`, "ble");
     } catch (error) {
       setLink(error instanceof Error ? error.message : "Bluetooth reconnect failed");
@@ -579,18 +716,44 @@ $("reconnect-ble").addEventListener("click", () => {
   })();
 });
 
-$("ble-scan").addEventListener("click", () => {
+async function runBleScan(targetId: "ble-scan-out" | "ble-diag-out"): Promise<void> {
+  try {
+    const result = await scanBluetoothDevice();
+    const text = `${result.name}\n${result.rows
+      .map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`)
+      .join("\n")}`;
+    $(targetId).textContent = text;
+    refreshBleDiagnostics();
+  } catch (error) {
+    $(targetId).textContent = error instanceof Error ? error.message : "Bluetooth scan failed";
+  }
+}
+
+$("ble-scan").addEventListener("click", () => void runBleScan("ble-scan-out"));
+$("ble-scan-tools").addEventListener("click", () => void runBleScan("ble-diag-out"));
+$("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
+$("ble-diag-copy").addEventListener("click", () => {
   void (async () => {
+    refreshBleDiagnostics();
+    const text = $("ble-diag-out").textContent || bleDiagnosticLog();
     try {
-      const result = await scanBluetoothDevice();
-      $("ble-scan-out").textContent = `${result.name}\n${result.rows
-        .map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`)
-        .join("\n")}`;
-    } catch (error) {
-      $("ble-scan-out").textContent = error instanceof Error ? error.message : "Bluetooth scan failed";
+      await navigator.clipboard.writeText(text);
+      $("ble-diag-copy").textContent = "Copied";
+      window.setTimeout(() => {
+        $("ble-diag-copy").textContent = "Copy log";
+      }, 1200);
+    } catch {
+      $("ble-diag-out").textContent = `${text}\n\nCopy failed. Select the log and copy it manually.`;
     }
   })();
 });
+$("banner-dismiss").addEventListener("click", () => hideBusyBanner());
+$("banner-reconnect").addEventListener("click", () => {
+  hideBusyBanner();
+  if (lastLink === "usb") $("reconnect-usb").click();
+  else $("reconnect-ble").click();
+});
+onBleDiagnostics(() => refreshBleDiagnostics());
 
 $("disconnect").addEventListener("click", () => {
   void (async () => {
@@ -598,8 +761,11 @@ $("disconnect").addEventListener("click", () => {
     streamer.stop();
     await laserOff("disconnect");
     await session.detach();
+    linkPhase = "offline";
     setLink("Not connected");
     $("disconnect").setAttribute("disabled", "true");
+    updatePill();
+    updateStopButton();
   })();
 });
 
@@ -826,6 +992,8 @@ $("run").addEventListener("click", () => {
     const runCommands = runnableCommands();
     jobStartedAt = Date.now();
     jobSeconds = estimateJobSeconds(runCommands).seconds;
+    motionBusy = true;
+    updateStopButton();
     try {
       await streamer.run(runCommands, {
         waitForMotion: $<HTMLInputElement>("wait-motion").checked,
@@ -833,7 +1001,9 @@ $("run").addEventListener("click", () => {
     } catch (error) {
       $("progress-text").textContent = error instanceof Error ? error.message : "Stream failed";
     } finally {
+      motionBusy = false;
       await laserOff("job end");
+      updateStopButton();
       $("time-left").textContent = jobStartedAt ? `Last job ran in ${formatDuration((Date.now() - jobStartedAt) / 1000)}` : "";
     }
   })();
@@ -879,6 +1049,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
       return;
     }
     $("jog-status").textContent = `Sending jog ${axis}${sign > 0 ? "+" : "−"}…`;
+    motionBusy = true;
+    updateStopButton();
     void (async () => {
       const replies: string[] = [];
       for (const line of jogCommands(axis, step)) {
@@ -887,11 +1059,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
           const result = await session.command(line, timeout);
           replies.push(...result.lines);
         } catch (error) {
-          if (error instanceof CommandError && /Timed out/i.test(error.message)) {
-            showBusyBanner(
-              `No ok after ${line}. The arm may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.`,
-            );
-          }
+          showArmFailure(error, `No ok after ${line}`);
           throw error;
         }
       }
@@ -905,6 +1073,10 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
         const lines = error instanceof CommandError ? error.lines : [];
         $("jog-status").textContent = `Jog failed: ${error instanceof Error ? error.message : "no reply"}. Raw reply: ${replyText(lines, "none")}`;
         logLine(`! ${error instanceof Error ? error.message : "Jog failed"}`);
+      })
+      .finally(() => {
+        motionBusy = false;
+        updateStopButton();
       });
   });
 }
@@ -967,6 +1139,7 @@ function showTab(name: string, flow = ""): void {
     scene?.render();
   }
   if (name === "jobs") void renderJobs();
+  if (name === "tools") refreshBleDiagnostics();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1937,10 +2110,14 @@ $("frame").addEventListener("click", () => {
       pointerS,
     });
     const parsed = parseGcode(text);
+    motionBusy = true;
+    updateStopButton();
     try {
       await streamer.run(parsed.commands, { waitForMotion: true });
     } finally {
+      motionBusy = false;
       await laserOff("frame");
+      updateStopButton();
     }
   })();
 });
@@ -2740,10 +2917,14 @@ async function frameThenBurn(): Promise<void> {
   if (!(await confirmPointer())) return;
   const text = frameGcode(corners, { z: num("work-z"), feed: 1800, minimalPower: false, power: 0, scale: currentScale(), pointerS });
   $("progress-text").textContent = "Pointer frame…";
+  motionBusy = true;
+  updateStopButton();
   try {
     await streamer.run(parseGcode(text).commands, { waitForMotion: true });
   } finally {
+    motionBusy = false;
     await laserOff("pointer frame");
+    updateStopButton();
   }
   ($("run") as HTMLButtonElement).dataset.framed = "1";
   $("run").click();
@@ -2794,6 +2975,8 @@ async function saveDotSample(which: 1 | 2): Promise<void> {
 ensureScene();
 wireChrome();
 wireSimpleFlow();
+updateStopButton();
+refreshBleDiagnostics();
 session.onLine((line) => {
   if (!isCameraHeartbeat(line)) return;
   lastHeartbeat = Date.now();

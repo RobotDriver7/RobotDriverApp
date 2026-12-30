@@ -74,6 +74,6 @@ Not confirmed on a live arm in this environment:
 
 - That firmware 2.1.0 accepts `M1601` even though LAB sends it
 - Camera bridge snapshots on a real arm
-- Bluetooth streaming on a real arm
+- Bluetooth streaming on a real arm. If Android Chrome reports GATT disconnected, keep the phone close, close the HUENIT phone app, and use Tools → Bluetooth diagnostics → Copy log.
 - `M410` quick-stop and `M112` halt
 - Wi-Fi G-code control. Firmware can join a network, but no browser-reachable port was found.

@@ -1,3 +1,4 @@
+import { isBleDisconnectError } from "./bluetooth";
 import { decodeAscii, encodeAscii, type BytePort } from "./bytes";
 import { isG28Command } from "./gcode";
 import { JpegAssembler } from "./jpeg";
@@ -169,7 +170,9 @@ export class GcodeSession {
     try {
       await port.write(encodeAscii(`${command}\n`));
     } catch (error) {
-      this.rejectPending(error instanceof Error ? error : new CommandError("Serial write failed"));
+      const failure = error instanceof Error ? error : new CommandError("Serial write failed");
+      this.rejectPending(failure);
+      if (isBleDisconnectError(failure)) this.handleClose(failure.message);
     }
     return await reply;
   }

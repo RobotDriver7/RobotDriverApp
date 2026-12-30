@@ -78,12 +78,20 @@ Confirmed from HUENIT arm firmware 2.1.0 strings, including the gganada update i
 - Nordic UART Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`
 - Write `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`
 - Notify `6E400003-B5A3-F393-E0A9-E50E24DCCA9E`
-- Line-based G-code (`BLE RX: line too long`)
+- Line-based G-code (`BLE RX: line too long`, `BLE RX: buffer full, line dropped`, `err: BLE busy, command dropped`)
 - `M1711` enables Bluetooth (`Bluetooth not enabled. Use M1711 first.`)
+- Advertising timeout is 60 seconds (`BLE: Advertising timeout`). That is not a connected idle timeout.
+- Firmware logs `BLE: Client connected` and `BLE: Client disconnected`. A second central, such as the HUENIT phone app, can take or drop the link.
 
-Pairing: hold the arm button 3 seconds until the blue light blinks. The official Android package `com.huenit.app` uses Bluetooth. The APK could not be unpacked here (mirrors returned 403). Desktop LAB uses USB and does not need these UUIDs.
+Pairing: hold the arm button 3 seconds until the blue light blinks. The official Android package `com.huenit.app` uses Bluetooth. The APK is still unavailable here. Desktop LAB uses USB and does not need these UUIDs.
 
-Browser writes are chunked to 20 bytes. iPhone browsers do not expose Web Bluetooth.
+The browser cannot read the ATT MTU, so writes are framed as complete lines and chunked to 20 bytes. The write uses `writeWithoutResponse` only when the characteristic advertises that property; otherwise it uses write with response. After connect, the app waits briefly before the first write, because Android Chrome can report GATT connected before the link is ready. Notifications are enabled before any G-code write. `M1711` is sent after the UART characteristics are open.
+
+A real Android drop was reported as `writeValueWithoutResponse` while the GATT server was already disconnected, with the status pill still showing the last pose. The app now listens for `gattserverdisconnected`, checks `device.gatt.connected` before every write, reconnects with backoff, reopens the UART characteristics, and resubscribes to notifications. Tools includes Bluetooth diagnostics: services, characteristic properties, connect and disconnect times, the MTU note, and raw notifications, with Copy log.
+
+If the link drops, the pill shows Disconnected or Reconnecting and the laser state is unknown. Keep the phone close, close the HUENIT phone app, and tap Reconnect. A timeout with the link still up is a separate “no reply” case, which can mean another program is holding the arm.
+
+iPhone browsers do not expose Web Bluetooth.
 
 The app remembers the paired device id for one-tap reconnect when the browser still grants it, and tries to reconnect after a dropout. After any disconnect the laser is commanded off if the link is still writable, and again after a successful reconnect.
 

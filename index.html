@@ -20,10 +20,16 @@
     <div id="unsupported" class="banner hidden" role="alert">
       USB serial needs Chrome or Edge. On a phone, use Bluetooth in Chrome on Android. iPhone browsers cannot open Bluetooth or USB serial.
     </div>
-    <div id="busy-banner" class="banner hidden" role="alert">
-      <p id="busy-text">The arm did not answer. It may be busy or held by another program, such as HUENIT LAB, HUENIT Studio, or a firmware update.</p>
-      <p class="note">Close that program, power-cycle the arm, wait 5 seconds, then reconnect.</p>
-      <button id="test-connection" type="button">Test connection</button>
+    <div id="busy-banner" class="banner banner-compact hidden" role="alert">
+      <div class="banner-row">
+        <p id="busy-text">The arm did not answer.</p>
+        <button id="banner-dismiss" type="button" aria-label="Dismiss">Dismiss</button>
+      </div>
+      <p id="busy-hint" class="note"></p>
+      <div class="row">
+        <button id="test-connection" type="button">Test connection</button>
+        <button id="banner-reconnect" type="button">Reconnect</button>
+      </div>
       <p id="test-status" class="note"></p>
     </div>
 
@@ -37,7 +43,7 @@
         <span id="pill-arm">Idle</span>
         <span id="pill-laser">Laser off</span>
       </div>
-      <button id="estop" class="estop" type="button">Stop</button>
+      <button id="estop" class="estop hidden" type="button">Stop</button>
     </header>
 
     <main>
@@ -66,7 +72,7 @@
               <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
               <li>On Preview, the app photographs the 8×6 inch mat and shows a top-down map. Drag to move, use the rotate handle, then Confirm.</li>
               <li>If the camera is unavailable, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
-              <li>Burn traces the outline with the low-power pointer, then engraves. Stop is always available. Wear laser goggles.</li>
+              <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
             </ol>
             <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Register the four outer ruler corners once in Tools if the mat has moved. Add this page to the home screen to use it offline after the first visit.</p>
           </details>
@@ -217,6 +223,16 @@
 
       <section id="tab-tools" class="tab hidden">
         <div class="card"><h2>Tools</h2><p class="note">Material, calibration, checks, jog, history, and manual controls. The main job flow does not need these.</p></div>
+        <div class="card" id="ble-diag-card">
+          <h2>Bluetooth diagnostics</h2>
+          <p class="note">Firmware 2.1.0 uses Nordic UART. Web Bluetooth cannot read the ATT MTU, so writes stay at 20 bytes. Copy this log if a phone drops the link.</p>
+          <div class="row">
+            <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
+            <button id="ble-diag-copy" type="button">Copy log</button>
+            <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
+          </div>
+          <pre id="ble-diag-out" class="code"></pre>
+        </div>
         <div class="card" id="help-card">
           <h2>Help</h2>
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
