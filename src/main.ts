@@ -1,5 +1,38 @@
 import { BluetoothSerialPort, bluetoothSupported, rememberedBleDevice, scanBluetoothDevice } from "./lib/bluetooth";
-import { applyHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
+import { applyHomography, composeHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
+import { clipLaserGcode } from "./lib/clip";
+import { judgeM122, judgeM914, stallIndicated } from "./lib/drivers";
+import { detectMat, detectWorkpieceOnMat, type MatDetection, type WorkpieceOnMat } from "./lib/mat";
+import {
+  blankMatMap,
+  downscaleImage,
+  drawMatMap,
+  manualOutline,
+  mapSize,
+  mapToMatMm,
+  outlineCenter,
+  outlineReadout,
+  rectifyMat,
+  scaleHomographyToFull,
+  shapeFromManual,
+  type ManualPiece,
+} from "./lib/mat-map";
+import {
+  defaultSampleMatPose,
+  fitMatPose,
+  matMmToArm,
+  matReachWarning,
+  predictPose,
+  RULER_CORNERS,
+  type MatFit,
+  type MatPose,
+  type MatTeachPoint,
+} from "./lib/mat-pose";
+import { MAT_INCH_MM, renderMat, type RgbaImage } from "./lib/mat-synth";
+import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
+import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
+import { DEFAULT_TOUCH_LIMITS, judgeTouchSample, paperStepZ } from "./lib/touchoff";
+import { detectLaserDot, workpieceHeightFromDot, type HeightCalibration } from "./lib/triangulate";
 import {
   CAMERA_HEARTBEAT_STALE_MS,
   CAMERA_PING_COMMAND,
@@ -51,6 +84,7 @@ import {
   CMD_QUICKSTOP,
   formatPose,
   homeCommands,
+  parsePose,
   HUENIT_BAUD_CHOICES,
   HUENIT_BAUD_DEFAULT,
   jogCommands,
@@ -172,6 +206,23 @@ let reconnecting = false;
 let blePort: BluetoothSerialPort | null = null;
 let lastHeartbeat = 0;
 let envelopeBlock = "";
+let matDetection: MatDetection | null = null;
+let workpieceOnMat: WorkpieceOnMat | null = null;
+let workpieceArmOutline: Point2[] = [];
+let matFit: MatFit | null = loadJson<MatFit>("huenit-mat-fit");
+let matPlane: MatPlane | null = matFit ? fitMatPlane(matFit.pose.points) : null;
+let regPoints: MatTeachPoint[] = [];
+let regIndex = 0;
+let autoConfirm: ((ok: boolean) => void) | null = null;
+let pointerConfirmed = false;
+let scrapConfirmed = false;
+let heightCal: HeightCalibration | null = loadJson<HeightCalibration>("huenit-dot-cal");
+let bareDotPixel: { x: number; y: number } | null = loadJson("huenit-dot-bare");
+let stallguardReady = false;
+let previewView: "map" | "photo" = "map";
+let rectifiedCache: RgbaImage | null = null;
+let manualStop: { x: number; y: number } | null = null;
+let preferManual = false;
 
 const view = $<HTMLCanvasElement>("view");
 const viewCtx = view.getContext("2d")!;
@@ -297,6 +348,10 @@ function writePlacement(next: JobPlacement): void {
   $<HTMLInputElement>("place-h").value = next.heightMm.toFixed(1);
   $<HTMLInputElement>("place-r").value = String(Math.round(next.rotationDeg));
   drawView();
+}
+
+function markDesignReady(): void {
+  $<HTMLButtonElement>("to-preview").disabled = !(designImage || designLines || commands.length);
 }
 
 function designSize(): { width: number; height: number } {
@@ -589,7 +644,9 @@ function updateEstimate(): void {
 }
 
 function loadGcode(text: string, name: string): void {
-  const rewritten = rewriteLaserGcode(text, num("power") || 70);
+  const margin = workpieceArmOutline.length >= 3 ? Math.max(3, num("margin") || 0) : 0;
+  const clipped = workpieceArmOutline.length >= 3 ? clipLaserGcode(text, workpieceArmOutline, margin) : text;
+  const rewritten = rewriteLaserGcode(clipped, num("power") || 70);
   const parsed = parseGcode(rewritten);
   commands = parsed.commands;
   gcodeText = rewritten;
@@ -597,7 +654,12 @@ function loadGcode(text: string, name: string): void {
   sourceText = rewritten;
   $("file-meta").textContent = `${name}: ${parsed.commands.length} commands, ${parsed.sourceLineCount} lines, ${parsed.skippedLineCount} skipped.`;
   if (parsed.warnings.length) $("file-meta").textContent += ` ${parsed.warnings.join(" ")}`;
+  if (/no safe burn area/.test(rewritten)) {
+    $("run-meta").textContent = "The design could not be kept inside the workpiece. Move it inward or use a larger piece.";
+    flowStatus("The design could not be kept inside the workpiece. Move it inward or use a larger piece.");
+  }
   $("preview-code").textContent = parsed.commands.slice(0, 40).map((item) => item.command).join("\n");
+  markDesignReady();
   updateEstimate();
   refreshPreview();
 }
@@ -609,6 +671,7 @@ function setDesignImage(image: { data: Uint8ClampedArray; width: number; height:
   sourceName = name;
   sourceText = name;
   $("file-meta").textContent = `${name}: ${image.width}×${image.height} image.`;
+  markDesignReady();
   drawView();
 }
 
@@ -619,6 +682,7 @@ function setDesignLines(lines: Polyline[], width: number, height: number, name: 
   sourceName = name;
   sourceText = name;
   $("file-meta").textContent = `${name}: ${lines.length} paths.`;
+  markDesignReady();
   drawView();
 }
 
@@ -887,7 +951,7 @@ $("laser-guide").addEventListener("click", () => {
 function showTab(name: string, flow = ""): void {
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
-  const step = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : "");
+  const step = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : "tools");
   for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
     button.classList.toggle("active", Boolean(step) && button.dataset.flow === step);
   }
@@ -931,22 +995,25 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button"
       showTab("connect");
       return;
     }
-    if (step === "design" || step === "lineup") {
-      showTab("place", step);
-      if (step === "lineup") setPreviewView("top");
-      const target = step === "design" ? $("design-card") : $("lineup-card");
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (step === "design") {
+      showTab("place", "design");
+      $("design-card").classList.remove("hidden");
+      $("preview-card").classList.add("hidden");
       return;
     }
-    if (step === "frame") {
-      showTab("preview", "frame");
-      setPreviewView("top");
-      $("frame").click();
+    if (step === "preview") {
+      showTab("place", "preview");
+      $("design-card").classList.add("hidden");
+      $("preview-card").classList.remove("hidden");
+      void runPlacement();
       return;
     }
     if (step === "burn") {
       showTab("run", "burn");
-      $("run").click();
+      return;
+    }
+    if (step === "tools") {
+      return;
     }
   });
 }
@@ -1014,6 +1081,7 @@ function drawSample(): void {
   viewCtx.fillRect(-170, -110, 340, 220);
   viewCtx.restore();
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
+  rectifiedCache = null;
   const pairs: CalibrationPair[] = [
     { pixel: { x: 0, y: 0 }, arm: { x: -90, y: 140 } },
     { pixel: { x: 639, y: 0 }, arm: { x: 90, y: 140 } },
@@ -1026,7 +1094,111 @@ function drawSample(): void {
   drawView();
 }
 
+function scalePoint(point: Point2, factor: number): Point2 {
+  return { x: point.x * factor, y: point.y * factor };
+}
+
+function liftMatDetection(mat: MatDetection, scale: number): MatDetection {
+  if (scale === 1) return mat;
+  const inv = 1 / scale;
+  return {
+    ...mat,
+    cornersPx: mat.cornersPx.map((point) => scalePoint(point, inv)),
+    homography: scaleHomographyToFull(mat.homography, scale),
+    gridLinesPx: mat.gridLinesPx.map((line) => ({ a: scalePoint(line.a, inv), b: scalePoint(line.b, inv) })),
+    angleLinesPx: mat.angleLinesPx.map((line) => ({ a: scalePoint(line.a, inv), b: scalePoint(line.b, inv) })),
+  };
+}
+
+function liftWorkpiece(piece: WorkpieceOnMat, scale: number): WorkpieceOnMat {
+  if (scale === 1) return piece;
+  const inv = 1 / scale;
+  const shape = piece.shape;
+  return {
+    ...piece,
+    outlinePx: piece.outlinePx.map((point) => scalePoint(point, inv)),
+    shape: {
+      ...shape,
+      outline: shape.outline.map((point) => scalePoint(point, inv)),
+      vertices: shape.vertices.map((point) => scalePoint(point, inv)),
+      centroid: scalePoint(shape.centroid, inv),
+      incenter: shape.incenter ? scalePoint(shape.incenter, inv) : null,
+      width: shape.width * inv,
+      height: shape.height * inv,
+      radius: shape.radius == null ? null : shape.radius * inv,
+    },
+  };
+}
+
+function detectOnPhoto(image: ImageData): { mat: MatDetection | null; piece: WorkpieceOnMat | null } {
+  const prepared = downscaleImage(image);
+  const matSmall = detectMat(prepared.image);
+  if (!matSmall) return { mat: null, piece: null };
+  const pieceSmall = detectWorkpieceOnMat(prepared.image, matSmall);
+  return {
+    mat: liftMatDetection(matSmall, prepared.scale),
+    piece: pieceSmall ? liftWorkpiece(pieceSmall, prepared.scale) : null,
+  };
+}
+
+function armFromCanvas(point: Point2): Point2 | null {
+  if (previewView === "map" && matFit && view.width === mapSize().width) {
+    return matMmToArm(matFit.pose, mapToMatMm(point, view.width, view.height));
+  }
+  return homography ? applyHomography(homography, point) : null;
+}
+
+function updateMapReadout(): void {
+  if (!workpieceOnMat) {
+    $("map-readout").textContent = "Object position appears after the mat is read.";
+    $("reach-readout").textContent = "";
+    return;
+  }
+  $("map-readout").textContent = outlineReadout(workpieceOnMat.outlineMatMm, workpieceOnMat.angleDeg, {
+    width: workpieceOnMat.widthMm,
+    height: workpieceOnMat.heightMm,
+  });
+  const reach = matFit ? matReachWarning(matFit.pose, num("work-z") || 0) : "";
+  $("reach-readout").textContent = reach || (matFit ? "The mat is inside the reachable sector at the current work Z." : "Register the mat corners to show the reachable-sector edge.");
+}
+
+function setPreviewViewMode(mode: "map" | "photo"): void {
+  previewView = mode;
+  $("show-map").setAttribute("aria-pressed", mode === "map" ? "true" : "false");
+  $("show-photo").setAttribute("aria-pressed", mode === "photo" ? "true" : "false");
+  $("show-map").classList.toggle("primary", mode === "map");
+  $("show-photo").classList.toggle("primary", mode === "photo");
+  $("view").setAttribute("aria-label", mode === "map" ? "Top-down mat map with the workpiece and design" : "Raw camera photo of the mat");
+  drawView();
+}
+
 function drawView(): void {
+  if (previewView === "map" && (workpieceOnMat || matDetection || preferManual)) {
+    const size = mapSize();
+    if (view.width !== size.width || view.height !== size.height) {
+      view.width = size.width;
+      view.height = size.height;
+    }
+    if (!rectifiedCache) {
+      rectifiedCache = viewImage && matDetection ? rectifyMat(viewImage, matDetection.homography) : blankMatMap();
+    }
+    drawMatMap(viewCtx, {
+      base: rectifiedCache,
+      outlineMatMm: workpieceOnMat?.outlineMatMm ?? [],
+      placement: workpieceOnMat ? placementFromInputs() : null,
+      designLines: designLines?.lines ?? null,
+      designSize: designLines ? { width: designLines.width, height: designLines.height } : null,
+      pose: matFit?.pose ?? null,
+      workZ: num("work-z") || 0,
+      stopInch: manualStop,
+    });
+    updateMapReadout();
+    return;
+  }
+  if (viewImage && (view.width !== viewImage.width || view.height !== viewImage.height)) {
+    view.width = viewImage.width;
+    view.height = viewImage.height;
+  }
   if (viewImage) viewCtx.putImageData(viewImage, 0, 0);
   const outline = detectedShape?.outline ?? borderPixels;
   if (outline.length > 1) {
@@ -1092,6 +1264,30 @@ function drawView(): void {
     viewCtx.arc(pair.pixel.x, pair.pixel.y, 4, 0, Math.PI * 2);
     viewCtx.fill();
   }
+  if (matDetection) {
+    viewCtx.strokeStyle = "#7dd3fc";
+    viewCtx.lineWidth = 1;
+    for (const line of matDetection.gridLinesPx) {
+      viewCtx.beginPath();
+      viewCtx.moveTo(line.a.x, line.a.y);
+      viewCtx.lineTo(line.b.x, line.b.y);
+      viewCtx.stroke();
+    }
+    viewCtx.strokeStyle = "#fbbf24";
+    for (const line of matDetection.angleLinesPx) {
+      viewCtx.beginPath();
+      viewCtx.moveTo(line.a.x, line.a.y);
+      viewCtx.lineTo(line.b.x, line.b.y);
+      viewCtx.stroke();
+    }
+    viewCtx.fillStyle = "#fb7185";
+    matDetection.cornersPx.forEach((corner, index) => {
+      viewCtx.beginPath();
+      viewCtx.arc(corner.x, corner.y, 5, 0, Math.PI * 2);
+      viewCtx.fill();
+      viewCtx.fillText(RULER_CORNERS[index]?.label ?? "", corner.x + 6, corner.y - 6);
+    });
+  }
 }
 
 function canvasPoint(event: PointerEvent): Point2 {
@@ -1105,15 +1301,13 @@ function canvasPoint(event: PointerEvent): Point2 {
 view.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
   pendingPixel = point;
-  if (homography) {
-    const arm = applyHomography(homography, point);
-    if (arm) dragStart = { x: arm.x, y: arm.y, cx: placement.centerX, cy: placement.centerY };
-  }
+  const arm = armFromCanvas(point);
+  if (arm) dragStart = { x: arm.x, y: arm.y, cx: placement.centerX, cy: placement.centerY };
   view.setPointerCapture(event.pointerId);
 });
 view.addEventListener("pointermove", (event) => {
-  if (!dragStart || !homography) return;
-  const arm = applyHomography(homography, canvasPoint(event));
+  if (!dragStart) return;
+  const arm = armFromCanvas(canvasPoint(event));
   if (!arm) return;
   writePlacement({
     ...placementFromInputs(),
@@ -1156,6 +1350,7 @@ async function showJpeg(frame: Uint8Array): Promise<void> {
   viewCtx.drawImage(bitmap, 0, 0);
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
   detectedShape = null;
+  rectifiedCache = null;
   drawView();
 }
 
@@ -1258,6 +1453,7 @@ async function startPhoneCamera(): Promise<void> {
   view.height = video.videoHeight || 480;
   viewCtx.drawImage(video, 0, 0, view.width, view.height);
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
+  rectifiedCache = null;
   $("camera-status").textContent = "Phone or webcam view. Calibrate this view at the capture pose before mapping to the arm.";
   drawView();
 }
@@ -1471,6 +1667,11 @@ function applyPreset(preset: MaterialPreset): void {
   $<HTMLInputElement>("thickness").value = String(preset.thicknessMm ?? 3);
   $<HTMLInputElement>("work-z").value = String(preset.focusZ ?? 0);
   $<HTMLInputElement>("z-step").value = String(preset.zStepMm ?? 0);
+  $<HTMLSelectElement>("height-unit").value = "mm";
+  $<HTMLInputElement>("work-height").value = String(preset.workpieceHeightMm ?? preset.thicknessMm ?? 3);
+  $<HTMLInputElement>("focus-distance").value = String(preset.focusDistanceMm ?? 0);
+  $<HTMLInputElement>("pointer-threshold").value = String(preset.laserThresholdS ?? 1);
+  $<HTMLInputElement>("pointer-s").value = String(preset.pointerS ?? preset.laserThresholdS ?? 1);
   $("preset-note").textContent = `${preset.builtin ? "Starting point. " : "Saved preset. "}${preset.notes}`;
   syncSliderLabels();
   scene?.setEnvelopeZ(num("work-z") || 0);
@@ -1529,6 +1730,10 @@ function currentPresetDraft(name: string, id: string): MaterialPreset {
     thicknessMm: num("thickness"),
     focusZ: num("work-z"),
     zStepMm: num("z-step"),
+    workpieceHeightMm: heightToMm(num("work-height"), $<HTMLSelectElement>("height-unit").value === "in" ? "in" : "mm"),
+    focusDistanceMm: num("focus-distance"),
+    laserThresholdS: num("pointer-threshold"),
+    pointerS: num("pointer-s"),
     notes: "Saved on this device.",
   });
 }
@@ -1617,7 +1822,7 @@ function generateDesign(): void {
         passes,
         zStepMm,
       }),
-      `${sourceName} placed`,
+      sourceName.endsWith(" placed") ? sourceName : `${sourceName} placed`,
     );
     return;
   }
@@ -1638,7 +1843,7 @@ function generateDesign(): void {
             passes,
             zStepMm,
           }),
-          `${sourceName} outline`,
+          sourceName.endsWith(" outline") ? sourceName : `${sourceName} outline`,
         );
         return;
       }
@@ -1657,7 +1862,7 @@ function generateDesign(): void {
         passes,
         zStepMm,
       }),
-      `${sourceName} placed`,
+      sourceName.endsWith(" placed") ? sourceName : `${sourceName} placed`,
     );
     return;
   }
@@ -1714,12 +1919,22 @@ $("frame").addEventListener("click", () => {
       $("progress-text").textContent = envelopeMessage(outside);
       return;
     }
+    const pointerS = pointerReady() ? num("pointer-s") : 0;
+    if (pointerS) {
+      const blocked = corners.map((corner) => pointerBlockReason({ pose: { x: corner.x, y: corner.y, z: num("work-z") }, mat: matFit?.pose ?? null, scrapConfirmed })).find(Boolean);
+      if (blocked) {
+        $("progress-text").textContent = blocked;
+        return;
+      }
+      if (!(await confirmPointer())) return;
+    }
     const text = frameGcode(corners, {
       z: num("work-z"),
       feed: 1800,
-      minimalPower: minimal,
+      minimalPower: minimal && !pointerS,
       power: 0.02,
       scale: currentScale(),
+      pointerS,
     });
     const parsed = parseGcode(text);
     try {
@@ -1932,9 +2147,653 @@ void listCustomPresets().then((rows) => {
 $("preset-note").textContent = CLEAR_ACRYLIC_NOTE;
 setLaserDialect("huenit", "s1000");
 refreshReferenceStatus();
+function poseHomography(pose: MatPose): Homography {
+  const rad = (pose.angleDeg * Math.PI) / 180;
+  const c = Math.cos(rad) * pose.scale;
+  const s = Math.sin(rad) * pose.scale;
+  return { h: [c, -s, pose.origin.x, s, c, pose.origin.y, 0, 0, 1] };
+}
+
+function showRgba(image: RgbaImage): void {
+  view.width = image.width;
+  view.height = image.height;
+  const pixels = new ImageData(image.width, image.height);
+  pixels.data.set(image.data);
+  viewCtx.putImageData(pixels, 0, 0);
+  viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
+  rectifiedCache = null;
+}
+
+function flowStatus(text: string): void {
+  $("flow-status").textContent = text;
+  $("auto-status").textContent = text;
+}
+
+function pointerReady(): boolean {
+  return Number(localStorage.getItem("huenit-pointer-s") || 0) >= 1;
+}
+
+async function confirmPointer(): Promise<boolean> {
+  if (pointerConfirmed) return true;
+  const ok = await confirmAction("Pointer mode uses the laser at a very low level. Wear goggles and keep the beam on the mat. Continue?");
+  if (ok) pointerConfirmed = true;
+  return ok;
+}
+
+function needUser(text: string, panel: "reg" | "pointer" | ""): void {
+  $("need-user").classList.remove("hidden");
+  $("need-user-text").textContent = text;
+  $("reg-panel").classList.toggle("hidden", panel !== "reg");
+  $("pointer-panel").classList.toggle("hidden", panel !== "pointer");
+  flowStatus(text);
+}
+
+function clearNeedUser(): void {
+  $("need-user").classList.add("hidden");
+  $("reg-panel").classList.add("hidden");
+  $("pointer-panel").classList.add("hidden");
+}
+
+function drawDiagram(): void {
+  const svg = $("mat-diagram");
+  const corners = [
+    { x: 28, y: 142, label: "0,0" },
+    { x: 192, y: 142, label: "8,0" },
+    { x: 192, y: 28, label: "8,6" },
+    { x: 28, y: 28, label: "0,6" },
+  ];
+  svg.innerHTML = `<rect x="28" y="28" width="164" height="114" fill="none" stroke="#e8f6ee" stroke-width="3"/>`;
+  corners.forEach((corner, index) => {
+    const active = index === regIndex;
+    svg.innerHTML += `<circle cx="${corner.x}" cy="${corner.y}" r="${active ? 9 : 5}" fill="${active ? "#ff7a33" : "#e8f6ee"}"/><text x="${corner.x + 8}" y="${corner.y - 8}" fill="#e8f6ee" font-size="11">${corner.label}</text>`;
+  });
+}
+
+async function readPoseA3(): Promise<Pose> {
+  const result = await session.command(CMD_QUERY_POSE_ALT, INTERACTIVE_TIMEOUT_MS);
+  const pose = result.pose ?? parsePose(result.lines.join("\n"));
+  if (!pose) throw new Error("M1008 A3 did not return a pose.");
+  currentPose = pose;
+  $("pose").textContent = formatPose(pose);
+  return pose;
+}
+
+function applySurfaceZ(center: Point2): void {
+  const height = heightToMm(num("work-height") || 0, $<HTMLSelectElement>("height-unit").value === "in" ? "in" : "mm");
+  const focus = num("focus-distance") || 0;
+  let surface = num("work-z") || 0;
+  if (matPlane) surface = planeZ(matPlane, center);
+  const stored = Number(localStorage.getItem("huenit-surface-z"));
+  if (!matPlane && Number.isFinite(stored)) surface = stored;
+  const work = workZFromSurface(surface, height, focus);
+  $<HTMLInputElement>("work-z").value = work.toFixed(2);
+  if (matPlane) $("surface-note").textContent = surfaceNote(matPlane, surface, height, focus, work);
+}
+
+function fitDetectedWorkpiece(): boolean {
+  if (!workpieceOnMat || !matFit) return false;
+  const outline = workpieceOnMat.outlineMatMm.map((point) => matMmToArm(matFit!.pose, point));
+  workpieceArmOutline = outline;
+  const mapped = matDetection
+    ? mapShape(workpieceOnMat.shape, (point) => {
+        const mat = applyHomography(matDetection!.homography, point);
+        return mat ? matMmToArm(matFit!.pose, mat) : null;
+      })
+    : mapShape(workpieceOnMat.shape, (point) => matMmToArm(matFit!.pose, point));
+  if (!mapped) return false;
+  detectedShape = workpieceOnMat.shape;
+  const size = designSize();
+  const margin = Math.max(3, num("margin") || 3);
+  const fitted = fitDesignToShape(mapped, size.width, size.height, margin, "centroid");
+  if (!fitted) {
+    needUser("The design does not fit on this workpiece with the safety margin. Use a larger piece or a smaller design.", "");
+    return false;
+  }
+  writePlacement(fitted);
+  applySurfaceZ({ x: fitted.centerX, y: fitted.centerY });
+  $("work-measure").textContent = workpieceOnMat.label;
+  return true;
+}
+
+async function captureMatView(): Promise<boolean> {
+  if (lastLink === "mock") {
+    showRgba(renderMat({
+      rotationDeg: 14,
+      perspective: 0.4,
+      workpiece: { xIn: 2.4, yIn: 1.7, wIn: 3, hIn: 3, angleDeg: 12, color: [92, 62, 40] },
+    }));
+    return true;
+  }
+  if (!session.isOpen) {
+    needUser("Connect the arm first.", "");
+    return false;
+  }
+  try {
+    const pose = { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
+    if (matFit) {
+      const center = matMmToArm(matFit.pose, { x: 101.6, y: 76.2 });
+      pose.x = center.x;
+      pose.y = center.y;
+    }
+    await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400", CMD_QUERY_POSE]);
+    capturePose = pose;
+    const frame = await snapArmCamera();
+    await showJpeg(frame);
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not take the picture.";
+    showCameraNext(message);
+    needUser(`${message} You can also place the piece without the camera.`, "");
+    $("manual-panel").classList.remove("hidden");
+    return false;
+  }
+}
+
+async function runPlacement(): Promise<void> {
+  clearNeedUser();
+  if (!designImage && !designLines && !gcodeText) {
+    flowStatus("Choose a photo or design first.");
+    return;
+  }
+  if (!session.isOpen) {
+    needUser("Connect the arm, or the mock arm, first.", "");
+    return;
+  }
+  if (lastLink === "mock" && !matFit) {
+    matFit = defaultSampleMatPose();
+    matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
+  }
+  if (!matFit) {
+    regIndex = 0;
+    drawDiagram();
+    needUser("Touch the outer ruler corners once. The highlighted corner is next. Nudge if the pointer is not exactly on it, then save.", "reg");
+    return;
+  }
+  flowStatus("Taking the picture…");
+  if (!(await captureMatView())) return;
+  if (!viewImage) return;
+  const found = detectOnPhoto(viewImage);
+  matDetection = found.mat;
+  rectifiedCache = null;
+  if (!matDetection || !matDetection.orientationCertain || matDetection.confidence < 0.55) {
+    previewView = "photo";
+    needUser(matDetection?.message || "The mat was not clear. Uncover the ruler corners and the 30/45/60° lines, then recapture. Or place the piece without the camera.", "");
+    $("manual-panel").classList.remove("hidden");
+    drawView();
+    return;
+  }
+  workpieceOnMat = found.piece;
+  if (!workpieceOnMat || workpieceOnMat.confidence < 0.45) {
+    previewView = "map";
+    needUser("The workpiece was not clear against the green mat. Move it fully onto the mat and recapture, or place it against the corner stop.", "");
+    $("manual-panel").classList.remove("hidden");
+    drawView();
+    return;
+  }
+  previewView = "map";
+  preferManual = false;
+  manualStop = null;
+  homography = composeHomography(poseHomography(matFit.pose), matDetection.homography);
+  $("mat-status").textContent = matDetection.message;
+  const reach = matReachWarning(matFit.pose, num("work-z") || 0);
+  if (reach) $("reg-status").textContent = reach;
+  if (heightCal && bareDotPixel && pointerReady()) {
+    const measured = await measureDotHeight();
+    if (measured != null && measured > 0.2) {
+      $<HTMLSelectElement>("height-unit").value = "mm";
+      $<HTMLInputElement>("work-height").value = measured.toFixed(1);
+    }
+  }
+  if (!fitDetectedWorkpiece()) {
+    drawView();
+    return;
+  }
+  generateDesign();
+  drawView();
+  flowStatus("Drag to move. Use the rotate handle to turn. Confirm when the placement looks right.");
+}
+
+let placementConfirmed = false;
+let pointerRampS = 0;
+
+async function pulsePointerLevel(level: number): Promise<void> {
+  const pose = currentPose;
+  const blocked = pointerBlockReason({ pose, mat: matFit?.pose ?? null, scrapConfirmed: true });
+  if (blocked) throw new Error(blocked);
+  if (!(await confirmPointer())) throw new Error("Pointer cancelled.");
+  await session.command(LASER_ARM_COMMAND, 4000);
+  if (level > 0) await session.command(pointerCommand(level), 4000);
+  laser = { on: level > 0, power: level / 1000, rawS: level, mode: level > 0 ? "constant" : "off", inlinePower: 0 };
+  setLaserState(level > 0 ? "Pointer on" : "Laser off");
+  watchdog.setLaser(level > 0);
+  watchdog.kick();
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  await laserOff("pointer pulse");
+}
+
+async function measureDotHeight(): Promise<number | null> {
+  if (!heightCal || !bareDotPixel || !viewImage) return null;
+  const dot = detectLaserDot(viewImage);
+  if (!dot) return null;
+  return workpieceHeightFromDot(heightCal, bareDotPixel, dot.pixel);
+}
+
+function startRegistration(): void {
+  regPoints = [];
+  regIndex = 0;
+  drawDiagram();
+  needUser("Touch the highlighted ruler corner, nudge if needed, then save. The pose is read with M1008 A3.", "reg");
+}
+
+async function saveCorner(): Promise<void> {
+  if (!session.isOpen) return;
+  const corner = RULER_CORNERS[regIndex];
+  if (!corner) return;
+  const pose = await readPoseA3();
+  regPoints = regPoints.filter((point) => !(point.inchX === corner.inchX && point.inchY === corner.inchY));
+  regPoints.push({ inchX: corner.inchX, inchY: corner.inchY, arm: { x: pose.x, y: pose.y }, z: pose.z });
+  regIndex += 1;
+  const fit = fitMatPose(regPoints);
+  if (fit) {
+    $("reg-residuals").textContent = fit.residuals.map((item) => `(${item.inchX},${item.inchY}) ${item.skipped ? "skipped" : `${item.errorMm.toFixed(2)} mm`}${item.flagged ? " redo" : ""}`).join(" · ");
+  }
+  if (regIndex >= RULER_CORNERS.length || (regPoints.filter((point) => !point.skipped).length >= 3 && regIndex >= 3 && regPoints.some((point) => point.skipped))) {
+    if (!fit || !fit.ok) {
+      needUser(fit?.message || "A corner touch looks wrong. Redo the flagged corner.", "reg");
+      return;
+    }
+    matFit = fit;
+    matPlane = fitMatPlane(fit.pose.points);
+    saveJson("huenit-mat-fit", fit);
+    $("reg-status").textContent = `${fit.message} ${matPlane?.message ?? ""} ${matReachWarning(fit.pose)}`;
+    clearNeedUser();
+    if (preferManual) applyManualPlacement();
+    else void runPlacement();
+    return;
+  }
+  drawDiagram();
+  const next = RULER_CORNERS[regIndex]!;
+  const predicted = predictPose(regPoints);
+  if (predicted) {
+    const arm = matMmToArm(predicted, { x: next.inchX * 25.4, y: next.inchY * 25.4 });
+    if (!poseReachable({ x: arm.x, y: arm.y, z: pose.z })) {
+      $("corner-guide").textContent = `Corner ${next.label} looks outside the reachable sector. Skip it if the arm cannot touch it.`;
+    } else {
+      await sendLines(["G90", `G0 X${arm.x.toFixed(2)} Y${arm.y.toFixed(2)} Z${pose.z.toFixed(2)} F1800`, "M400"]);
+      if (pointerReady()) {
+        try { await pulsePointerLevel(Number(localStorage.getItem("huenit-pointer-s"))); } catch { /* pointer stays optional during the first registration */ }
+      }
+    }
+  }
+  needUser(`Next corner ${next.label}. Nudge onto the exact outer ruler corner, then save.`, "reg");
+}
+
+async function runBurn(): Promise<void> {
+  if (!placementConfirmed) {
+    $("progress-text").textContent = "Confirm the placement preview before burning.";
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    return;
+  }
+  if (!pointerReady()) {
+    pointerRampS = 0;
+    delete $("pointer-pulse").dataset.zero;
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    needUser("One-time pointer calibration on the reference mat. Pulse from zero, stop at the first clearly visible dot. A strip of masking tape or paper on the mat corner is safer than bare PVC.", "pointer");
+    $("pointer-status").textContent = "Next pulse is S0, laser off.";
+    return;
+  }
+  generateDesign();
+  await frameThenBurn();
+}
+
+function wireSimpleFlow(): void {
+  drawDiagram();
+  $("to-preview").addEventListener("click", () => {
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    void runPlacement();
+  });
+  $("show-map").addEventListener("click", () => setPreviewViewMode("map"));
+  $("show-photo").addEventListener("click", () => {
+    if (!viewImage) {
+      flowStatus("No raw photo yet. Recapture, or stay on the mat map.");
+      return;
+    }
+    setPreviewViewMode("photo");
+  });
+  $("no-camera").addEventListener("click", () => {
+    preferManual = true;
+    $("manual-panel").classList.remove("hidden");
+    flowStatus("Seat the piece on the corner stop, enter its size, then show it on the mat map.");
+  });
+  $("manual-show").addEventListener("click", () => applyManualPlacement());
+  $("manual-kind").addEventListener("change", () => {
+    const circleOrSquare = $<HTMLSelectElement>("manual-kind").value !== "rectangle";
+    $<HTMLInputElement>("manual-h").disabled = circleOrSquare;
+  });
+  $<HTMLInputElement>("manual-h").disabled = true;
+  $("recapture").addEventListener("click", () => {
+    placementConfirmed = false;
+    preferManual = false;
+    $("manual-panel").classList.add("hidden");
+    void runPlacement();
+  });
+  $("confirm-place").addEventListener("click", () => {
+    if (!workpieceOnMat) {
+      flowStatus("Wait for the placement preview, or recapture.");
+      return;
+    }
+    placementConfirmed = true;
+    flowStatus("Placement confirmed. Burn traces the pointer frame, then engraves.");
+    showTab("run", "burn");
+  });
+  $("auto-start").addEventListener("click", () => void runPlacement());
+  $("auto-confirm").addEventListener("click", () => $("confirm-place").click());
+  $("sample-mat").addEventListener("click", () => {
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    void runPlacement();
+  });
+  $("mat-unmoved").addEventListener("click", () => {
+    const saved = loadJson<MatFit>("huenit-mat-fit");
+    if (!saved) {
+      $("reg-status").textContent = "No saved mat pose yet.";
+      return;
+    }
+    matFit = saved;
+    matPlane = fitMatPlane(saved.pose.points);
+    $("reg-status").textContent = "Reusing the saved mat pose.";
+  });
+  $("reg-start").addEventListener("click", () => startRegistration());
+  $("reg-save").addEventListener("click", () => void saveCorner().catch((error: unknown) => {
+    needUser(error instanceof Error ? error.message : "Could not save that corner.", "reg");
+  }));
+  $("reg-skip").addEventListener("click", () => {
+    const corner = RULER_CORNERS[regIndex];
+    if (!corner) return;
+    regPoints.push({ inchX: corner.inchX, inchY: corner.inchY, arm: { x: 0, y: 0 }, skipped: true });
+    regIndex += 1;
+    drawDiagram();
+    needUser("Corner skipped. Continue with the next reachable corner.", "reg");
+  });
+  $("reg-redo").addEventListener("click", () => startRegistration());
+  const nudge = (dx: number, dy: number) => {
+    if (!session.isOpen) return;
+    void sendLines(["G91", `G0 X${dx} Y${dy} F600`, "M400", "G90", CMD_QUERY_POSE_ALT]);
+  };
+  $("nudge-x-").addEventListener("click", () => nudge(-0.5, 0));
+  $("nudge-x+").addEventListener("click", () => nudge(0.5, 0));
+  $("nudge-y-").addEventListener("click", () => nudge(0, -0.5));
+  $("nudge-y+").addEventListener("click", () => nudge(0, 0.5));
+  $("show-center").addEventListener("click", () => {
+    void (async () => {
+      if (!matFit || !workpieceOnMat) return;
+      const arm = matMmToArm(matFit.pose, workpieceOnMat.centerMatMm);
+      await sendLines(["G90", `G0 X${arm.x.toFixed(2)} Y${arm.y.toFixed(2)} F1800`, "M400"]);
+      if (pointerReady()) await pulsePointerLevel(Number(localStorage.getItem("huenit-pointer-s")));
+    })();
+  });
+  $("pointer-cal").addEventListener("click", () => {
+    pointerRampS = 0;
+    delete $("pointer-pulse").dataset.zero;
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    needUser("Pulse from zero on tape or paper at the mat corner. Stop at the first clearly visible dot.", "pointer");
+  });
+  $("pointer-pulse").addEventListener("click", () => {
+    void (async () => {
+      if (pointerRampS >= 5) {
+        $("pointer-status").textContent = "Stopped at the S5 ceiling. The dot never became clearly visible.";
+        return;
+      }
+      if ($("pointer-pulse").dataset.zero !== "1") {
+        pointerRampS = 0;
+        $("pointer-status").textContent = "S0 done, laser stayed off. Pulse S1 next.";
+        $("pointer-pulse").dataset.zero = "1";
+        return;
+      }
+      pointerRampS += 1;
+      try {
+        await pulsePointerLevel(pointerRampS);
+        $("pointer-status").textContent = `Pulsed S${pointerRampS}. If the dot is clearly visible, stop. Otherwise pulse the next level.`;
+      } catch (error) {
+        $("pointer-status").textContent = error instanceof Error ? error.message : "Pointer pulse failed.";
+      }
+    })();
+  });
+  $("pointer-visible").addEventListener("click", () => {
+    if (pointerRampS < 1) {
+      $("pointer-status").textContent = "Pulse at least S1 before marking the dot visible.";
+      return;
+    }
+    localStorage.setItem("huenit-pointer-s", String(pointerRampS));
+    localStorage.setItem("huenit-pointer-threshold", String(pointerRampS));
+    $<HTMLInputElement>("pointer-s").value = String(pointerRampS);
+    $<HTMLInputElement>("pointer-threshold").value = String(pointerRampS);
+    $("pointer-status").textContent = `Pointer saved at S${pointerRampS} for every job.`;
+    clearNeedUser();
+  });
+  $("pointer-save").addEventListener("click", () => {
+    const level = Math.max(1, Math.min(5, num("pointer-s") || 1));
+    localStorage.setItem("huenit-pointer-s", String(level));
+    $("pointer-status").textContent = `Pointer S${level} saved.`;
+  });
+  $("pointer-off").addEventListener("click", () => void laserOff("pointer"));
+  $("apply-surface-z").addEventListener("click", () => applySurfaceZ({ x: placement.centerX, y: placement.centerY }));
+  $("paper-down").addEventListener("click", () => {
+    if (!session.isOpen) return;
+    const next = paperStepZ(currentPose.z, 0.1);
+    void sendLines(["G90", `G0 Z${next.toFixed(2)} F80`, "M400", CMD_QUERY_POSE_ALT]);
+  });
+  $("paper-save").addEventListener("click", () => {
+    localStorage.setItem("huenit-surface-z", String(currentPose.z));
+    $("touch-status").textContent = `Paper surface Z ${currentPose.z.toFixed(2)} saved.`;
+  });
+  $("touch-run").addEventListener("click", () => {
+    void (async () => {
+      if (!$<HTMLInputElement>("touch-enable").checked) {
+        $("touch-status").textContent = "Turn on experimental touch-off first. Use a spring probe, never the laser lens.";
+        return;
+      }
+      if (!session.isOpen) return;
+      const ok = await confirmAction("Experimental touch-off. Confirm a spring-loaded probe is fitted, not the laser lens. The arm will lower slowly and stop at contact.");
+      if (!ok) return;
+      const start = currentPose.z;
+      let commanded = start;
+      const limits = { ...DEFAULT_TOUCH_LIMITS, expectedSurfaceZ: Number(localStorage.getItem("huenit-surface-z") || start - 2) };
+      try {
+        await session.command("M906", 4000).catch(() => undefined);
+        for (let step = 0; step < 80; step++) {
+          commanded -= limits.stepMm;
+          await sendLines(["G90", `G0 Z${commanded.toFixed(2)} F${limits.feed}`, "M400"]);
+          const pose = await readPoseA3();
+          let stall = false;
+          if (stallguardReady) {
+            const report = await session.command("M122", 4000).catch(() => null);
+            stall = report ? stallIndicated(report.lines) : false;
+          }
+          const decision = judgeTouchSample({ commandedZ: commanded, actualZ: pose.z, stall }, limits, start);
+          if (decision.kind === "continue") continue;
+          if (decision.kind === "contact") {
+            await sendLines(["G90", `G0 Z${(decision.surfaceZ + limits.backoffMm).toFixed(2)} F120`, "M400"]);
+            localStorage.setItem("huenit-surface-z", String(decision.surfaceZ));
+            $("touch-status").textContent = `Contact at Z ${decision.surfaceZ.toFixed(2)}. ${decision.reason}`;
+            return;
+          }
+          $("touch-status").textContent = decision.reason;
+          return;
+        }
+      } finally {
+        await session.command("M1008 A1", 4000).catch(() => undefined);
+        await laserOff("touch-off");
+      }
+    })();
+  });
+  $("check-m122").addEventListener("click", () => void runDriverCheck("M122"));
+  $("check-m914").addEventListener("click", () => void runDriverCheck("M914"));
+  $("dot-cal-1").addEventListener("click", () => void saveDotSample(1));
+  $("dot-cal-2").addEventListener("click", () => void saveDotSample(2));
+  $("dot-measure").addEventListener("click", () => {
+    void measureDotHeight().then((height) => {
+      $("dot-status").textContent = height == null ? "No dot height. Using the manual workpiece height." : `Dot height ${height.toFixed(2)} mm.`;
+    });
+  });
+  const handle = $("rotate-handle");
+  let rotating = false;
+  handle.addEventListener("pointerdown", (event) => {
+    rotating = true;
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!rotating) return;
+    const place = placementFromInputs();
+    writePlacement({ ...place, rotationDeg: place.rotationDeg + event.movementX * 0.4 });
+  });
+  handle.addEventListener("pointerup", () => {
+    rotating = false;
+  });
+  $("run").addEventListener("click", (event) => {
+    if (($("run") as HTMLButtonElement).dataset.framed) return;
+    event.stopImmediatePropagation();
+    void runBurn();
+  }, true);
+}
+
+function readManualPiece(): ManualPiece {
+  const kind = $<HTMLSelectElement>("manual-kind").value;
+  return {
+    kind: kind === "rectangle" || kind === "circle" ? kind : "square",
+    widthIn: Math.max(0.3, num("manual-w") || 3),
+    heightIn: Math.max(0.3, num("manual-h") || 3),
+    stopX: Number.isFinite(num("manual-x")) ? num("manual-x") : 1,
+    stopY: Number.isFinite(num("manual-y")) ? num("manual-y") : 1,
+  };
+}
+
+function applyManualPlacement(): void {
+  if (!designImage && !designLines && !commands.length) {
+    flowStatus("Choose a photo or design first.");
+    return;
+  }
+  if (!session.isOpen) {
+    needUser("Connect the arm, or the mock arm, first.", "");
+    return;
+  }
+  if (lastLink === "mock" && !matFit) {
+    matFit = defaultSampleMatPose();
+    matPlane = fitMatPlane(matFit.pose.points.map((point) => ({ ...point, z: 0 })));
+  }
+  if (!matFit) {
+    preferManual = true;
+    regIndex = 0;
+    drawDiagram();
+    needUser("Touch the outer ruler corners once, then the corner-stop placement can use the mat map.", "reg");
+    return;
+  }
+  const piece = readManualPiece();
+  const outline = manualOutline(piece);
+  const widthMm = piece.widthIn * MAT_INCH_MM;
+  const heightMm = (piece.kind === "rectangle" ? piece.heightIn : piece.widthIn) * MAT_INCH_MM;
+  workpieceOnMat = {
+    shape: shapeFromManual(piece, outline),
+    outlinePx: [],
+    outlineMatMm: outline,
+    centerMatMm: outlineCenter(outline),
+    widthMm,
+    heightMm,
+    angleDeg: 0,
+    confidence: 1,
+    label: `${piece.widthIn.toFixed(2)} × ${(piece.kind === "rectangle" ? piece.heightIn : piece.widthIn).toFixed(2)} in ${piece.kind}, against the stop at ${piece.stopX}, ${piece.stopY} in`,
+  };
+  matDetection = null;
+  rectifiedCache = blankMatMap();
+  manualStop = { x: piece.stopX, y: piece.stopY };
+  preferManual = true;
+  previewView = "map";
+  homography = poseHomography(matFit.pose);
+  if (!fitDetectedWorkpiece()) {
+    drawView();
+    return;
+  }
+  generateDesign();
+  clearNeedUser();
+  $("manual-panel").classList.add("hidden");
+  drawView();
+  flowStatus("Drag to move. Use the rotate handle to turn. Confirm when the placement looks right.");
+}
+
+async function frameThenBurn(): Promise<void> {
+  const corners = placementCorners(placementFromInputs());
+  const pointerS = Number(localStorage.getItem("huenit-pointer-s") || 0);
+  const blocked = corners.map((corner) => pointerBlockReason({ pose: { x: corner.x, y: corner.y, z: num("work-z") }, mat: matFit?.pose ?? null, scrapConfirmed })).find(Boolean);
+  if (blocked) {
+    $("progress-text").textContent = blocked;
+    return;
+  }
+  if (!(await confirmPointer())) return;
+  const text = frameGcode(corners, { z: num("work-z"), feed: 1800, minimalPower: false, power: 0, scale: currentScale(), pointerS });
+  $("progress-text").textContent = "Pointer frame…";
+  try {
+    await streamer.run(parseGcode(text).commands, { waitForMotion: true });
+  } finally {
+    await laserOff("pointer frame");
+  }
+  ($("run") as HTMLButtonElement).dataset.framed = "1";
+  $("run").click();
+  delete ($("run") as HTMLButtonElement).dataset.framed;
+}
+
+async function runDriverCheck(command: "M122" | "M914"): Promise<void> {
+  if (!session.isOpen) {
+    $("driver-verdict").textContent = "Connect the arm first.";
+    return;
+  }
+  try {
+    const result = await session.command(command, 5000);
+    const judged = command === "M122" ? judgeM122(result.lines) : judgeM914(result.lines);
+    if (command === "M914" && judged.verdict === "supported") stallguardReady = true;
+    $("check-out").textContent = `${command}\n${judged.raw}`;
+    $("driver-verdict").textContent = `${judged.verdict}: ${judged.detail}`;
+  } catch (error) {
+    const lines = error instanceof CommandError ? error.lines : [];
+    const judged = command === "M122" ? judgeM122(lines, true) : judgeM914(lines, true);
+    $("check-out").textContent = `${command}\n${judged.raw}`;
+    $("driver-verdict").textContent = `${judged.verdict}: ${judged.detail}`;
+  }
+}
+
+async function saveDotSample(which: 1 | 2): Promise<void> {
+  if (!viewImage) {
+    $("dot-status").textContent = "Take the mat picture first.";
+    return;
+  }
+  const dot = detectLaserDot(viewImage);
+  if (!dot) {
+    $("dot-status").textContent = "No pointer dot found in this picture.";
+    return;
+  }
+  const z = currentPose.z;
+  if (which === 1) {
+    heightCal = { z1: z, pixel1: dot.pixel, z2: z, pixel2: dot.pixel, capture: { ...currentPose } };
+    bareDotPixel = dot.pixel;
+    saveJson("huenit-dot-bare", bareDotPixel);
+  } else if (heightCal) {
+    heightCal = { ...heightCal, z2: z, pixel2: dot.pixel };
+    saveJson("huenit-dot-cal", heightCal);
+  }
+  $("dot-status").textContent = `Saved dot sample ${which} at Z ${z.toFixed(2)}.`;
+}
+
 ensureScene();
-drawSample();
 wireChrome();
+wireSimpleFlow();
 session.onLine((line) => {
   if (!isCameraHeartbeat(line)) return;
   lastHeartbeat = Date.now();

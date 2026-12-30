@@ -94,11 +94,21 @@ button, select, input[type="text"], input[type="number"], input[type="file"], .f
   padding: 8px 12px;
 }
 input, select { width: 100%; }
+input[type="checkbox"], input[type="radio"] { width: auto; min-height: 22px; flex: 0 0 auto; }
+.check { gap: 8px; }
 .row button, .view-tools button, .jog button, .seg button { width: auto; }
 button { cursor: pointer; transition: transform 0.12s ease, background 0.12s ease; }
 button:active { transform: scale(0.98); }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
 button:disabled { opacity: 0.45; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); }
+.help { margin: 10px 0 0; }
+.help ol { margin: 8px 0 8px 18px; padding: 0; }
+.help li { margin: 0 0 6px; }
+.readout { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.preview-toggle { margin-bottom: 8px; }
+.preview-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .estop {
   background: var(--stop);
   color: white;
@@ -140,7 +150,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 .seg button.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #raster-mode { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .stage, .sim { width: 100%; background: #0c0e12; border-radius: 16px; }
-#view { width: 100%; height: auto; display: block; border-radius: 16px; touch-action: none; }
+#view { width: auto; max-width: 100%; max-height: min(58vh, 520px); height: auto; display: block; margin: 0 auto; border-radius: 16px; touch-action: none; }
 .sim { height: min(62vh, 420px); display: block; touch-action: none; }
 .hero-card { padding: 10px; }
 .view-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
@@ -173,7 +183,7 @@ dialog { border: 0; border-radius: 18px; padding: 16px; max-width: 92vw; backgro
   right: 0;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
   background: color-mix(in srgb, var(--card) 92%, transparent);
@@ -214,6 +224,26 @@ dialog { border: 0; border-radius: 18px; padding: 16px; max-width: 92vw; backgro
 }
 .more-sheet button { width: 100%; text-align: left; }
 code { font-family: ui-monospace, monospace; font-size: 0.86em; }
+.warn { color: var(--danger); font-weight: 650; }
+.steps { margin: 0 0 10px; padding-left: 1.2rem; }
+.steps li { margin: 2px 0; color: var(--muted); }
+.steps li.done { color: var(--ok); }
+.steps li.done::marker { content: "✓ "; }
+.steps li.active { color: var(--ink); font-weight: 650; }
+.steps li.paused { color: var(--danger); }
+.mat-diagram { width: 100%; max-width: 280px; background: #1d6b45; border-radius: 12px; display: block; margin: 8px 0; }
+#preview-stage { position: relative; }
+.rotate-handle {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 48px;
+  min-height: 48px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 1.3rem;
+}
 @media (min-width: 900px) {
   body { max-width: 1120px; margin: 0 auto; padding-bottom: 108px; }
   .appbar { grid-template-columns: auto 1fr auto; }

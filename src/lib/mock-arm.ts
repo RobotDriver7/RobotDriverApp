@@ -75,6 +75,15 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("M1008")) {
       return `COORD- X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\nok\n`;
     }
+    if (upper.startsWith("M122")) {
+      return "M122 mock: TMC driver status is not a live FYSETC report\nok\n";
+    }
+    if (upper.startsWith("M914")) {
+      return "Unknown command: M914\nok\n";
+    }
+    if (upper.startsWith("M906")) {
+      return "XYZE driver current: 600\nok\n";
+    }
     if (upper.startsWith("M114")) {
       return `X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\n@ current_module: LASER\nok\n`;
     }
@@ -89,6 +98,8 @@ export class MockArmPort implements BytePort {
         return `CAMPONG ${token}\nok\n`;
       }
       if (/^CAMSNAP\b/i.test(payload)) {
+        if (this.camera === "silent") return "";
+        if (this.camera === "missing") return "ok\n";
         return `ok\n${cameraImageLines(mockCameraJpeg()).join("\n")}\n`;
       }
       return "ok\n";

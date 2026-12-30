@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v4";
+const CACHE = "huenit-shell-v6";
 const SHELL = [
   "/",
   "/index.html",
@@ -11,6 +11,8 @@ const SHELL = [
   "/fonts/HuenitSans.ttf",
   "/fonts/HuenitSerif.ttf",
   "/fonts/HuenitMono.ttf",
+  "/corner-stop.svg",
+  "/corner-stop.stl",
 ];
 
 self.addEventListener("install", (event) => {

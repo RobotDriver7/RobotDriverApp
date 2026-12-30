@@ -81,6 +81,21 @@ export function invertHomography(map: Homography): Homography | null {
   return { h: [A / det, B / det, C / det, D / det, E / det, F / det, G / det, H / det, I / det] };
 }
 
+/** Apply `first`, then `second`. */
+export function composeHomography(second: Homography, first: Homography): Homography {
+  const a = second.h;
+  const b = first.h;
+  const h = new Array<number>(9);
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      h[row * 3 + col] =
+        a[row * 3]! * b[col]! + a[row * 3 + 1]! * b[3 + col]! + a[row * 3 + 2]! * b[6 + col]!;
+    }
+  }
+  const scale = h[8] || 1;
+  return { h: h.map((value) => value / scale) };
+}
+
 export function mapPolygon(map: Homography, points: readonly Point2[]): Point2[] {
   const out: Point2[] = [];
   for (const point of points) {

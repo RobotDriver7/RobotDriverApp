@@ -91,6 +91,36 @@ The app remembers the paired device id for one-tap reconnect when the browser st
 
 Firmware strings include ESP Wi-Fi connect and ping (`Connecting to WiFi...`, `www.google.com`). No HTTP server, WebSocket, or documented G-code TCP port was found. A browser cannot open raw TCP, so this app does not offer a Wi-Fi control path. A later bridge would need a WebSocket or a small local proxy if a port is confirmed.
 
+## Cutting mat, registration, and height
+
+The reference surface is an 8×6 inch green cutting mat: white 1 inch grid, half-inch lines in the middle, 1/8 inch ruler ticks, numbers 1–8 and 1–6, and 30/45/60° lines from the (1, 1) inch intersection. One inch is 25.4 mm, so the working area is 203.2 × 152.4 mm. The mat origin is the outer ruler corner beside the angle fan.
+
+The preview can show a top-down mat map. The camera photo is warped by the mat homography onto that 8×6 inch rectangle, then the app draws the inch grid, the detected workpiece outline, the fitted design, and the reachable-sector edge. Readouts are in inches: object center X/Y on the mat grid, size, and rotation. The raw photo remains available as a toggle.
+
+Camera calibration finds the green mat, the four outer white ruler corners at (0, 0), (8, 0), (8, 6), and (0, 6), and a pixel-to-millimetre homography. Orientation uses the grid and the angle fan. A low-confidence or uncertain orientation asks for another picture.
+
+Mat-to-arm registration teaches those same four ruler corners. At each corner the app reads `M1008 A3`, then fits a similarity pose (position, rotation, and scale) by least squares. Residual error is reported per corner. A corner outside the reachable sector can be skipped, and three reachable corners are enough. Pixel-to-arm is the mat pose composed with the camera homography.
+
+Work Z increases upward:
+
+`work Z = mat surface Z + workpiece height + laser focus distance`
+
+The mat surface Z comes from the registered corner heights. The plane fit flags a tilt above 1.5° or a Z spread above 2 mm. Workpiece height is the distance from the mat top to the workpiece top. If laser-dot triangulation is calibrated, Auto placement can measure that height; otherwise the manual height field is used.
+
+Laser-dot triangulation is contactless. Calibrate once on the bare mat at two Z heights, then compare the dot position on the workpiece with the bare-mat sample. It needs a visible pointer dot and a camera snapshot. It is not a substitute for the focus helper.
+
+No-camera placement is repeatable without detection. The user seats the workpiece against a corner stop, tape edge or the printable L-square, at a chosen grid point. The default stop is the (1, 1) inch intersection. The lower-left corner of the piece sits on that point. The same mat map shows the entered size and shape.
+
+## Pointer, PVC, and StallGuard
+
+Pointer mode uses the same `M1601` power scale as the burn. Calibration runs once on the PVC reference mat and that one level is used everywhere. The ramp uses short pulses, starts at zero, stops at the first clearly visible level, and never exceeds `S5` (0.5%). Even 1% of the 2.5 W laser is about 25 mW, so goggles, a session confirmation, and the watchdog apply to pointer mode. The pointer is not fired when there is no mat surface under the pose, including poses outside the reachable sector.
+
+PVC can release chlorine if the laser marks the mat. Burn paths stay inside the workpiece with at least a 3 mm margin. Laser-on moves are clipped to that inset; travel moves stay, and the laser turns off at the boundary. Masking tape or paper on the mat corner is the recommended pointer target.
+
+`M122` and `M914` are sent only as hardware checks. Firmware strings examined here include `M906`, StallGuard threshold text, and TMC connection errors. `M122` was not found in that firmware string table. Community notes say `M122 B` is system information. The checks show the raw reply and a supported, unsupported, or unknown verdict. StallGuard is used as an extra contact signal only when `M914` is judged supported.
+
+Experimental encoder touch-off is off by default. It is for a spring-loaded probe, never the laser lens. The fallback is a guided paper test in 0.1 mm steps until the paper drags.
+
 ## Safety used by the app
 
 - Laser off on stop, job end, and disconnect

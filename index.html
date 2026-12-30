@@ -59,6 +59,17 @@
           <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
           <p id="pose" class="pose">X — Y — Z —</p>
           <p id="camera-bridge-status" class="note">Camera bridge: not heard yet. After every power-up, press the camera button.</p>
+          <details class="help">
+            <summary>Getting started</summary>
+            <ol>
+              <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
+              <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
+              <li>On Preview, the app photographs the 8×6 inch mat and shows a top-down map. Drag to move, use the rotate handle, then Confirm.</li>
+              <li>If the camera is unavailable, place the piece against a corner stop at a grid point, default (1, 1), and enter its size.</li>
+              <li>Burn traces the outline with the low-power pointer, then engraves. Stop is always available. Wear laser goggles.</li>
+            </ol>
+            <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Register the four outer ruler corners once in Tools if the mat has moved. Add this page to the home screen to use it offline after the first visit.</p>
+          </details>
           <details>
             <summary>Other connections</summary>
             <label>Baud <select id="baud"></select></label>
@@ -73,52 +84,206 @@
       <section id="tab-place" class="tab hidden">
         <div class="card" id="design-card">
           <h2>Design</h2>
-          <p class="note">Take a photo, pick one from the gallery, or start from text, a shape, or a QR code.</p>
+          <p class="note">Choose the design to burn: a photo, text, a shape, or a QR code. The mat picture is taken on the next step.</p>
           <div class="row">
             <label class="filebtn">Take photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
             <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
           </div>
           <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" />
-          <label>Engrave mode
-            <select id="raster-mode">
-              <option value="outline">Outline / trace</option>
-              <option value="dither">Dithered photo</option>
-              <option value="grayscale">Grayscale</option>
-              <option value="threshold">Threshold</option>
-            </select>
-          </label>
-          <div class="seg" data-seg="raster-mode" role="group" aria-label="Engrave mode">
-            <button type="button" data-value="outline">Outline</button>
-            <button type="button" data-value="dither">Dither</button>
-            <button type="button" data-value="grayscale">Gray</button>
-            <button type="button" data-value="threshold">Threshold</button>
+          <div class="row">
+            <button id="make-text" type="button">Text</button>
+            <button id="make-shape" type="button">Shape</button>
+            <button id="make-qr" type="button">QR</button>
+          </div>
+          <details>
+            <summary>More design choices</summary>
+            <label>Engrave mode
+              <select id="raster-mode">
+                <option value="outline">Outline / trace</option>
+                <option value="dither">Dithered photo</option>
+                <option value="grayscale">Grayscale</option>
+                <option value="threshold">Threshold</option>
+              </select>
+            </label>
+            <div class="seg" data-seg="raster-mode" role="group" aria-label="Engrave mode">
+              <button type="button" data-value="outline">Outline</button>
+              <button type="button" data-value="dither">Dither</button>
+              <button type="button" data-value="grayscale">Gray</button>
+              <button type="button" data-value="threshold">Threshold</button>
+            </div>
+            <div class="grid2">
+              <label>Text <input id="design-text" type="text" value="HUENIT" /></label>
+              <label>Text size mm <input id="text-size" type="number" value="8" min="3" max="40" /></label>
+              <label>Filled font
+                <select id="filled-font">
+                  <option value="sans">Sans</option>
+                  <option value="serif">Serif</option>
+                  <option value="mono">Mono</option>
+                </select>
+              </label>
+              <label>QR text <input id="qr-text" type="text" value="HUENIT" /></label>
+              <label>Quick shape
+                <select id="quick-shape">
+                  <option value="rect">Rectangle border</option>
+                  <option value="circle">Circle</option>
+                  <option value="triangle">Triangle</option>
+                </select>
+              </label>
+            </div>
+            <button id="make-filled" type="button">Filled text</button>
+          </details>
+          <p id="file-meta" class="note" role="status">No design loaded yet. Pick a photo, text, shape, or QR code.</p>
+          <button id="to-preview" class="primary" type="button" disabled>See placement</button>
+        </div>
+
+        <div class="card hidden" id="preview-card">
+          <h2>Placement</h2>
+          <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
+          <div class="row preview-toggle" role="group" aria-label="Preview view">
+            <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
+            <button id="show-photo" type="button" aria-pressed="false">Raw photo</button>
+          </div>
+          <div class="stage" id="preview-stage">
+            <canvas id="view" width="576" height="432" aria-label="Top-down mat map with the workpiece and design"></canvas>
+            <video id="video" playsinline muted hidden></video>
+            <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
+          </div>
+          <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
+          <p id="work-measure" class="note"></p>
+          <p id="reach-readout" class="note"></p>
+          <div class="row" id="preview-actions">
+            <button id="confirm-place" class="primary" type="button">Confirm</button>
+            <button id="recapture" type="button">Recapture picture</button>
+            <button id="no-camera" type="button">Place without camera</button>
+          </div>
+          <div id="manual-panel" class="next-card hidden">
+            <h2>Corner-stop placement</h2>
+            <p class="note">Seat the piece against a tape edge or the printed L-square. The lower-left corner sits on the chosen grid point. Default is the (1, 1) inch intersection.</p>
+            <div class="grid2">
+              <label>Shape
+                <select id="manual-kind">
+                  <option value="square">Square</option>
+                  <option value="rectangle">Rectangle</option>
+                  <option value="circle">Circle</option>
+                </select>
+              </label>
+              <label>Width inches <input id="manual-w" type="number" min="0.3" max="7" step="0.05" value="3" /></label>
+              <label>Height inches <input id="manual-h" type="number" min="0.3" max="5" step="0.05" value="3" /></label>
+              <label>Stop X inches <input id="manual-x" type="number" min="0" max="7" step="0.125" value="1" /></label>
+              <label>Stop Y inches <input id="manual-y" type="number" min="0" max="5" step="0.125" value="1" /></label>
+            </div>
+            <button id="manual-show" class="primary" type="button">Show on the mat map</button>
+          </div>
+          <div id="need-user" class="next-card hidden">
+            <p id="need-user-text" class="note"></p>
+            <div id="reg-panel" class="hidden">
+              <svg id="mat-diagram" class="mat-diagram" viewBox="0 0 220 170" role="img" aria-label="Mat ruler corners"></svg>
+              <p id="corner-guide" class="note">Registration has not started.</p>
+              <div class="row">
+                <button id="reg-save" class="primary" type="button">Save this corner</button>
+                <button id="reg-skip" type="button">Skip, corner unreachable</button>
+                <button id="nudge-x-" type="button">X−</button>
+                <button id="nudge-x+" type="button">X+</button>
+                <button id="nudge-y-" type="button">Y−</button>
+                <button id="nudge-y+" type="button">Y+</button>
+              </div>
+              <p id="reg-status" class="note">Touch each outer ruler corner.</p>
+              <p id="reg-residuals" class="note"></p>
+            </div>
+            <div id="pointer-panel" class="hidden">
+              <p class="warn">Wear goggles. The ramp uses very short pulses, starts at zero, and stops at the first clearly visible dot. Power stays at or below S5. A strip of masking tape or paper on the mat corner is a safer target than bare PVC.</p>
+              <button id="pointer-pulse" class="primary" type="button">Pulse next level</button>
+              <button id="pointer-visible" type="button">Dot is clearly visible</button>
+              <p id="pointer-status" class="note">Pointer not calibrated.</p>
+            </div>
+          </div>
+          <div id="camera-next" class="next-card hidden">
+            <h2>Install camera bridge</h2>
+            <p id="camera-next-reason" class="note"></p>
+            <ol>
+              <li>Connect DC power to the arm before attaching the camera.</li>
+              <li>Install both <code>/flash/bridge.py</code> and <code>/flash/main.py</code>.</li>
+              <li>Press the camera button after every power-up. Amber LEDs mean the launcher failed.</li>
+            </ol>
+            <div class="row">
+              <button id="install-bridge-card" class="primary" type="button">Install camera bridge</button>
+              <button id="restore-bridge" type="button">Restore stock camera software</button>
+              <button id="use-phone-camera" type="button">Use phone camera instead</button>
+            </div>
+            <p id="install-status" class="note"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-tools" class="tab hidden">
+        <div class="card"><h2>Tools</h2><p class="note">Material, calibration, checks, jog, history, and manual controls. The main job flow does not need these.</p></div>
+        <div class="card" id="help-card">
+          <h2>Help</h2>
+          <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
+          <p class="note">No camera: print the corner stop or tape an L, seat the piece on a grid point, and enter the size. The same map shows the placement.</p>
+          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. Power stays at or below S5. G28 is never sent.</p>
+        </div>
+        <div class="card" id="stop-card">
+          <h2>Corner stop</h2>
+          <p class="note">Print the L at 100% scale, or cut the SVG. The inner corner sits on the grid point you choose, default (1, 1). Arms are 60 mm long and 12 mm wide. The STL is 4 mm thick.</p>
+          <div class="row">
+            <a class="filebtn" href="/corner-stop.svg" download>Download SVG</a>
+            <a class="filebtn" href="/corner-stop.stl" download>Download STL</a>
+          </div>
+        </div>
+        
+        <div class="card" id="auto-card">
+          <h2>Mat setup</h2>
+          <p class="note">Tape the mat or use a corner stop. Register the four outer ruler corners once. If the mat has not moved, reuse that pose.</p>
+          <p class="warn">PVC mats can release chlorine if the laser marks them. Burns stay inside the workpiece, with at least a 3 mm margin.</p>
+          <ol id="auto-steps" class="steps">
+            <li data-step="connect">Connect</li>
+            <li data-step="capture">Capture</li>
+            <li data-step="snap">Snapshot</li>
+            <li data-step="detect">Detect</li>
+            <li data-step="fit">Fit</li>
+            <li data-step="confirm-fit">Confirm</li>
+            <li data-step="frame">Frame</li>
+            <li data-step="confirm-burn">Burn confirm</li>
+            <li data-step="burn">Burn</li>
+          </ol>
+          <div class="row">
+            <button id="auto-start" type="button">Run placement again</button>
+            <button id="auto-confirm" type="button">Confirm</button>
+            <button id="sample-mat" type="button">Sample mat</button>
+            <button id="mat-unmoved" type="button">Mat hasn't moved</button>
+            <button id="reg-start" type="button">Start corner registration</button>
+            <button id="reg-redo" type="button">Redo flagged corner</button>
+            <button id="show-center" type="button">Show center</button>
+          </div>
+          <p id="auto-status" class="note"></p>
+          <p id="mat-status" class="note">No mat detected yet.</p>
+          <h2>Pointer on the reference mat</h2>
+          <p class="note">One pointer level is used everywhere. Optional per-material tuning stays here.</p>
+          <div class="row">
+            <button id="pointer-cal" type="button">Calibrate pointer on the mat</button>
+            <button id="pointer-off" type="button">Pointer off</button>
+            <button id="pointer-save" type="button">Save optional material pointer</button>
           </div>
           <div class="grid2">
-            <label>Text <input id="design-text" type="text" value="HUENIT" /></label>
-            <label>Text size mm <input id="text-size" type="number" value="8" min="3" max="40" /></label>
-            <label>Filled font
-              <select id="filled-font">
-                <option value="sans">Sans</option>
-                <option value="serif">Serif</option>
-                <option value="mono">Mono</option>
-              </select>
-            </label>
-            <label>QR text <input id="qr-text" type="text" value="HUENIT" /></label>
-            <label>Quick shape
-              <select id="quick-shape">
-                <option value="rect">Rectangle border</option>
-                <option value="circle">Circle</option>
-                <option value="triangle">Triangle</option>
-              </select>
-            </label>
+            <label>Threshold S <input id="pointer-threshold" type="number" min="1" max="5" step="1" value="1" /></label>
+            <label>Pointer S <input id="pointer-s" type="number" min="1" max="5" step="1" value="1" /></label>
           </div>
+          <h2>Surface height</h2>
           <div class="row">
-            <button id="make-text" type="button">Stroke text</button>
-            <button id="make-filled" type="button">Filled text</button>
-            <button id="make-qr" type="button">QR code</button>
-            <button id="make-shape" type="button">Quick shape</button>
+            <button id="paper-down" type="button">Paper step down 0.1 mm</button>
+            <button id="paper-save" type="button">Save paper surface Z</button>
+            <button id="apply-surface-z" type="button">Apply surface Z</button>
+            <button id="touch-run" type="button">Run encoder touch-off</button>
+            <button id="dot-cal-1" type="button">Save dot at Z height 1</button>
+            <button id="dot-cal-2" type="button">Save dot at Z height 2</button>
+            <button id="dot-measure" type="button">Measure height from dot</button>
           </div>
-          <p id="file-meta" class="note">No design loaded yet.</p>
+          <label class="check"><input id="touch-enable" type="checkbox" /> Experimental encoder touch-off</label>
+          <p class="warn">Experimental. Use a spring-loaded probe tip, never the laser lens.</p>
+          <p id="touch-status" class="note">No surface probe recorded.</p>
+          <p id="dot-status" class="note">Dot height is not calibrated.</p>
+          <p id="surface-note" class="note">Work Z = mat surface Z + workpiece height + laser focus distance.</p>
         </div>
 
         <div class="card" id="lineup-card">
@@ -135,31 +300,7 @@
             <button id="lineup" class="primary" type="button">Line up workpiece</button>
           </div>
           <p id="camera-status" class="note">Snap uses the camera bridge on the arm USB or Bluetooth link: M118 P0 CAMPING, then CAMSNAP.</p>
-          <div id="camera-next" class="next-card hidden">
-            <h2>Install camera bridge</h2>
-            <p id="camera-next-reason" class="note"></p>
-            <ol>
-              <li>Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.</li>
-              <li>The bridge needs both files on the camera: <code>/flash/bridge.py</code> and the launcher <code>/flash/main.py</code>.</li>
-              <li>Unplug the camera from the arm and plug it into a computer with the camera’s own USB-C cable.</li>
-              <li>On desktop Chrome or Edge, press Install camera bridge and choose the camera port. The installer backs up the stock main.py first.</li>
-              <li>Remount the camera on the arm. Stock firmware runs <code>/flash/main.py</code> only when the camera button is pressed at the stock screen, so press that button after every power-up.</li>
-              <li>The eye LEDs change when the bridge starts. Amber means the launcher failed.</li>
-              <li>The camera then sends CAMREADY, then CAMALIVE every 3 seconds. This page shows Camera bridge running when that heartbeat arrives. If it does not, press the camera button.</li>
-              <li>Reconnect this page to the arm, move to the capture pose, and snap again.</li>
-            </ol>
-            <p class="note">A phone cannot program the camera. Use a computer for the one-click install, or use the phone camera now.</p>
-            <div class="row">
-              <button id="install-bridge-card" class="primary" type="button">Install camera bridge</button>
-              <button id="restore-bridge" type="button">Restore stock camera software</button>
-              <button id="use-phone-camera" type="button">Use phone camera instead</button>
-            </div>
-            <p id="install-status" class="note"></p>
-          </div>
-          <div class="stage">
-            <canvas id="view" width="640" height="480"></canvas>
-            <video id="video" playsinline muted hidden></video>
-          </div>
+          
           <p id="shape-status" class="note">No workpiece detected yet.</p>
           <label class="slider">Margin <output id="margin-out">3 mm</output>
             <input id="margin" type="range" value="3" min="0" max="20" step="0.5" />
@@ -224,6 +365,14 @@
             <label>Line interval mm <input id="interval" type="number" min="0.05" max="1" step="0.01" value="0.15" /></label>
             <label>Thickness mm <input id="thickness" type="number" min="0" max="40" step="0.1" value="3" /></label>
             <label>Focus Z <input id="work-z" type="number" value="0" step="0.1" /></label>
+            <label>Workpiece height <input id="work-height" type="number" min="0" max="80" step="0.1" value="3" /></label>
+            <label>Height unit
+              <select id="height-unit">
+                <option value="mm" selected>mm</option>
+                <option value="in">inches</option>
+              </select>
+            </label>
+            <label>Laser focus distance mm <input id="focus-distance" type="number" step="0.1" value="0" /></label>
             <label>Save as <input id="preset-name" type="text" placeholder="My basswood" /></label>
           </div>
           <p id="focus-note" class="note">Set thickness, jog until the spot is smallest, then save Focus Z with the preset.</p>
@@ -308,13 +457,12 @@
 
       <section id="tab-run" class="tab hidden">
         <div id="drop" class="card drop">
-          <h2>Frame, then burn</h2>
-          <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
-          <p id="run-meta" class="note">Drop a G-code file here.</p>
-          <pre id="preview-code" class="code"></pre>
+          <h2>Burn</h2>
+          <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop is always available.</p>
+          <p id="run-meta" class="note">Confirm a placement first. The job appears here.</p>
           <p class="note">G28 is blocked. The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for motion with M400 after moves</label>
-          <label class="check"><input id="need-reference" type="checkbox" checked /> Re-reference before each job</label>
+          <label class="check"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
           <div class="progress"><div id="bar"></div></div>
           <p id="progress-text" class="note">Idle</p>
           <p id="time-left" class="note"></p>
@@ -324,6 +472,14 @@
             <button id="resume" type="button">Resume</button>
             <button id="stop" type="button">Stop stream</button>
           </div>
+        </div>
+      </section>
+
+      <section id="tab-manual" class="tab hidden">
+        <div class="card">
+          <h2>Manual G-code</h2>
+          <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
+          <pre id="preview-code" class="code"></pre>
         </div>
         <div class="card">
           <h2>Re-reference and skew</h2>
@@ -404,6 +560,11 @@
           <h2>Hardware checks</h2>
           <p class="note">These checks never send G28.</p>
           <button id="run-checks" class="primary" type="button">Run checks</button>
+          <div class="row">
+            <button id="check-m122" type="button">Check M122 driver status</button>
+            <button id="check-m914" type="button">Check M914 StallGuard</button>
+          </div>
+          <p id="driver-verdict" class="note">M122 and M914 have not been checked. These ask whether the FYSETC E4 TMC2209 StallGuard is exposed.</p>
           <pre id="check-out" class="code"></pre>
         </div>
       </section>
@@ -421,41 +582,24 @@
     </main>
 
     <nav class="flow" aria-label="Job flow">
-      <button type="button" data-flow="connect" class="active">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h4v3H7zm6 0h4v3h-4zM8 14h8v2H8z"/><path d="M4 4h16v16H4z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        Connect
-      </button>
-      <button type="button" data-flow="design">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l4-9 4 5 3-3 5 7H4z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        Design
-      </button>
-      <button type="button" data-flow="lineup">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2"/></svg>
-        Line up
-      </button>
-      <button type="button" data-flow="frame">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        Frame
-      </button>
-      <button type="button" data-flow="burn">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2 4-2 5 0 9 3-2 5 1 4 4a6 6 0 1 1-10-1c1-3 4-4 6-12z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        Burn
-      </button>
-      <button type="button" id="more-toggle" aria-expanded="false" aria-controls="more-sheet">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
-        More
-      </button>
+      <button type="button" data-flow="connect" class="active">Connect</button>
+      <button type="button" data-flow="design">Design</button>
+      <button type="button" data-flow="preview">Preview</button>
+      <button type="button" data-flow="burn">Burn</button>
+      <button type="button" id="more-toggle" data-flow="tools" aria-expanded="false" aria-controls="more-sheet">Tools</button>
     </nav>
 
-    <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="More">
-      <button type="button" data-tab="preview">Preview</button>
+    <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="Tools">
+      <button type="button" data-tab="preview">3D path</button>
       <button type="button" data-tab="jobs">Jobs</button>
       <button type="button" data-tab="arm">Arm</button>
       <button type="button" data-tab="checks">Checks</button>
       <button type="button" data-tab="settings">Settings</button>
+      <button type="button" data-tab="manual">G-code and reference</button>
+      <button type="button" data-tab="tools">Mat and laser tools</button>
     </div>
 
-    <dialog id="confirm">
+    <dialog id="confirm" aria-labelledby="confirm-text">
       <form method="dialog">
         <p id="confirm-text"></p>
         <div class="row">

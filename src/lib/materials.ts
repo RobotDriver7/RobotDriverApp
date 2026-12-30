@@ -22,6 +22,14 @@ export interface MaterialPreset {
   focusZ?: number;
   /** Optional Z drop after each pass. */
   zStepMm?: number;
+  /** Mat top to workpiece top, millimetres. */
+  workpieceHeightMm?: number;
+  /** Extra Z from the workpiece top to the focused spot. */
+  focusDistanceMm?: number;
+  /** Lowest visible M1601 S. */
+  laserThresholdS?: number;
+  /** Highest visible M1601 S that left no mark. */
+  pointerS?: number;
   notes: string;
 }
 
@@ -149,6 +157,10 @@ export function clampPreset(input: MaterialPreset): MaterialPreset {
     thicknessMm: clamp(input.thicknessMm ?? 3, 0, 40),
     focusZ: clamp(input.focusZ ?? 0, -20, 80),
     zStepMm: clamp(input.zStepMm ?? 0, 0, 2),
+    workpieceHeightMm: clamp(input.workpieceHeightMm ?? input.thicknessMm ?? 3, 0, 80),
+    focusDistanceMm: clamp(input.focusDistanceMm ?? 0, -20, 80),
+    laserThresholdS: Math.round(clamp(input.laserThresholdS ?? 1, 1, 40)),
+    pointerS: Math.round(clamp(input.pointerS ?? input.laserThresholdS ?? 1, 1, 40)),
     notes: input.notes.trim(),
   };
 }

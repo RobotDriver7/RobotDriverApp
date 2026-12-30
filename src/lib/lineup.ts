@@ -98,13 +98,6 @@ function maxScaleInside(
     }
     return lo;
   }
-  if (shape.kind === "square" || shape.kind === "rectangle") {
-    const availW = Math.max(1, shape.width - margin * 2);
-    const availH = Math.max(1, shape.height - margin * 2);
-    const alignedW = designWidth >= designHeight ? availW : availH;
-    const alignedH = designWidth >= designHeight ? availH : availW;
-    return Math.min(alignedW / designWidth, alignedH / designHeight);
-  }
   let lo = 0;
   let hi = 4;
   for (let i = 0; i < 24; i++) {

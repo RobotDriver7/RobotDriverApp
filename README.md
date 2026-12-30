@@ -6,12 +6,14 @@ Live app: anyone with the published link can open it. USB and Bluetooth still ne
 
 ## Phone flow
 
-Connect, Photo or design, Line up, Frame, Burn.
+Connect, Design, Preview, Burn.
 
-1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout.
-2. Take a photo, pick one from the gallery, or make stroke text, filled text, a quick shape, a border, or a QR code.
-3. Move to the capture pose and snap the arm camera when the bridge is installed. Camera lineup is the recommended path: the app finds a triangle, square, rectangle, circle, or oval and fits the design inside it. Corner teaching is the fallback.
-4. Frame the job, then burn.
+1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout. Mock arm tries the flow with no hardware.
+2. Choose the design to burn: a photo, text, a shape, or a QR code.
+3. Preview photographs the 8×6 inch mat, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid, with the workpiece, the fitted design, inch readouts, and the reachable-sector edge. Drag to move, use the rotate handle, then Confirm. Raw photo is a toggle.
+4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available.
+
+Material presets, the test grid, corner registration, pointer calibration, height, jog, console, and checks live in Tools.
 
 ## Use
 
@@ -32,7 +34,9 @@ Connect DC power to the arm before attaching the camera. The bridge needs both `
 
 Install the bridge once by plugging the camera into the computer. The camera cannot be programmed through the arm. If the bridge is missing, use the phone or webcam, then calibrate that view at the same capture pose.
 
-The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources. Jobs that leave that sector are blocked.
+The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources, mat registration, pointer limits, and PVC clipping. Jobs that leave that sector are blocked.
+
+No camera: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the chosen grid point, default (1, 1), and enter the size.
 
 A second serial connection to the camera’s own USB port is only under **Advanced**.
 

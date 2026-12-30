@@ -182,7 +182,7 @@ export function rasterToGcode(
 
 export function frameGcode(
   corners: readonly { x: number; y: number }[],
-  options: { z: number; feed: number; minimalPower: boolean; power: number; scale: PowerScale },
+  options: { z: number; feed: number; minimalPower: boolean; power: number; scale: PowerScale; pointerS?: number },
 ): string {
   if (corners.length < 2) return "";
   const lines = [
@@ -194,7 +194,11 @@ export function frameGcode(
   ];
   const first = corners[0]!;
   lines.push(`G0 X${first.x.toFixed(2)} Y${first.y.toFixed(2)} F${options.feed}`);
-  if (options.minimalPower) lines.push(laserOnCommand(Math.min(options.power, 0.02), options.scale));
+  if (options.pointerS && options.pointerS > 0 && laserDialect() === "huenit") {
+    lines.push(`M1601 S${Math.round(options.pointerS)}`);
+  } else if (options.minimalPower) {
+    lines.push(laserOnCommand(Math.min(options.power, 0.02), options.scale));
+  }
   for (let i = 1; i <= corners.length; i++) {
     const point = corners[i % corners.length]!;
     lines.push(`G1 X${point.x.toFixed(2)} Y${point.y.toFixed(2)} F${options.feed}`);

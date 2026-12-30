@@ -1,6 +1,6 @@
 {
-  "name": "HUENIT G-code",
-  "short_name": "HUENIT",
+  "name": "robotdriver",
+  "short_name": "robotdriver",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101318",

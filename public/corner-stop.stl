@@ -1,0 +1,142 @@
+solid corner_stop
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 4.0
+      vertex 60 0 4.0
+      vertex 60 12 4.0
+    endloop
+  endfacet
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 4.0
+      vertex 60 12 4.0
+      vertex 0 12 4.0
+    endloop
+  endfacet
+  facet normal 0 0 -1
+    outer loop
+      vertex 0 0 0.0
+      vertex 60 12 0.0
+      vertex 60 0 0.0
+    endloop
+  endfacet
+  facet normal 0 0 -1
+    outer loop
+      vertex 0 0 0.0
+      vertex 0 12 0.0
+      vertex 60 12 0.0
+    endloop
+  endfacet
+  facet normal 0 0 1
+    outer loop
+      vertex 0 12 4.0
+      vertex 12 12 4.0
+      vertex 12 60 4.0
+    endloop
+  endfacet
+  facet normal 0 0 1
+    outer loop
+      vertex 0 12 4.0
+      vertex 12 60 4.0
+      vertex 0 60 4.0
+    endloop
+  endfacet
+  facet normal 0 0 -1
+    outer loop
+      vertex 0 12 0.0
+      vertex 12 60 0.0
+      vertex 12 12 0.0
+    endloop
+  endfacet
+  facet normal 0 0 -1
+    outer loop
+      vertex 0 12 0.0
+      vertex 0 60 0.0
+      vertex 12 60 0.0
+    endloop
+  endfacet
+  facet normal 0.0 -1.0 0
+    outer loop
+      vertex 0 0 0.0
+      vertex 60 0 0.0
+      vertex 60 0 4.0
+    endloop
+  endfacet
+  facet normal 0.0 -1.0 0
+    outer loop
+      vertex 0 0 0.0
+      vertex 60 0 4.0
+      vertex 0 0 4.0
+    endloop
+  endfacet
+  facet normal 1.0 0.0 0
+    outer loop
+      vertex 60 0 0.0
+      vertex 60 12 0.0
+      vertex 60 12 4.0
+    endloop
+  endfacet
+  facet normal 1.0 0.0 0
+    outer loop
+      vertex 60 0 0.0
+      vertex 60 12 4.0
+      vertex 60 0 4.0
+    endloop
+  endfacet
+  facet normal 0.0 1.0 0
+    outer loop
+      vertex 60 12 0.0
+      vertex 12 12 0.0
+      vertex 12 12 4.0
+    endloop
+  endfacet
+  facet normal 0.0 1.0 0
+    outer loop
+      vertex 60 12 0.0
+      vertex 12 12 4.0
+      vertex 60 12 4.0
+    endloop
+  endfacet
+  facet normal 1.0 0.0 0
+    outer loop
+      vertex 12 12 0.0
+      vertex 12 60 0.0
+      vertex 12 60 4.0
+    endloop
+  endfacet
+  facet normal 1.0 0.0 0
+    outer loop
+      vertex 12 12 0.0
+      vertex 12 60 4.0
+      vertex 12 12 4.0
+    endloop
+  endfacet
+  facet normal 0.0 1.0 0
+    outer loop
+      vertex 12 60 0.0
+      vertex 0 60 0.0
+      vertex 0 60 4.0
+    endloop
+  endfacet
+  facet normal 0.0 1.0 0
+    outer loop
+      vertex 12 60 0.0
+      vertex 0 60 4.0
+      vertex 12 60 4.0
+    endloop
+  endfacet
+  facet normal -1.0 0.0 0
+    outer loop
+      vertex 0 60 0.0
+      vertex 0 0 0.0
+      vertex 0 0 4.0
+    endloop
+  endfacet
+  facet normal -1.0 0.0 0
+    outer loop
+      vertex 0 60 0.0
+      vertex 0 0 4.0
+      vertex 0 60 4.0
+    endloop
+  endfacet
+endsolid corner_stop
