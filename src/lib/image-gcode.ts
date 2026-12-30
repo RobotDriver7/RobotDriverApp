@@ -1,4 +1,4 @@
-import { laserOnCommand, LASER_OFF_COMMAND, type PowerScale } from "./laser";
+import { laserDialect, laserOnCommand, LASER_ARM_COMMAND, LASER_DISARM_COMMAND, LASER_OFF_COMMAND, type PowerScale } from "./laser";
 import { designPointToArm, type JobPlacement } from "./placement";
 
 export interface RasterOptions {
@@ -9,10 +9,12 @@ export interface RasterOptions {
   travelFeed: number;
   z: number;
   threshold: number;
-  mode: "threshold" | "dither";
+  mode: "threshold" | "dither" | "grayscale";
   /** Raster line spacing in millimeters. */
   lineIntervalMm?: number;
   passes?: number;
+  /** Optional Z drop after each pass, in millimeters. */
+  zStepMm?: number;
 }
 
 export interface Polyline {
@@ -35,17 +37,23 @@ export function polylinesToGcode(
     designWidth: number;
     designHeight: number;
     passes?: number;
+    zStepMm?: number;
   },
 ): string {
   const passes = Math.max(1, Math.min(8, Math.round(options.passes ?? 1)));
+  const zStep = Math.max(0, options.zStepMm ?? 0);
   const out = [
     "; Generated laser outline",
     "G21",
     "G90",
+    ...(laserDialect() === "huenit" ? [LASER_ARM_COMMAND] : []),
     LASER_OFF_COMMAND,
     `G0 Z${fmt(options.z)} F${options.travelFeed}`,
   ];
   for (let pass = 0; pass < passes; pass++) {
+    out.push(`; PASS ${pass + 1}/${passes}`);
+    const z = options.z - pass * zStep;
+    out.push(`G0 Z${fmt(z)} F${options.travelFeed}`);
     for (const line of lines) {
       if (line.points.length < 2) continue;
       const start = designPointToArm(
@@ -67,6 +75,7 @@ export function polylinesToGcode(
     }
   }
   out.push(LASER_OFF_COMMAND);
+  if (laserDialect() === "huenit") out.push(LASER_DISARM_COMMAND);
   return out.join("\n") + "\n";
 }
 
@@ -109,15 +118,19 @@ export function rasterToGcode(
   const interval = options.lineIntervalMm && options.lineIntervalMm > 0 ? options.lineIntervalMm : options.placement.heightMm / Math.max(1, height);
   const lineCount = Math.max(1, Math.min(800, Math.round(options.placement.heightMm / interval)));
   const passes = Math.max(1, Math.min(8, Math.round(options.passes ?? 1)));
+  const zStep = Math.max(0, options.zStepMm ?? 0);
   const out = [
     "; Generated laser raster",
     "G21",
     "G90",
+    ...(laserDialect() === "huenit" ? [LASER_ARM_COMMAND] : []),
     LASER_OFF_COMMAND,
     `G0 Z${options.z.toFixed(2)} F${options.travelFeed}`,
   ];
 
   for (let pass = 0; pass < passes; pass++) {
+    out.push(`; PASS ${pass + 1}/${passes}`);
+    out.push(`G0 Z${(options.z - pass * zStep).toFixed(2)} F${options.travelFeed}`);
     for (let line = 0; line < lineCount; line++) {
       const row = lineCount === 1 ? 0 : line / (lineCount - 1);
       const y = Math.min(height - 1, Math.round(row * (height - 1)));
@@ -125,6 +138,21 @@ export function rasterToGcode(
       const leftToRight = line % 2 === 0;
       const xs = leftToRight ? [...Array(width).keys()] : [...Array(width).keys()].reverse();
       while (x < xs.length) {
+        if (options.mode === "grayscale") {
+          while (x < xs.length && gray[y * width + xs[x]!]! > 245) x++;
+          if (x >= xs.length) break;
+          const startX = xs[x]!;
+          const darkness = 1 - gray[y * width + startX]! / 255;
+          while (x < xs.length && Math.abs(1 - gray[y * width + xs[x]!]! / 255 - darkness) < 0.08 && gray[y * width + xs[x]!]! <= 245) x++;
+          const endX = xs[x - 1]!;
+          const a = designPointToArm((startX / Math.max(1, width - 1)) * options.placement.widthMm, (1 - row) * options.placement.heightMm, options.placement);
+          const b = designPointToArm((endX / Math.max(1, width - 1)) * options.placement.widthMm, (1 - row) * options.placement.heightMm, options.placement);
+          out.push(`G0 X${a.x.toFixed(2)} Y${a.y.toFixed(2)} F${options.travelFeed}`);
+          out.push(laserOnCommand(options.power * Math.max(0.05, darkness), options.scale));
+          out.push(`G1 X${b.x.toFixed(2)} Y${b.y.toFixed(2)} F${options.feed}`);
+          out.push(LASER_OFF_COMMAND);
+          continue;
+        }
         while (x < xs.length && !ink[y * width + xs[x]!]) x++;
         if (x >= xs.length) break;
         const startX = xs[x]!;
@@ -148,6 +176,7 @@ export function rasterToGcode(
     }
   }
   out.push(LASER_OFF_COMMAND);
+  if (laserDialect() === "huenit") out.push(LASER_DISARM_COMMAND);
   return out.join("\n") + "\n";
 }
 
@@ -156,7 +185,13 @@ export function frameGcode(
   options: { z: number; feed: number; minimalPower: boolean; power: number; scale: PowerScale },
 ): string {
   if (corners.length < 2) return "";
-  const lines = ["G21", "G90", LASER_OFF_COMMAND, `G0 Z${options.z.toFixed(2)} F${options.feed}`];
+  const lines = [
+    "G21",
+    "G90",
+    ...(laserDialect() === "huenit" ? [LASER_ARM_COMMAND] : []),
+    LASER_OFF_COMMAND,
+    `G0 Z${options.z.toFixed(2)} F${options.feed}`,
+  ];
   const first = corners[0]!;
   lines.push(`G0 X${first.x.toFixed(2)} Y${first.y.toFixed(2)} F${options.feed}`);
   if (options.minimalPower) lines.push(laserOnCommand(Math.min(options.power, 0.02), options.scale));
@@ -165,6 +200,7 @@ export function frameGcode(
     lines.push(`G1 X${point.x.toFixed(2)} Y${point.y.toFixed(2)} F${options.feed}`);
   }
   lines.push(LASER_OFF_COMMAND);
+  if (laserDialect() === "huenit") lines.push(LASER_DISARM_COMMAND);
   return lines.join("\n") + "\n";
 }
 

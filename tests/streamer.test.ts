@@ -17,12 +17,13 @@ describe("ack streaming", () => {
     await session.detach();
   });
 
-  it("blocks G28 unless allowed", async () => {
+  it("always blocks G28", async () => {
     const port = new MockArmPort();
     const session = new GcodeSession();
     await session.attach(port);
     const streamer = new GcodeStreamer(session);
-    await expect(streamer.run(parseGcode("G28\n").commands)).rejects.toThrow(/G28/);
+    await expect(streamer.run(parseGcode("G28\n").commands, { allowG28: true })).rejects.toThrow(/G28/);
+    await expect(session.command("G28", 1000)).rejects.toThrow(/G28/);
     await session.detach();
   });
 });

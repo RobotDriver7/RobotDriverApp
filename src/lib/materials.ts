@@ -16,6 +16,12 @@ export interface MaterialPreset {
   passes: number;
   /** Raster line spacing in millimeters. */
   lineIntervalMm: number;
+  /** Material thickness in millimeters, used by the focus helper. */
+  thicknessMm?: number;
+  /** Arm Z where the laser spot is smallest on this material. */
+  focusZ?: number;
+  /** Optional Z drop after each pass. */
+  zStepMm?: number;
   notes: string;
 }
 
@@ -32,6 +38,9 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     speedMmMin: 1800,
     passes: 1,
     lineIntervalMm: 0.15,
+    thicknessMm: 3,
+    focusZ: 0,
+    zStepMm: 0,
     notes: "Pine, basswood, balsa. Light mark.",
   },
   {
@@ -137,6 +146,9 @@ export function clampPreset(input: MaterialPreset): MaterialPreset {
     speedMmMin: clamp(input.speedMmMin, 60, 6000),
     passes: Math.round(clamp(input.passes, 1, 8)),
     lineIntervalMm: clamp(input.lineIntervalMm, 0.05, 1),
+    thicknessMm: clamp(input.thicknessMm ?? 3, 0, 40),
+    focusZ: clamp(input.focusZ ?? 0, -20, 80),
+    zStepMm: clamp(input.zStepMm ?? 0, 0, 2),
     notes: input.notes.trim(),
   };
 }

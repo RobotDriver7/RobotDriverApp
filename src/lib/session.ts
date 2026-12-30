@@ -1,4 +1,5 @@
 import { decodeAscii, encodeAscii, type BytePort } from "./bytes";
+import { isG28Command } from "./gcode";
 import { JpegAssembler } from "./jpeg";
 import { isAckLine, isBusyLine, isErrorLine, parsePose, type Pose } from "./protocol";
 
@@ -45,6 +46,7 @@ export class GcodeSession {
     resolve: (frame: Uint8Array | null) => void;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
+  private readonly lineListeners = new Set<(line: string) => void>();
   private readonly onLog: (entry: SessionLog) => void;
   private readonly onPose: (pose: Pose) => void;
   private readonly onClosed: (reason?: string) => void;
@@ -110,6 +112,12 @@ export class GcodeSession {
     this.finishJpeg(null);
   }
 
+  /** Camera bridge lines can arrive after the arm has already answered ok. */
+  onLine(listener: (line: string) => void): () => void {
+    this.lineListeners.add(listener);
+    return () => this.lineListeners.delete(listener);
+  }
+
   /**
    * Listen on the already-open arm link for a JPEG frame.
    * No published HUENIT command returns camera images on this port; this only
@@ -132,6 +140,9 @@ export class GcodeSession {
     if (!port || this.closed) throw new CommandError("Not connected");
     const command = line.trim();
     if (!command) throw new CommandError("Empty command");
+    if (isG28Command(command)) {
+      throw new CommandError("G28 is blocked. The HUENIT arm has no limit switches.");
+    }
 
     this.onLog({ kind: "tx", text: command });
 
@@ -194,6 +205,7 @@ export class GcodeSession {
   private handleLine(line: string): void {
     const text = line.trim();
     this.onLog({ kind: "rx", text });
+    for (const listener of this.lineListeners) listener(text);
     const pose = parsePose(text);
     if (pose) {
       if (this.pending) this.pending.pose = pose;

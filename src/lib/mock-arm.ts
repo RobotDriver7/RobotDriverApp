@@ -1,5 +1,7 @@
 import type { BytePort } from "./bytes";
 import { decodeAscii } from "./bytes";
+import { cameraImageLines, cameraPayload } from "./camera-bridge";
+import { mockCameraJpeg } from "./mock-jpeg";
 
 export class MockArmPort implements BytePort {
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
@@ -55,8 +57,22 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("M1008")) {
       return `COORD- X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\nok\n`;
     }
+    if (upper.startsWith("M114")) {
+      return `X:${this.x.toFixed(2)} Y:${this.y.toFixed(2)} Z:${this.z.toFixed(2)}\n@ current_module: LASER\nok\n`;
+    }
     if (upper.startsWith("M115")) return "FIRMWARE_NAME:Marlin HUENIT mock\nok\n";
     if (upper.includes("G28")) return "error: G28 blocked in mock\n";
+    if (upper.startsWith("M118")) {
+      const payload = cameraPayload(line);
+      if (/^CAMPING\b/i.test(payload)) {
+        const token = payload.split(/\s+/)[1] ?? "1";
+        return `CAMPONG ${token}\nok\n`;
+      }
+      if (/^CAMSNAP\b/i.test(payload)) {
+        return `ok\n${cameraImageLines(mockCameraJpeg()).join("\n")}\n`;
+      }
+      return "ok\n";
+    }
     if (upper.startsWith("BAD")) return "Unknown command\n";
     return "ok\n";
   }

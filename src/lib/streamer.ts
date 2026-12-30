@@ -77,7 +77,6 @@ export class GcodeStreamer {
     this.stopRequested = false;
     this.status = "running";
     const waitForMotion = options.waitForMotion ?? true;
-    const allowG28 = options.allowG28 ?? false;
     this.emit(null, commands.length === 0 ? "Nothing to send" : "Streaming");
 
     try {
@@ -94,7 +93,7 @@ export class GcodeStreamer {
         const item = this.commands[this.index];
         if (!item) break;
 
-        if (isG28Command(item.command) && !allowG28) {
+        if (isG28Command(item.command)) {
           throw new CommandError(
             `Line ${item.sourceLine} is G28, which is blocked because the HUENIT arm has no limit switches.`,
           );

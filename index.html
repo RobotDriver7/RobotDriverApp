@@ -7,41 +7,48 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon-192.png" />
+    <meta property="og:title" content="robotdriver" />
+    <meta property="og:image" content="/og.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <title>HUENIT G-code</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="unsupported" class="banner hidden" role="alert">
-      This browser cannot open a USB serial port. Use Chrome or Edge on the computer that is connected to the arm.
-      On Android, wired USB serial needs a recent Chrome and a phone that exposes the USB serial device.
+      USB serial needs Chrome or Edge. On a phone, use Bluetooth in Chrome on Android. iPhone browsers cannot open Bluetooth or USB serial.
     </div>
 
     <header class="top">
       <div>
         <p class="eyebrow">HUENIT arm</p>
-        <h1>G-code runner</h1>
+        <h1>Laser runner</h1>
       </div>
       <button id="estop" class="estop" type="button">Stop</button>
     </header>
 
     <section class="card connect">
       <div class="row">
-        <label>Baud
-          <select id="baud"></select>
-        </label>
-        <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
+        <button id="connect" class="primary" type="button">Connect USB</button>
+        <button id="reconnect-usb" type="button">Reconnect USB</button>
+        <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
+        <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
       </div>
       <div class="row">
-        <button id="connect" class="primary" type="button">Connect USB</button>
         <button id="mock" type="button">Mock arm</button>
         <button id="disconnect" type="button" disabled>Disconnect</button>
       </div>
-      <p id="link-status" class="status">Not connected. Desktop Chrome or Edge over USB is the primary path.</p>
+      <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
       <p id="pose" class="pose">X — Y — Z —</p>
       <details>
         <summary>Other connections</summary>
-        <p class="note">Bluetooth is experimental. The official HUENIT app uses Bluetooth, but the GATT protocol is not published. Android USB-OTG works only when the phone exposes the serial device.</p>
-        <button id="bluetooth" type="button">Try Bluetooth</button>
+        <label>Baud <select id="baud"></select></label>
+        <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
+        <p class="note">Wi-Fi: the arm firmware can join a network and ping, but it exposes no browser WebSocket or HTTP G-code port. A browser cannot open raw TCP, so Wi-Fi jobs need a small bridge later. Bluetooth is the wireless path that works from this page.</p>
+        <button id="ble-scan" type="button">Scan Bluetooth services</button>
+        <pre id="ble-scan-out" class="code"></pre>
       </details>
     </section>
 
@@ -51,88 +58,180 @@
       <button type="button" data-tab="run">Run</button>
       <button type="button" data-tab="jobs">Jobs</button>
       <button type="button" data-tab="arm">Arm</button>
+      <button type="button" data-tab="checks">Checks</button>
     </nav>
 
     <main>
       <section id="tab-place" class="tab">
         <div class="card">
-          <h2>Capture pose</h2>
-          <p class="note">The AI camera rides on the arm. Move to a fixed pose, then snap. Pixel coordinates are mapped to arm X/Y for that pose only.</p>
+          <h2>1. Photo or design</h2>
+          <p class="note">Take a photo, pick one from the gallery, or start from text, a shape, or a QR code.</p>
+          <div class="row">
+            <label class="filebtn">Take photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
+            <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
+          </div>
+          <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" />
+          <label>Engrave mode
+            <select id="raster-mode">
+              <option value="outline">Outline / trace</option>
+              <option value="dither">Dithered photo</option>
+              <option value="grayscale">Grayscale</option>
+              <option value="threshold">Threshold</option>
+            </select>
+          </label>
+          <div class="grid2">
+            <label>Text <input id="design-text" type="text" value="HUENIT" /></label>
+            <label>Text size mm <input id="text-size" type="number" value="8" min="3" max="40" /></label>
+            <label>Filled font
+              <select id="filled-font">
+                <option value="sans">Sans</option>
+                <option value="serif">Serif</option>
+                <option value="mono">Mono</option>
+              </select>
+            </label>
+            <label>QR text <input id="qr-text" type="text" value="HUENIT" /></label>
+            <label>Quick shape
+              <select id="quick-shape">
+                <option value="rect">Rectangle border</option>
+                <option value="circle">Circle</option>
+                <option value="triangle">Triangle</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button id="make-text" type="button">Stroke text</button>
+            <button id="make-filled" type="button">Filled text</button>
+            <button id="make-qr" type="button">QR code</button>
+            <button id="make-shape" type="button">Quick shape</button>
+          </div>
+          <p id="file-meta" class="note">No design loaded yet.</p>
+        </div>
+
+        <div class="card">
+          <h2>2. Line up</h2>
+          <p class="note">Camera lineup is the recommended flow when a snapshot works. Corner teaching is the fallback.</p>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
             <label>Z <input id="cap-z" type="number" value="60" step="1" /></label>
           </div>
-          <button id="move-capture" type="button">Move to capture pose</button>
-          <button id="snap-arm" class="primary" type="button">Snap from arm USB link</button>
-          <p id="camera-status" class="note">Primary path: the arm’s single USB-C serial link. No published command returns a camera frame on that link. If none arrives, use the phone camera.</p>
+          <div class="row">
+            <button id="move-capture" type="button">Move to capture pose</button>
+            <button id="snap-arm" class="primary" type="button">Snap camera</button>
+            <button id="lineup" class="primary" type="button">Line up workpiece</button>
+          </div>
+          <p id="camera-status" class="note">Snap uses the camera bridge on the arm USB or Bluetooth link: M118 P0 CAMPING, then CAMSNAP.</p>
+          <div class="stage">
+            <canvas id="view" width="640" height="480"></canvas>
+            <video id="video" playsinline muted hidden></video>
+          </div>
+          <p id="shape-status" class="note">No workpiece detected yet.</p>
+          <div class="grid2">
+            <label>Margin mm <input id="margin" type="number" value="3" min="0" max="20" step="0.5" /></label>
+            <label>Triangle center
+              <select id="center-mode">
+                <option value="centroid">Centroid</option>
+                <option value="incenter">Incenter</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button id="accept-lineup" type="button">Accept lineup</button>
+            <button id="nudge-left" type="button">Move left</button>
+            <button id="nudge-right" type="button">Move right</button>
+            <button id="rot-left" type="button">Rotate −5°</button>
+            <button id="rot-right" type="button">Rotate +5°</button>
+          </div>
           <div class="row">
             <button id="webcam" type="button">Use phone or webcam</button>
             <button id="sample-view" type="button">Sample work area</button>
+            <button id="detect" type="button">Detect border</button>
+            <button id="cal-start" type="button">Calibrate 4 points</button>
           </div>
+          <p id="cal-status" class="note">Calibration maps this capture pose to arm X/Y.</p>
+          <div class="grid2">
+            <label>Point arm X <input id="cal-x" type="number" step="0.1" /></label>
+            <label>Point arm Y <input id="cal-y" type="number" step="0.1" /></label>
+          </div>
+          <button id="cal-save-point" type="button">Save tapped point</button>
           <details>
-            <summary>Advanced camera fallback</summary>
-            <p class="note">Only if the arm link returns no image. Plug the camera’s own USB port into the computer and open it as a second serial device. The community capture tool reads JPEG frames at 1,500,000 baud when a streaming script is running on the camera.</p>
+            <summary>Corner teaching fallback</summary>
+            <p class="note">Jog the tip to each workpiece corner and save it. Use this when the camera is unavailable.</p>
+            <button id="save-corner" type="button">Save current pose as corner</button>
+            <button id="fit-corners" type="button">Fit design to corners</button>
+            <p id="corner-status" class="note">0 corners saved.</p>
+          </details>
+          <details>
+            <summary>Camera bridge install and advanced fallback</summary>
+            <p class="note">One-time: plug the camera into the computer, install the bridge, then remount it and press the camera button. The K210 could later return contour coordinates over M118; this version detects shapes in the browser.</p>
+            <button id="install-bridge" type="button">Install camera bridge</button>
+            <p class="note">A second camera USB cable is only a fallback.</p>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera serial</button>
           </details>
         </div>
 
         <div class="card">
-          <div class="stage">
-            <canvas id="view" width="640" height="480"></canvas>
-            <video id="video" playsinline muted hidden></video>
-          </div>
-          <div class="row">
-            <button id="detect" type="button">Detect workpiece border</button>
-            <button id="cal-start" type="button">Calibrate 4 points</button>
-          </div>
-          <p id="cal-status" class="note">Calibration: move the arm to the capture pose, then tap four points and enter each point’s arm X/Y. Or tap a point after jogging the tip onto it.</p>
-          <div class="grid2">
-            <label>Point arm X <input id="cal-x" type="number" step="0.1" /></label>
-            <label>Point arm Y <input id="cal-y" type="number" step="0.1" /></label>
-          </div>
-          <button id="cal-save-point" type="button">Save tapped point</button>
-        </div>
-
-        <div class="card">
-          <h2>Material</h2>
-          <p class="note">HUENIT laser module: 2.5 W (2500 mW). Use it for light surface engraving only, not cutting. Presets are starting points. Run a test grid on a scrap before a real job.</p>
-          <p class="note">Clear acrylic will not engrave with this diode laser. The beam passes through it.</p>
-          <label>Preset
-            <select id="preset"></select>
-          </label>
+          <h2>Material and focus</h2>
+          <p class="note">2.5 W laser, light surface engraving only. Clear acrylic will not engrave.</p>
+          <label>Preset <select id="preset"></select></label>
           <p id="preset-note" class="note"></p>
           <div class="grid2">
             <label>Power % <input id="power" type="number" min="1" max="100" value="70" /></label>
             <label>Speed mm/min <input id="feed" type="number" min="60" max="6000" value="1800" /></label>
             <label>Passes <input id="passes" type="number" min="1" max="8" value="1" /></label>
+            <label>Z step per pass <input id="z-step" type="number" min="0" max="2" step="0.05" value="0" /></label>
             <label>Line interval mm <input id="interval" type="number" min="0.05" max="1" step="0.01" value="0.15" /></label>
-            <label>S scale
-              <select id="scale">
-                <option value="percent">Percent 0–100</option>
-                <option value="pwm255">PWM 0–255</option>
-                <option value="s1000">S 0–1000</option>
-              </select>
-            </label>
-            <label>Work Z <input id="work-z" type="number" value="0" step="0.1" /></label>
-            <label>Raster
-              <select id="raster-mode">
-                <option value="dither">Dither</option>
-                <option value="threshold">Threshold</option>
-              </select>
-            </label>
+            <label>Thickness mm <input id="thickness" type="number" min="0" max="40" step="0.1" value="3" /></label>
+            <label>Focus Z <input id="work-z" type="number" value="0" step="0.1" /></label>
             <label>Save as <input id="preset-name" type="text" placeholder="My basswood" /></label>
           </div>
+          <p id="focus-note" class="note">Set thickness, jog until the spot is smallest, then save Focus Z with the preset.</p>
           <div class="row">
+            <button id="focus-go" type="button">Go to focus Z</button>
+            <button id="focus-save" type="button">Save focus on preset</button>
             <button id="preset-save" type="button">Save my preset</button>
             <button id="preset-delete" type="button">Delete my preset</button>
           </div>
+          <details>
+            <summary>Advanced laser dialect</summary>
+            <label>Dialect
+              <select id="dialect">
+                <option value="huenit" selected>HUENIT M1601</option>
+                <option value="marlin">Marlin M3/M5</option>
+              </select>
+            </label>
+            <label>S scale
+              <select id="scale">
+                <option value="s1000" selected>S 0–1000</option>
+                <option value="percent">Percent 0–100</option>
+                <option value="pwm255">PWM 0–255</option>
+              </select>
+            </label>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>Placement</h2>
+          <div class="grid2">
+            <label>Center X <input id="place-x" type="number" step="0.1" value="0" /></label>
+            <label>Center Y <input id="place-y" type="number" step="0.1" value="200" /></label>
+            <label>Width mm <input id="place-w" type="number" step="0.1" value="40" /></label>
+            <label>Height mm <input id="place-h" type="number" step="0.1" value="40" /></label>
+            <label>Rotation <input id="place-r" type="number" step="1" value="0" /></label>
+            <label class="check"><input id="snap-rot" type="checkbox" /> Snap to 0/90°</label>
+          </div>
+          <div class="row">
+            <button id="autofit" type="button">Auto-fit in border</button>
+            <button id="generate" class="primary" type="button">Generate G-code</button>
+            <button id="frame" type="button">Frame job</button>
+          </div>
+          <label class="check"><input id="frame-power" type="checkbox" /> Frame at minimal laser power</label>
+          <p id="time-estimate" class="note">Job time appears after G-code is generated.</p>
         </div>
 
         <div class="card">
           <h2>Test grid</h2>
-          <p class="note">Power increases left to right. Speed increases bottom to top. Each cell is hatched at the current line interval and pass count.</p>
           <div class="grid2">
             <label>Power from % <input id="grid-p0" type="number" value="20" min="1" max="100" /></label>
             <label>Power to % <input id="grid-p1" type="number" value="100" min="1" max="100" /></label>
@@ -142,26 +241,7 @@
             <label>Speed steps <input id="grid-sc" type="number" value="5" min="2" max="8" /></label>
             <label>Cell mm <input id="grid-cell" type="number" value="6" min="3" max="20" /></label>
           </div>
-          <button id="grid-generate" class="primary" type="button">Generate test grid</button>
-        </div>
-
-        <div class="card">
-          <h2>Laser design</h2>
-          <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" />
-          <div class="grid2">
-            <label>Center X <input id="place-x" type="number" step="0.1" value="0" /></label>
-            <label>Center Y <input id="place-y" type="number" step="0.1" value="200" /></label>
-            <label>Width mm <input id="place-w" type="number" step="0.1" value="40" /></label>
-            <label>Height mm <input id="place-h" type="number" step="0.1" value="40" /></label>
-            <label>Rotation <input id="place-r" type="number" step="1" value="0" /></label>
-            <label class="check"><input id="snap-rot" type="checkbox" checked /> Snap to 0/90°</label>
-          </div>
-          <div class="row">
-            <button id="autofit" type="button">Auto-fit in border</button>
-            <button id="generate" class="primary" type="button">Generate G-code</button>
-            <button id="frame" type="button">Frame job</button>
-          </div>
-          <label class="check"><input id="frame-power" type="checkbox" /> Frame at minimal laser power</label>
+          <button id="grid-generate" type="button">Generate test grid</button>
         </div>
       </section>
 
@@ -174,26 +254,45 @@
           </div>
           <label>Scrub <input id="scrub" type="range" min="0" max="1000" value="0" /></label>
           <label>Speed <input id="speed" type="range" min="1" max="20" value="4" /></label>
-          <p id="preview-status" class="note">Preview works with no arm connected. Travel is blue-gray. Burned path darkness follows laser power.</p>
+          <p id="preview-status" class="note">Preview works with no arm connected. Multi-pass jobs repeat the path in the simulation.</p>
         </div>
       </section>
 
       <section id="tab-run" class="tab hidden">
         <div id="drop" class="card drop">
-          <h2>G-code file</h2>
+          <h2>3. Frame, then burn</h2>
           <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
-          <p id="file-meta" class="note">Drop a .gcode, .nc, or .txt file here.</p>
+          <p id="run-meta" class="note">Drop a G-code file here.</p>
           <pre id="preview-code" class="code"></pre>
-          <label class="check"><input id="allow-g28" type="checkbox" /> Allow G28 (unsafe on this arm)</label>
+          <p class="note">G28 is blocked. The arm has no limit switches.</p>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for motion with M400 after moves</label>
+          <label class="check"><input id="need-reference" type="checkbox" checked /> Re-reference before each job</label>
           <div class="progress"><div id="bar"></div></div>
           <p id="progress-text" class="note">Idle</p>
+          <p id="time-left" class="note"></p>
           <div class="row">
-            <button id="run" class="primary" type="button">Run</button>
+            <button id="run" class="primary" type="button">Burn</button>
             <button id="pause" type="button">Pause</button>
             <button id="resume" type="button">Resume</button>
             <button id="stop" type="button">Stop stream</button>
           </div>
+        </div>
+        <div class="card">
+          <h2>Re-reference and skew</h2>
+          <p class="note">Jog to a marked point or corner and confirm before each job. Optional two-point skew correction.</p>
+          <button id="save-reference" type="button">Save current pose as reference</button>
+          <button id="goto-reference" type="button">Go to reference</button>
+          <div class="grid2">
+            <label>Measured X <input id="skew-mx" type="number" step="0.1" /></label>
+            <label>Measured Y <input id="skew-my" type="number" step="0.1" /></label>
+            <label>Expected X <input id="skew-ex" type="number" step="0.1" /></label>
+            <label>Expected Y <input id="skew-ey" type="number" step="0.1" /></label>
+          </div>
+          <div class="row">
+            <button id="save-skew" type="button">Save skew correction</button>
+            <button id="save-skew-b" type="button">Save second skew mark</button>
+          </div>
+          <p id="reference-status" class="note">No reference saved.</p>
         </div>
         <div class="card">
           <h2>Console</h2>
@@ -208,7 +307,6 @@
       <section id="tab-jobs" class="tab hidden">
         <div class="card">
           <h2>Job history</h2>
-          <p class="note">Saved on this device only.</p>
           <button id="save-job" type="button">Save current job</button>
           <div id="job-list" class="jobs"></div>
         </div>
@@ -246,11 +344,29 @@
           <div class="row">
             <button id="laser-on" type="button">Laser on</button>
             <button id="laser-off" type="button">Laser off</button>
+            <button id="laser-guide" type="button">Guide beam</button>
           </div>
-          <p class="note">2.5 W module for light surface engraving, not cutting. Assumed Marlin commands: M3 S for power, M5 for off. HUENIT does not publish the laser wire protocol. The module is a class 4 laser.</p>
+          <p class="note">Official HUENIT command: M1601 S-1 to enable, M1601 S with power×10, M1601 S0 then M1601 S-2 to disable. Class 4 laser. A watchdog turns the laser off if it stays on with no acknowledged motion.</p>
+        </div>
+      </section>
+
+      <section id="tab-checks" class="tab hidden">
+        <div class="card">
+          <h2>Hardware checks</h2>
+          <p class="note">These checks never send G28.</p>
+          <button id="run-checks" class="primary" type="button">Run checks</button>
+          <pre id="check-out" class="code"></pre>
         </div>
       </section>
     </main>
+
+    <nav class="flow" aria-label="Job flow">
+      <button type="button" data-flow="connect">Connect</button>
+      <button type="button" data-flow="design">Design</button>
+      <button type="button" data-flow="lineup">Line up</button>
+      <button type="button" data-flow="frame">Frame</button>
+      <button type="button" data-flow="burn">Burn</button>
+    </nav>
 
     <dialog id="confirm">
       <form method="dialog">

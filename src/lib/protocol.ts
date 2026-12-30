@@ -17,6 +17,9 @@ export const CMD_WAIT_MOTION = "M400";
 export const CMD_QUERY_OFFSETS = "M1008 A1";
 export const CMD_QUERY_POSE = "M1008 A5";
 export const CMD_QUERY_POSE_ALT = "M1008 A3";
+export const CMD_QUERY_MODULE = "M114";
+/** Firmware asks for this before Bluetooth G-code is accepted. */
+export const CMD_ENABLE_BLUETOOTH = "M1711";
 export const CMD_MOTORS_OFF = "M84";
 export const CMD_MOTORS_ON = "M17";
 /** Marlin quick-stop. Not confirmed on HUENIT firmware. */
@@ -92,5 +95,6 @@ export function timeoutForCommand(command: string): number {
   if (/^(G0|G00|G1|G01|G2|G02|G3|G03|G28|G4|G04|M400|M109|M190)\b/i.test(text)) {
     return 120_000;
   }
+  if (/^M118\b/i.test(text)) return 8_000;
   return 15_000;
 }

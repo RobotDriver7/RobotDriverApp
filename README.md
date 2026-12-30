@@ -1,51 +1,71 @@
 # HUENIT G-code runner
 
-Private browser app for sending G-code to a HUENIT modular arm. Desktop Chrome or Edge over the arm’s USB-C serial link is the primary connection. A mock arm is included for trying the controls with no hardware attached.
+Browser app for placing and running light laser jobs on a HUENIT modular arm. Desktop Chrome or Edge over the arm’s USB-C serial link is the primary connection. Android Chrome can stream the same jobs over Bluetooth. A mock arm is included for trying the controls with no hardware attached.
+
+Live app: anyone with the published link can open it. USB and Bluetooth still need a browser that supports them.
+
+## Phone flow
+
+Connect, Photo or design, Line up, Frame, Burn.
+
+1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout.
+2. Take a photo, pick one from the gallery, or make stroke text, filled text, a quick shape, a border, or a QR code.
+3. Move to the capture pose and snap the arm camera when the bridge is installed. Camera lineup is the recommended path: the app finds a triangle, square, rectangle, circle, or oval and fits the design inside it. Corner teaching is the fallback.
+4. Frame the job, then burn.
 
 ## Use
 
-1. Open the app in Chrome or Edge on the computer connected to the arm.
-2. Choose 115200 baud and press **Connect USB**. Allow the HUENIT serial port.
-3. Load a `.gcode`, `.nc`, or `.txt` file, or place a design on the Place tab and generate G-code.
-4. Preview the path, then **Run**. The app waits for `ok` before the next line, and sends `M400` after moves when that option is on.
-5. **Stop** turns the laser off and sends a quick-stop. `M410` and `M112` are assumed Marlin commands and are not confirmed on HUENIT firmware.
+1. Open the app in Chrome or Edge.
+2. Connect USB at 115200 baud, or connect Bluetooth.
+3. Load a design or a `.gcode` file.
+4. Preview the path. Multi-pass jobs repeat the path in the simulation.
+5. Re-reference to a marked point, then **Burn**. The app waits for `ok` before the next line, and sends `M400` after moves when that option is on.
+6. **Stop** turns the laser off and sends a quick-stop. `M410` and `M112` are assumed Marlin commands and are not confirmed on HUENIT firmware.
 
-Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. The official home pose is X0 Y180 Z0. Do not send `G28`: the arm has no limit switches.
+Home is `G90`, `G21`, `G0 X0 Y180 Z0`, `M400`. Do not send `G28`: the arm has no limit switches. The app blocks `G28` everywhere, including the console.
 
 ## Camera
 
-The AI camera is mounted on the arm. The primary capture path is the arm’s single USB-C link: move to the capture pose, then **Snap from arm USB link**.
+The AI camera is mounted on the arm. The primary capture path is the arm link: move to the capture pose, ping the camera bridge with `M118 P0 CAMPING 1`, then `M118 P0 CAMSNAP 35 half`.
 
-No published HUENIT command returns camera frames or detections on that G-code serial port. If no JPEG arrives, the app says so. Use the phone or webcam, then calibrate that view at the same capture pose.
+Install the bridge once by plugging the camera into the computer. The camera cannot be programmed through the arm. If the bridge is missing, use the phone or webcam, then calibrate that view at the same capture pose.
 
-A second serial connection to the camera’s own USB port is only under **Advanced camera fallback**. Community tools read raw JPEG from that port at 1,500,000 baud when a streaming script is running on the camera. Official docs say the camera cannot be connected to the PC and the arm at the same time.
+A second serial connection to the camera’s own USB port is only under **Advanced**.
 
 ## Laser
 
 The laser module is 2.5 W (2500 mW), for light surface engraving only, not cutting. It is a class 4 laser.
 
-Material presets are starting points: power percent, speed, passes, and raster line interval. You can edit them and save your own presets on this device, next to job history.
+Official LAB commands: `M1601 S-1` enable, `M1601 S` with power×10, `M1601 S0` off, `M1601 S-2` disable.
+
+Material presets are starting points: power, speed, passes, raster interval, thickness, and focus Z. You can edit them and save your own presets on this device.
 
 Clear acrylic will not engrave with a diode laser.
 
-The test grid engraves a power-versus-speed matrix so a new material can be dialed in on a scrap. Power increases left to right. Speed increases bottom to top.
+The test grid engraves a power-versus-speed matrix. Power increases left to right. Speed increases bottom to top.
 
-Laser wire commands are assumed Marlin `M3 S` / `M5`. HUENIT LAB shows laser power as a percentage; the S scale is selectable because the firmware scale is unpublished.
+A watchdog turns the laser off if it stays on with no acknowledged motion for 8 seconds. The first burn of a session asks for confirmation. Any disconnect commands the laser off.
+
+## Repeatability
+
+Jog to a marked point or corner and save it as the reference. Before each job the arm returns to that mark and asks you to confirm. Optional skew correction uses one measured mark, or two marks for rotation and scale.
 
 ## Protocol notes
 
-Confirmed from manufacturer `robot.py`, official docs, and serial captures:
+See [PROTOCOL.md](PROTOCOL.md).
+
+Confirmed from manufacturer `robot.py`, official docs, LAB, and firmware strings:
 
 - USB serial, 115200 8N1, line feed, wait for `ok`
 - `G90` / `G91` / `G21`, `G0` / `G1`, `M400`
-- `M1008 A5` returns `COORD` and is a pose query, not home
-- `M1400` vacuum, `M1401` valve, `M17` / `M84` motors
-- FTDI USB id `0403:6015` reported by community detectors
+- `M1008 A5` pose query
+- Laser `M1601` from official LAB
+- Bluetooth Nordic UART UUIDs from firmware 2.1.0
 
-Assumed, not confirmed on this arm:
+Not confirmed on a live arm in this environment:
 
-- Laser `M3` / `M4` / `M5` and the S scale
+- That firmware 2.1.0 accepts `M1601` even though LAB sends it
+- Camera bridge snapshots on a real arm
+- Bluetooth streaming on a real arm
 - `M410` quick-stop and `M112` halt
-- Bluetooth GATT layout. The official app uses Bluetooth, but the browser protocol is unpublished, so Bluetooth here is experimental.
-
-Android wired USB serial works only when the phone exposes the serial device. Otherwise the port list is empty.
+- Wi-Fi G-code control. Firmware can join a network, but no browser-reachable port was found.

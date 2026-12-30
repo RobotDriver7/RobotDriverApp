@@ -1,4 +1,4 @@
-import { laserOnCommand, LASER_OFF_COMMAND, type PowerScale } from "./laser";
+import { laserDialect, laserOnCommand, LASER_ARM_COMMAND, LASER_DISARM_COMMAND, LASER_OFF_COMMAND, type PowerScale } from "./laser";
 import { designPointToArm, type JobPlacement } from "./placement";
 
 export interface TestGridOptions {
@@ -16,6 +16,7 @@ export interface TestGridOptions {
   z: number;
   travelFeed: number;
   scale: PowerScale;
+  zStepMm?: number;
 }
 
 export interface TestGridCell {
@@ -77,12 +78,14 @@ export function testGridGcode(options: TestGridOptions): string {
     heightMm: size.height,
   };
   const passes = Math.max(1, Math.min(8, Math.round(options.passes)));
+  const zStep = Math.max(0, options.zStepMm ?? 0);
   const interval = Math.max(0.05, options.lineIntervalMm);
   const out = [
     "; 2.5 W laser test grid. Power left to right, speed bottom to top.",
     "; Starting points only. Not a cutting job.",
     "G21",
     "G90",
+    ...(laserDialect() === "huenit" ? [LASER_ARM_COMMAND] : []),
     LASER_OFF_COMMAND,
     `G0 Z${fmt(options.z)} F${options.travelFeed}`,
   ];
@@ -97,19 +100,22 @@ export function testGridGcode(options: TestGridOptions): string {
     strokeText(out, place, String(Math.round(speeds[row]!)), 0.4, y - 1.4, labelPower, options);
   }
 
-  for (let row = 0; row < speeds.length; row++) {
-    for (let col = 0; col < powers.length; col++) {
-      const power = powers[col]! / 100;
-      const feed = Math.round(speeds[row]!);
-      const x0 = 8 + col * (options.cellMm + options.gapMm);
-      const y0 = 8 + row * (options.cellMm + options.gapMm);
-      for (let pass = 0; pass < passes; pass++) {
+  for (let pass = 0; pass < passes; pass++) {
+    out.push(`; PASS ${pass + 1}/${passes}`);
+    out.push(`G0 Z${fmt(options.z - pass * zStep)} F${options.travelFeed}`);
+    for (let row = 0; row < speeds.length; row++) {
+      for (let col = 0; col < powers.length; col++) {
+        const power = powers[col]! / 100;
+        const feed = Math.round(speeds[row]!);
+        const x0 = 8 + col * (options.cellMm + options.gapMm);
+        const y0 = 8 + row * (options.cellMm + options.gapMm);
         hatchCell(out, place, x0, y0, options.cellMm, interval, power, feed, options);
       }
     }
   }
 
   out.push(LASER_OFF_COMMAND);
+  if (laserDialect() === "huenit") out.push(LASER_DISARM_COMMAND);
   return out.join("\n") + "\n";
 }
 

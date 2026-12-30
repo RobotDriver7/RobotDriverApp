@@ -52,11 +52,11 @@ describe("2.5 W material presets", () => {
     expect(cells[0]).toMatchObject({ powerPercent: 20, speedMmMin: 600 });
     expect(cells[8]).toMatchObject({ powerPercent: 80, speedMmMin: 1800 });
     const gcode = testGridGcode(options);
-    expect(gcode).toContain("M3 S20");
-    expect(gcode).toContain("M3 S80");
+    expect(gcode).toContain("M1601 S200");
+    expect(gcode).toContain("M1601 S800");
     expect(gcode).toContain("F600");
     expect(gcode).toContain("F1800");
-    expect(gcode).toContain("M5");
+    expect(gcode).toContain("M1601 S0");
   });
 
   it("repeats raster passes and respects line interval", () => {

@@ -1,0 +1,7 @@
+Copyright 2012 Red Hat, Inc., with Reserved Font Name Liberation.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The fonts in this folder are Liberation Sans, Liberation Serif, and Liberation Mono,
+renamed here as Huenit Sans, Huenit Serif, and Huenit Mono for the filled-text engraver.
+
+Full license: https://scripts.sil.org/OFL
