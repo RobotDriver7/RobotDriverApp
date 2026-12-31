@@ -44,7 +44,16 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/<h1[^>]*>RobotDriver<\/h1>/);
     expect(html).toMatch(/og:title" content="RobotDriver"/);
     expect(html).toMatch(/id="splash"/);
-    expect(html).toMatch(/id="home-sim"/);
+    expect(html).toMatch(/id="home-still"/);
+    expect(html).toMatch(/id="burn-sim"/);
+    expect(html).toMatch(/id="disclaimer-sheet"/);
+    expect(html).toMatch(/id="caution-sheet"/);
+    expect(html).toMatch(/id="mode-mock"/);
+    expect(html).toMatch(/Replay mock tutorial/);
+    expect(html).toMatch(/id="place-reset"/);
+    expect(html).toMatch(/id="place-overlay"/);
+    expect(html).toMatch(/Camera photo/);
+    expect(html).toMatch(/details class="why"/);
     expect(html).toMatch(/id="sample-gallery"/);
     expect(html).toMatch(/id="design-guide"/);
     expect(html).toMatch(/id="focus-strip-card"/);

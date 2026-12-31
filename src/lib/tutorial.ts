@@ -1,3 +1,9 @@
+import { fillRichText } from "./rich-text";
+
+function fillGuideText(node: HTMLElement, source: string): void {
+  fillRichText(node, source);
+}
+
 export interface TourStep {
   id: string;
   target: string;
@@ -160,7 +166,7 @@ export class Tutorial {
     this.tipDock = null;
     this.lastFocus = document.activeElement as HTMLElement | null;
     $("tip-title").textContent = tip.title;
-    $("tip-body").textContent = tip.body;
+    fillGuideText($("tip-body"), tip.body);
     const card = $("tip-card");
     card.classList.remove("hidden");
     markTipSeen(id);
@@ -184,7 +190,7 @@ export class Tutorial {
     step.prepare?.();
     $("tour-kicker").textContent = `${this.index + 1} of ${this.steps.length}`;
     $("tour-title").textContent = step.title;
-    $("tour-body").textContent = step.body;
+    fillGuideText($("tour-body"), step.body);
     $("tour-back").toggleAttribute("disabled", this.index === 0);
     $("tour-next").textContent = this.index === this.steps.length - 1 ? "Done" : "Next";
     const dots = $("tour-dots");

@@ -101,16 +101,18 @@
     <main>
       <section id="tab-connect" class="tab">
         <div class="card home-hero" id="home-hero">
-          <canvas id="home-sim" class="sim" aria-label="RobotDriver arm"></canvas>
-          <div id="home-hero-fallback" class="home-hero-fallback hidden">
-            <img src="/logo.svg" width="88" height="88" alt="" />
+          <img id="home-still" class="home-still" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the green grid mat" />
+          <p id="home-mode" class="home-mode">Not connected</p>
+          <p id="home-mode-note" class="note">Choose Mock to practice with a pretend arm and camera. Choose Real when the HUENIT is plugged in or paired.</p>
+          <div class="seg mode-switch" id="mode-switch" role="group" aria-label="Mock or real">
+            <button type="button" id="mode-mock" data-mode="mock">Mock</button>
+            <button type="button" id="mode-real" data-mode="real" class="active">Real</button>
           </div>
-          <p class="note" data-i18n="hero.idle">The arm idles here until you connect.</p>
         </div>
         <div class="card connect">
           <div class="title-row">
             <h2>Connect</h2>
-            <button class="help-btn" type="button" data-help="Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. On a phone, USB (phone) uses a USB-C cable to the arm and can read replies. Desktop USB uses Chrome or Edge. Camera USB reads the camera’s own USB-C port. Mock arm tries the whole flow with no hardware." aria-label="How to connect">?</button>
+            <button class="help-btn" type="button" data-help="**Mock is practice.** The pretend arm and camera stay on this phone. **Real** connects the HUENIT: hold the arm button 3 seconds until the blue light blinks, then Bluetooth, or plug in USB-C. *Use the HUENIT camera, not the phone camera.*" aria-label="How to connect">?</button>
           </div>
           <div class="row connect-actions">
             <button id="connect" class="primary" type="button">Connect USB</button>
@@ -123,13 +125,15 @@
             <button id="connect-usb-phone" class="primary" type="button">USB (phone)</button>
             <button id="connect-camera-usb" type="button">Camera USB</button>
           </div>
-          <p class="note">USB (phone) uses a cable and can read position. Camera USB reads the camera port.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>USB (phone)</strong> reads position over the cable. <strong>Camera USB</strong> opens the camera port.</p>
+          </div>
           <div class="row">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
           </div>
           <div class="row">
-            <button id="mock" type="button">Mock arm</button>
+            <button id="mock" type="button">Try mock mode</button>
             <button id="disconnect" type="button" disabled>Disconnect</button>
             <button id="test-connection-main" type="button">Test connection</button>
           </div>
@@ -140,15 +144,23 @@
           <button id="setup-open-connect" type="button">Move setup to another device</button>
           <details class="help">
             <summary>Getting started</summary>
-            <ol>
-              <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
-              <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
-              <li>On Preview, the mat is located again for each job. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners once for that job. Mount the arm base and the mat on a shared baseboard so they move together.</li>
-              <li>If no camera picture is available, line the piece up with the printed grid, enter the caliper size in mm or inches, and tap the matching spot on the mat map. Tape or a corner stop can stay as extra references fixed to the mat.</li>
-              <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
-              <li>Calibrate on one device, then use Move setup to another device. Scan the code with the other phone or computer. Importing does not move the arm. Trace the frame before the next burn.</li>
-            </ol>
-            <p class="note">The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Locate the mat again each session. Mount the arm base and the mat on a shared baseboard so they move together. Add this page to the home screen to use it offline after the first visit.</p>
+            <div class="guide">
+              <p class="guide-lead"><strong>Four steps:</strong> connect, design, place, burn.</p>
+              <ol>
+                <li><strong>Mock</strong> practices with a pretend arm. <strong>Real</strong> connects the HUENIT.</li>
+                <li>On Design, pick the picture, text, shape, or QR. That is the design, not the mat photo.</li>
+                <li>On Preview, place the design on the mat map. A camera picture locates the mat. Without one, jog to the two bottom ruler corners.</li>
+                <li><strong>Wear goggles.</strong> Burn traces the outline, then engraves. Stop stays up while the arm moves.</li>
+              </ol>
+              <details class="why">
+                <summary>Why?</summary>
+                <div class="why-body"><div>
+                  <p>Without a camera picture, line the piece up with the printed grid, enter the caliper size, and tap the matching spot on the mat map. Tape or a corner stop can stay as extra references. Mount the arm base and the mat on a shared baseboard so they move together.</p>
+                  <p>Calibrate on one device, then use Move setup to another device. Importing does not move the arm. Trace the frame before the next burn.</p>
+                  <p>The green PVC mat can release chlorine if the laser marks it. Burns stay inside the workpiece. Locate the mat again each session. Add this page to the home screen to use it offline after the first visit.</p>
+                </div></div>
+              </details>
+            </div>
           </details>
           <details>
             <summary>Other connections</summary>
@@ -220,7 +232,9 @@
             </div>
             <label class="check"><input id="snow-tabs" type="checkbox" checked /> Holding tabs</label>
             <p id="snow-count" class="note">1 snowflake</p>
-            <p class="note">Copy paper (cut) is a starting point. Use the paper test square to dial it in. The frame trace runs before the cut.</p>
+            <div class="guide">
+              <p class="guide-lead"><strong>Start with the paper test square.</strong> <em>The frame trace runs before the cut.</em></p>
+            </div>
             <button id="snow-focus" type="button">Not sure? Run a focus test</button>
           </div>
           <div id="text-editor" class="design-editor hidden">
@@ -460,7 +474,7 @@
         <div class="card hidden" id="preview-card">
           <div class="title-row">
             <h2>Placement</h2>
-            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. Locate the mat once for each job. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Line the piece up with the printed grid and place it at the matching spot on the map. Tape or a corner stop can stay as extra references fixed to the mat. Mount the arm base and the mat on a shared baseboard so they move together. The pointer frame is the final check before the burn." aria-label="About placement">?</button>
+            <button class="help-btn" type="button" data-help="**Place the design on the mat map.** Drag with one finger. Pinch to turn and resize. Locate the mat once each job. Without a picture, jog to the two bottom ruler corners, then tap the matching grid spot. *The pointer trace is the last check before the burn.*" aria-label="About placement">?</button>
           </div>
           <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
           <div id="need-user" class="next-card hidden">
@@ -513,15 +527,57 @@
               <p id="pointer-status" class="note">Pointer not calibrated.</p>
             </div>
           </div>
-          <div class="row preview-toggle" role="group" aria-label="Preview view">
-            <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
-            <button id="show-photo" type="button" aria-pressed="false">Raw photo</button>
+          <div class="guide">
+            <p class="guide-lead">Place the design on the picture. <strong>Drag with one finger.</strong> <em>Pinch to turn and resize.</em></p>
           </div>
-          <div class="stage" id="preview-stage">
+          <div class="row preview-toggle" role="group" aria-label="Placement picture">
+            <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
+            <button id="show-photo" type="button" aria-pressed="false">Camera photo</button>
+          </div>
+          <div class="stage map-mode" id="preview-stage">
             <img id="tour-preview-art" class="tour-preview-art" src="/tour-preview-arm-3d.jpg" alt="Gray robot arm idling above a partly engraved workpiece on the green grid mat" />
-            <canvas id="view" width="576" height="432" aria-label="Top-down mat map with the workpiece and design"></canvas>
+            <div class="stage-stack">
+              <canvas id="view" width="576" height="432" aria-label="Top-down mat map"></canvas>
+              <canvas id="view-photo" class="hidden" width="576" height="432" aria-label="Camera photo of the mat"></canvas>
+              <canvas id="place-overlay" width="576" height="432" aria-label="Design placement overlay"></canvas>
+            </div>
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
+          </div>
+          <div id="place-controls" class="place-controls">
+            <div class="seg" id="place-anchor" role="group" aria-label="Anchor point">
+              <button type="button" data-anchor="center" class="active">Center</button>
+              <button type="button" data-anchor="corner">Corner</button>
+            </div>
+            <div class="place-fields">
+              <label>X mm <input id="place-view-x" type="number" step="0.1" inputmode="decimal" /></label>
+              <label>Y mm <input id="place-view-y" type="number" step="0.1" inputmode="decimal" /></label>
+              <label>Rotation ° <input id="place-view-r" type="number" step="1" inputmode="decimal" /></label>
+              <label>Width mm <input id="place-view-w" type="number" step="0.1" inputmode="decimal" /></label>
+              <label>Height mm <input id="place-view-h" type="number" step="0.1" inputmode="decimal" /></label>
+            </div>
+            <div class="seg" id="place-step" role="group" aria-label="Nudge step">
+              <button type="button" data-step="0.5">0.5 mm</button>
+              <button type="button" data-step="1" class="active">1 mm</button>
+              <button type="button" data-step="5">5 mm</button>
+            </div>
+            <div class="place-pad" role="group" aria-label="Nudge the design">
+              <span></span>
+              <button type="button" id="place-nudge-up" aria-label="Nudge up">↑</button>
+              <span></span>
+              <button type="button" id="place-nudge-left" aria-label="Nudge left">←</button>
+              <button type="button" id="place-center-pad" aria-label="Snap to mat center">●</button>
+              <button type="button" id="place-nudge-right" aria-label="Nudge right">→</button>
+              <span></span>
+              <button type="button" id="place-nudge-down" aria-label="Nudge down">↓</button>
+              <span></span>
+            </div>
+            <button type="button" id="place-reset">Reset placement</button>
+            <label class="check"><input id="place-snap" type="checkbox" checked /> Snap to the grid or mat center</label>
+            <div class="row">
+              <button id="place-frame" type="button">Trace outline</button>
+              <button id="place-center" type="button">Snap to center</button>
+            </div>
           </div>
           <div id="live-camera-panel" class="live-camera-panel">
             <div class="title-row">
@@ -562,7 +618,13 @@
           </div>
           <div id="manual-panel" class="next-card hidden">
             <h2>Place on the mat</h2>
-            <p class="note">Line the piece up with the printed grid. The lower-left corner sits on a grid point. Tap or drag the map to the matching spot. Tape or a corner stop can stay as extra references. The mat stays in inches.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Line the piece up with the printed grid.</strong> Tap the matching spot on the map.</p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>The lower-left corner sits on a grid point. Tape or a corner stop can stay as extra references. The mat stays in inches.</p></div></div>
+            </details>
+          </div>
             <div class="seg" id="manual-kind-seg" role="group" aria-label="Workpiece shape">
               <button type="button" data-kind="triangle">Triangle</button>
               <button type="button" data-kind="square" class="active">Square</button>
@@ -653,7 +715,13 @@
             <h2>Teach</h2>
             <button class="help-btn" type="button" data-tool-tour="teach" aria-label="Replay the Teach tutorial">?</button>
           </div>
-          <p class="note">Capture frames from the HUENIT camera on USB-C. This does not use the phone camera, and Teach does not write to the camera.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Capture HUENIT camera frames.</strong> <em>Teach never writes to the camera.</em></p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>Plug the HUENIT camera into the phone with USB-C. This does not use the phone camera.</p></div></div>
+            </details>
+          </div>
           <canvas id="teach-canvas" width="320" height="240" aria-label="HUENIT camera frame for labeling"></canvas>
           <p id="teach-empty" class="note">No frame yet. Start the HUENIT camera, then capture.</p>
           <div class="row">
@@ -702,7 +770,9 @@
             <h2>Size with a coin</h2>
             <button class="help-btn" type="button" data-tool-tour="coin" aria-label="Replay the coin sizing tutorial">?</button>
           </div>
-          <p class="note">Use this when there is no green mat. Place a known coin near the workpiece. The HUENIT camera measures the coin. This is not the phone camera.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>No green mat?</strong> Place a known coin by the workpiece. <em>Use the HUENIT camera, not the phone camera.</em></p>
+          </div>
           <div class="grid2">
             <label>Coin
               <select id="coin-kind">
@@ -733,7 +803,13 @@
             <h2>Camera</h2>
             <button class="help-btn" type="button" data-tool-tour="camera" aria-label="Replay the Camera installer tutorial">?</button>
           </div>
-          <p class="note">Install the camera bridge for wireless placement. The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Install the bridge only if you want wireless placement.</strong></p>
+            <details class="why">
+              <summary>Why?</summary>
+              <div class="why-body"><div><p>The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p></div></div>
+            </details>
+          </div>
           <ol class="wizard-steps">
             <li>
               <div class="title-row">
@@ -777,7 +853,15 @@
                 <strong>3. Put the camera back</strong>
                 <button class="help-btn" type="button" data-help="Power the arm with DC before attaching the camera. Amber eyes mean the bridge did not start. Over Bluetooth with no replies, watch the frame trace. Stop still turns the laser off on the arm." aria-label="About putting the camera back">?</button>
               </div>
-              <p class="note">Unplug the camera. Power the arm with DC first, then attach the camera. Press the camera button at the stock screen. Amber eyes mean the start failed. Then connect Bluetooth on the phone and run camera-run. The camera finds the mat and workpiece, aligns the design, traces the frame, then burns.</p>
+              <div class="guide">
+                <p class="guide-lead"><strong>Power the arm, then put the camera back.</strong></p>
+                <ol>
+                  <li>Unplug the camera.</li>
+                  <li>Power the arm with DC, then attach the camera.</li>
+                  <li>Press the camera button. Amber eyes mean the start failed.</li>
+                  <li>Connect Bluetooth and run camera-run. Watch the frame trace.</li>
+                </ol>
+              </div>
               <svg class="wizard-art" viewBox="0 0 320 120" role="img" aria-label="Camera remounted on the arm after DC power">
                 <rect x="18" y="34" width="78" height="58" rx="16" fill="#f3f1ec"/>
                 <rect x="150" y="28" width="54" height="40" rx="10" fill="#2c3338"/>
@@ -809,8 +893,14 @@
         
         <div class="card hidden" id="auto-card" data-tools-page="mat">
           <h2>Mat setup</h2>
-          <p class="note">The mat is located again for each job. A saved registration may be stale if the arm or the mat moved, after a reconnect, or after a position-estimate reset. Mount the arm base and the mat on a shared baseboard so they move together.</p>
-          <p class="warn">PVC mats can release chlorine if the laser marks them. Burns stay inside the workpiece, with at least a 3 mm margin.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Locate the mat again for each job.</strong></p>
+            <details class="why">
+              <summary>Why?</summary>
+              <div class="why-body"><div><p>A saved registration may be stale if the arm or the mat moved, after a reconnect, or after a position-estimate reset. Mount the arm base and the mat on a shared baseboard so they move together.</p></div></div>
+            </details>
+          </div>
+          <p class="warn"><strong>PVC mats can release chlorine.</strong> Keep the burn inside the workpiece, with at least a 3 mm margin.</p>
           <ol id="auto-steps" class="steps">
             <li data-step="connect">Connect</li>
             <li data-step="capture">Capture</li>
@@ -863,7 +953,13 @@
 
         <div class="card hidden" id="lineup-card" data-tools-page="lineup">
           <h2>Line up</h2>
-          <p class="note">A picture is used when one is available. The mat is located again for each job. Otherwise jog to the bottom ruler corners, then line the piece up with the printed grid. The preview opens top-down so the reachable sector stays in view.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Use a picture when you have one.</strong> Otherwise jog the two bottom ruler corners.</p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>The mat is located again for each job. The preview opens top-down so the reachable sector stays in view.</p></div></div>
+            </details>
+          </div>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
@@ -1044,7 +1140,13 @@
           </div>
           <label class="check"><input id="focus-labels" type="checkbox" /> Burn each square's value beside it</label>
           <label class="check"><input id="focus-pause" type="checkbox" /> Pause between squares</label>
-          <p class="note">The on-screen legend is enough if you leave the numbers unburned. Letter paper short side is 8.5 in. Squares that leave the reach at this Z are dropped.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Leave the numbers unburned</strong> and use the on-screen legend.</p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>Letter paper short side is 8.5 in. Squares that leave the reach at this Z are dropped.</p></div></div>
+            </details>
+          </div>
           <button id="focus-prepare" class="primary" type="button">Prepare focus strip</button>
           <p id="focus-legend" class="note">Prepare the strip to see the numbered squares.</p>
           <div id="focus-picks" class="row"></div>
@@ -1100,19 +1202,38 @@
 
       <section id="tab-run" class="tab hidden">
         <div id="drop" class="card drop">
+          <div class="burn-monitor" id="burn-monitor">
+            <img id="burn-still" class="burn-still" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the mat" />
+            <canvas id="burn-sim" class="burn-sim" aria-label="Arm monitor"></canvas>
+            <p id="burn-monitor-note" class="note">The arm picture follows the job. Mock mode is simulated. A real arm follows its reported position.</p>
+          </div>
           <div class="title-row">
             <h2>Burn</h2>
-            <button class="help-btn" type="button" data-help="Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or the laser is on. Wear laser goggles. The green mat can release chlorine if the laser marks it, so the burn stays inside the workpiece." aria-label="About burning">?</button>
+            <button class="help-btn" type="button" data-help="**Stay with the burn.** The pointer traces the outline, then the laser engraves. Stop stays on screen while the arm moves. *Wear goggles.* The green mat can release chlorine, so the burn stays inside the workpiece." aria-label="About burning">?</button>
           </div>
-          <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop appears while the arm is moving or the laser is on.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Stay with the job.</strong> Burn traces the outline, then engraves. <em>Stop stays up while the arm moves.</em></p>
+            <details class="why">
+              <summary>Why?</summary>
+              <div class="why-body"><div>
+                <p>The screen stays awake during a job or calibration. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off. A browser cannot promise that command arrives if the page is closed or frozen. The arm has no laser timeout this app can rely on. Nothing restarts by itself.</p>
+                <p><strong>Wear laser goggles.</strong> The green mat can release chlorine if the laser marks it, so the burn stays inside the workpiece.</p>
+              </div></div>
+            </details>
+          </div>
           <p id="paper-safety" class="warn hidden">Stay with the arm, paper can ignite.</p>
-          <p class="note">The screen stays awake during a job or calibration. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off. A browser cannot promise that command arrives if the page is closed or frozen. The arm has no laser timeout this app can rely on. Nothing restarts by itself.</p>
           <div id="camera-run-wrap" class="hidden">
             <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
             <p id="camera-run-note" class="note">Camera-run finds the mat and workpiece, traces the frame, then burns. If Bluetooth sends no replies, watch the frame trace. Stop still turns the laser off on the arm.</p>
           </div>
           <p id="run-meta" class="note">Confirm a placement first. The job appears here.</p>
-          <p class="note">The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
+          <div class="guide">
+            <p class="guide-lead">Jobs that leave the reachable area are blocked before they start.</p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>The arm has no limit switches. RobotDriver checks the path against the reachable sector and stops a job that would leave it.</p></div></div>
+            </details>
+          </div>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for each move to finish</label>
           <label class="check"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
           <div class="burn-meter">
@@ -1192,7 +1313,13 @@
             </label>
             <button class="help-btn" type="button" data-help="Smooth: gentle, controlled moves for precise positioning. Fast: the arm's full jog speed for covering distance." aria-label="About jog feel">?</button>
           </div>
-          <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Tap for one step. Hold to keep moving.</strong> <em>Release stops the arm.</em></p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>A diagonal is one straight move. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p></div></div>
+            </details>
+          </div>
           <div class="jog jog-pad">
             <button type="button" data-jog="X-Y+">X− Y+</button>
             <button type="button" data-jog="Y+">Y+</button>
@@ -1217,7 +1344,13 @@
           <button class="confirm-pose hidden" type="button">Confirm the shown position matches the arm</button>
           <button class="jog-reset" type="button">Jog not responding? Reset</button>
           <button id="reset-estimate" type="button">Reset position estimate</button>
-          <p class="note">Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Home raises Z first</strong>, then moves to X0 Y180.</p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p></div></div>
+            </details>
+          </div>
           <div class="row">
             <button id="teach-inner" type="button">Teach inner limit</button>
             <button id="teach-outer" type="button">Teach outer limit</button>
@@ -1234,20 +1367,28 @@
             <button id="laser-off" type="button">Laser off</button>
             <button id="laser-guide" type="button">Guide beam</button>
           </div>
-          <p class="warn">Class 4 laser. Wear goggles. A watchdog turns the laser off if it stays on with no confirmed motion.</p>
+          <p class="warn"><strong>Class 4 laser. Wear goggles.</strong> A watchdog turns the laser off if it stays on with no confirmed motion.</p>
         </div>
       </section>
 
       <section id="tab-diagnostics" class="tab hidden">
         <div class="card">
           <h2>Diagnostics</h2>
-          <p class="note">Test the link, run hardware checks, and copy the Bluetooth log. These tools do not move the arm unless a check says so.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Check the link here.</strong> <em>These tools move the arm only when a check says so.</em></p>
+          </div>
           <button id="camera-open-diag" type="button">Camera installer</button>
           <div class="title-row">
             <h2>Camera report</h2>
             <button class="help-btn" type="button" data-help="This report is for the HUENIT K210 camera on the phone USB-C port. It lists USB details, a serial console, boot output after a DTR/RTS reset, a read-only MicroPython probe, and test frames. It does not write camera files. Install and restore stay in the camera installer after a backup. Refresh does not move the arm." aria-label="About the camera report">?</button>
           </div>
-          <p class="note">Read-only check of the HUENIT camera plugged into the phone. This is not the phone camera. Writing camera files stays in the camera installer, and only after a backup.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Read the HUENIT camera.</strong> <em>This report does not write camera files.</em></p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>Plug the HUENIT camera into the phone. This is not the phone camera. Writing camera files stays in the camera installer, and only after a backup.</p></div></div>
+            </details>
+          </div>
           <div class="row">
             <button id="usb-info-refresh" class="primary" type="button">Refresh USB info</button>
             <button id="usb-info-copy" type="button">Copy</button>
@@ -1308,7 +1449,13 @@
             <h2>Bluetooth log</h2>
             <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. It stays on this phone. Scan only lists characteristics. If the arm is not already connected, the scan disconnects afterward and the arm stays Offline until Connect now. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
           </div>
-          <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link. The last 2000 lines stay on this device.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Copy the log if the phone drops the link.</strong></p>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div><p>Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. The last 2000 lines stay on this device.</p></div></div>
+            </details>
+          </div>
           <div class="row">
             <button id="ble-diag-refresh" type="button">Refresh diagnostics</button>
             <button id="ble-diag-copy" type="button">Copy log</button>
@@ -1339,13 +1486,26 @@
       <section id="tab-help" class="tab hidden">
         <div class="card" id="help-card">
           <h2>Help</h2>
-          <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
-          <p class="note">No camera: locate the mat once for the job from the bottom-left and bottom-right ruler corners, then line the piece up with the printed grid and tap the matching spot on the map. Tape or a corner stop can stay as extra references. Mount the arm base and the mat on a shared baseboard so they move together.</p>
-          <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
-          <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
-          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
-          <p class="note">The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced. Mount the arm base and the mat on a shared baseboard so they move together.</p>
-          <p class="note">Teach trains on HUENIT camera frames on this phone. Converting that model for the K210 is explained in <a href="/k210-model-conversion.md">the conversion notes</a>. Teach does not write to the camera.</p>
+          <div class="guide">
+            <p class="guide-lead"><strong>Connect, design, place, then burn.</strong> <em>The mat map is the camera photo flattened onto the 8×6 inch grid.</em></p>
+            <ol>
+              <li><strong>Connect</strong> the arm, or tap Mock to practice.</li>
+              <li><strong>Choose a design</strong> on Design.</li>
+              <li><strong>Place it</strong> on Preview. Drag, pinch, or use the arrows.</li>
+              <li><strong>Trace the outline</strong>, then Burn. Stay with the job.</li>
+            </ol>
+            <details class="why">
+              <summary>Details</summary>
+              <div class="why-body"><div>
+                <p>Red shading is outside the reachable sector. No camera: locate the mat once from the bottom-left and bottom-right ruler corners, then line the piece up with the printed grid and tap the matching spot on the map. Tape or a corner stop can stay as extra references. Mount the arm base and the mat on a shared baseboard so they move together.</p>
+                <p>Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
+                <p>Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
+                <p>A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
+                <p>The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced.</p>
+                <p>Teach trains on HUENIT camera frames on this phone. Converting that model for the K210 is explained in <a href="/k210-model-conversion.md">the conversion notes</a>. Teach does not write to the camera.</p>
+              </div></div>
+            </details>
+          </div>
         </div>
         <div class="card">
           <h2>Settings</h2>
@@ -1354,6 +1514,8 @@
           <button id="diag-email-report" type="button">Email report</button>
           <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. The log stays on this device unless you share it.</p>
           <button id="show-tutorial" type="button" data-i18n="help.tutorial">Show tutorial</button>
+          <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
+          <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
           <a class="filebtn" id="android-download" href="/download/RobotDriver.apk" download="RobotDriver.apk" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Debug build with Bluetooth and USB for the phone test.</p>
@@ -1478,7 +1640,7 @@
     <div id="interrupt-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="interrupt-title">
       <div class="title-row">
         <h2 id="interrupt-title">Job interrupted</h2>
-        <button class="help-btn" type="button" data-help="If the screen turns off or you leave the page, the app stops sending moves and commands the laser off. The browser may freeze or close before that command is sent. The arm has no laser timeout this app can turn on. Check the arm, then re-frame before burning again. Nothing restarts by itself. Calibration and saved jobs stay on this device." aria-label="About interrupted jobs">?</button>
+        <button class="help-btn" type="button" data-help="**Check the arm before you touch it.** If the screen turns off or you leave the page, the app stops sending moves and commands the laser off. The browser may freeze or close before that command is sent. The arm has no laser timeout this app can turn on. Re-frame before burning again. Nothing restarts by itself. *Calibration and saved jobs stay on this device.*" aria-label="About interrupted jobs">?</button>
       </div>
       <p id="interrupt-summary" class="note"></p>
       <p class="warn">Wear goggles. Confirm the laser is off before touching the workpiece.</p>
@@ -1492,8 +1654,10 @@
 
     <div id="burn-safety" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="burn-safety-title">
       <h2 id="burn-safety-title">Before the burn</h2>
-      <p class="note">Stay with the arm. Paper and wood can catch fire. Keep a clear space around the mat and watch the job until it finishes.</p>
-      <p class="warn">This is a 2.5 W diode laser. Wear goggles rated for that laser, and keep the beam path clear.</p>
+      <div class="guide">
+        <p class="guide-lead"><strong>Stay with the arm.</strong> Paper and wood can catch fire.</p>
+      </div>
+      <p class="warn"><strong>Wear goggles</strong> rated for this 2.5 W diode laser, and keep the beam path clear.</p>
       <label class="check"><input id="burn-safety-hide" type="checkbox" /> Don’t show again this session</label>
       <div class="row">
         <button id="burn-safety-go" class="primary" type="button">Continue</button>
@@ -1553,6 +1717,25 @@
     <div id="help-sheet" class="help-sheet hidden" role="dialog" aria-modal="true" aria-label="Help">
       <p id="help-sheet-text"></p>
       <button id="help-sheet-close" class="primary" type="button">Done</button>
+    </div>
+
+    <div id="disclaimer-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="disclaimer-title">
+      <h2 id="disclaimer-title">A quick note before you start</h2>
+      <p class="note">RobotDriver is a free project made by the community. It is not made by HUENIT, and it is not an official HUENIT app.</p>
+      <p class="note">It is offered as-is. Please use it at your own risk. The people who made it cannot take responsibility for damage to the arm, the laser, materials, or anything nearby.</p>
+      <p class="note">A laser can hurt eyes and can scorch material. Wear the right goggles, stay with the job, and keep the area clear.</p>
+      <label class="check"><input id="disclaimer-accept" type="checkbox" /> I understand, and I will use goggles and stay with the laser</label>
+      <button id="disclaimer-continue" class="primary" type="button" disabled>Continue</button>
+    </div>
+
+    <div id="caution-sheet" class="setup-sheet caution-sheet hidden" role="alertdialog" aria-modal="true" aria-labelledby="caution-title">
+      <p class="caution-kicker" id="caution-kicker">Caution</p>
+      <h2 id="caution-title">Please check this</h2>
+      <p id="caution-text" class="caution-text"></p>
+      <div class="row">
+        <button id="caution-action" class="primary hidden" type="button">Use mock arm</button>
+        <button id="caution-ok" type="button">OK</button>
+      </div>
     </div>
 
     <dialog id="confirm" aria-labelledby="confirm-text">

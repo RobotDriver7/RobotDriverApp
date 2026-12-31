@@ -27,6 +27,7 @@ import {
   downscaleImage,
   drawMatMap,
   mapSize,
+  matMmToMap,
   mapToMatMm,
   outlineCenter,
   outlineReadout,
@@ -53,6 +54,7 @@ import {
 import {
   defaultSampleMatPose,
   fitMatPose,
+  armToMatMm,
   matMmToArm,
   matReachWarning,
   predictPose,
@@ -227,7 +229,8 @@ import {
 } from "./lib/setup-transfer";
 import { decodeQrImage, drawSetupQr } from "./lib/setup-qr";
 import { countPasses } from "./lib/multipass";
-import { designPointToArm, fitPlacementInside, placementCorners, snapRotation, type JobPlacement } from "./lib/placement";
+import { anchorCoords, designPointToArm, fitPlacementInside, placeFromAnchor, placementCorners, resetPlacement, snapCenter, snapRotation, type JobPlacement, type PlaceAnchor } from "./lib/placement";
+import { fillRichText } from "./lib/rich-text";
 import {
   CMD_ENABLE_BLUETOOTH,
   CMD_HALT,
@@ -408,6 +411,7 @@ const session = new GcodeSession({
     poseUncertain = false;
     renderPose();
     scene?.setPose(pose, laser.on, laser.power);
+    refreshBurnMonitor();
     updatePill();
   },
   onClosed: (reason) => {
@@ -463,6 +467,7 @@ const streamer = new GcodeStreamer({
   if (progress.current) {
     laser = applyLaserCommand(laser, progress.current.command, currentScale());
     setLaserState(laser.on ? `Laser on · ${Math.round(laser.power * 100)}%` : "Laser off");
+    refreshBurnMonitor();
     watchdog.setLaser(laser.on);
     watchdog.kick();
   }
@@ -494,9 +499,10 @@ let homeStep = "connect";
 let toolsPage = "";
 let laser = emptyLaser();
 let scene: ArmScene | null = null;
-let heroScene: ArmScene | null = null;
+let burnScene: ArmScene | null = null;
 let previewSceneLive = false;
-let heroSceneLive = false;
+let burnSceneLive = false;
+let burnRenderTimer = 0;
 let path: SimulatedPath | null = null;
 let previewT = 0;
 let previewPlaying = false;
@@ -644,6 +650,27 @@ let manualDrag: { startX: number; startY: number; stopX: number; stopY: number; 
 const MANUAL_UNIT_KEY = "huenit-manual-unit";
 
 const view = $<HTMLCanvasElement>("view");
+const viewPhoto = $<HTMLCanvasElement>("view-photo");
+const placeOverlay = $<HTMLCanvasElement>("place-overlay");
+const viewPhotoCtx = viewPhoto.getContext("2d")!;
+const placeOverlayCtx = placeOverlay.getContext("2d")!;
+let placeAnchor: PlaceAnchor = "center";
+let placeStepMm = 1;
+let placementBaseline: JobPlacement = { centerX: 0, centerY: 200, widthMm: 40, heightMm: 40, rotationDeg: 0 };
+let placementBaselineReady = false;
+let mapLayerKey = "";
+let photoLayerKey = "";
+let placeGesture: {
+  kind: "drag" | "pinch";
+  start: JobPlacement;
+  startX: number;
+  startY: number;
+  dist: number;
+  angle: number;
+} | null = null;
+const placePointers = new Map<number, { x: number; y: number }>();
+let placeFrame = 0;
+let pendingPlace: JobPlacement | null = null;
 const viewCtx = view.getContext("2d")!;
 
 function currentScale(): PowerScale {
@@ -726,6 +753,7 @@ function updatePill(): void {
   }
   const pose = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
   $("pill-link").textContent = `${linkName} ${t("status.connected")}, ${pose}`;
+  refreshHomeMode();
   $("pill-arm").textContent = pose;
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
@@ -804,8 +832,7 @@ function renderPose(): void {
   const map = document.getElementById("reach-map") as HTMLCanvasElement | null;
   if (map) drawReachMap(map, currentPose, poseIsEstimated());
   scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
-  heroScene?.setPose(currentPose, false, 0);
-  heroScene?.setIdle(!session.isOpen);
+  refreshBurnMonitor();
   updateReachCaption();
   const regPose = document.getElementById("reg-pose");
   if (regPose) regPose.textContent = $("pose").textContent;
@@ -900,6 +927,7 @@ function noteMotionLine(line: string, absolute: boolean): void {
   if (!isMotionLine(line) || !absolute) return;
   currentPose = applyMotionPose(line, currentPose, true);
   session.notePose(currentPose);
+  renderPose();
 }
 
 async function sendStreamLine(line: string, timeoutMs: number) {
@@ -1003,7 +1031,9 @@ function writePlacement(next: JobPlacement): void {
   $<HTMLInputElement>("place-w").value = next.widthMm.toFixed(1);
   $<HTMLInputElement>("place-h").value = next.heightMm.toFixed(1);
   $<HTMLInputElement>("place-r").value = String(Math.round(next.rotationDeg));
-  drawView();
+  syncPlaceFields();
+  if (placeGesture) return;
+  drawPlacementOverlay();
 }
 
 function markDesignReady(): void {
@@ -1463,6 +1493,55 @@ function designSize(): { width: number; height: number } {
   if (designLines) return { width: designLines.width, height: designLines.height };
   if (designImage) return { width: designImage.width, height: designImage.height };
   return { width: placement.widthMm || 40, height: placement.heightMm || 40 };
+}
+
+const DISCLAIMER_KEY = "robotdriver-disclaimer";
+const MOCK_TUTORIAL_KEY = "robotdriver-mock-tutorial";
+
+function disclaimerAccepted(): boolean {
+  try { return localStorage.getItem(DISCLAIMER_KEY) === "1"; } catch { return false; }
+}
+
+function showDisclaimer(after?: () => void): void {
+  const sheet = $("disclaimer-sheet");
+  const box = $<HTMLInputElement>("disclaimer-accept");
+  const go = $<HTMLButtonElement>("disclaimer-continue");
+  box.checked = disclaimerAccepted();
+  go.disabled = !box.checked;
+  sheet.classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+  box.onchange = () => { go.disabled = !box.checked; };
+  go.onclick = () => {
+    if (!box.checked) return;
+    try { localStorage.setItem(DISCLAIMER_KEY, "1"); } catch { /* Storage can be blocked. */ }
+    sheet.classList.add("hidden");
+    $("sheet-backdrop").classList.add("hidden");
+    after?.();
+  };
+}
+
+let cautionAction: (() => void) | null = null;
+
+function showCaution(text: string, tone: "caution" | "error" = "caution"): void {
+  const sheet = $("caution-sheet");
+  if (!sheet.classList.contains("hidden") && $("caution-text").textContent === text) return;
+  sheet.dataset.tone = tone;
+  $("caution-kicker").textContent = tone === "error" ? "Error" : "Caution";
+  $("caution-title").textContent = tone === "error" ? "Something needs attention" : "Please check this";
+  $("caution-text").textContent = text;
+  const action = $("caution-action");
+  const wantsConnect = /connect/i.test(text);
+  action.classList.toggle("hidden", !wantsConnect);
+  action.textContent = "Use mock arm";
+  cautionAction = wantsConnect ? () => { $("mock").click(); } : null;
+  sheet.classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+}
+
+function hideCaution(): void {
+  $("caution-sheet").classList.add("hidden");
+  if ($("disclaimer-sheet").classList.contains("hidden")) $("sheet-backdrop").classList.add("hidden");
+  cautionAction = null;
 }
 
 async function confirmAction(text: string): Promise<boolean> {
@@ -1955,20 +2034,35 @@ $("reconnect-usb").addEventListener("click", () => {
   })();
 });
 
-$("mock").addEventListener("click", () => {
+function startMockMode(): void {
   const camera = new URLSearchParams(location.search).get("mockCamera");
   const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
   mockPicture = mode !== "missing" && mode !== "silent";
   const noreply = new URLSearchParams(location.search).get("mockLink") === "ble-noreply";
-  void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock").then(() => {
+  void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock mode is on. This practice link sends no replies." : "Mock mode is on. The pretend arm and camera stay on this phone.", "mock").then(() => {
     if (noreply) showTimedChip();
     if (mode === "bridge") {
       const box = document.getElementById("use-bridge") as HTMLInputElement | null;
       if (box) box.checked = true;
       syncCameraRunDefault();
     }
+    refreshHomeMode();
   });
   if (noreply) showTimedChip();
+}
+
+$("mock").addEventListener("click", () => startMockMode());
+$("mode-mock")?.addEventListener("click", () => startMockMode());
+$("mode-real")?.addEventListener("click", () => {
+  if (lastLink === "mock" && session.isOpen) $("disconnect").click();
+  showTab("connect");
+  refreshHomeMode();
+});
+$("caution-ok")?.addEventListener("click", () => hideCaution());
+$("caution-action")?.addEventListener("click", () => {
+  const run = cautionAction;
+  hideCaution();
+  run?.();
 });
 
 $("bluetooth").addEventListener("click", () => {
@@ -2969,6 +3063,7 @@ $("run").addEventListener("click", () => {
   void (async () => {
     if (!session.isOpen) {
       $("progress-text").textContent = "Connect the arm or the mock arm first.";
+      showCaution("Connect the arm or the mock arm first.", "caution");
       return;
     }
     if (commands.length === 0) {
@@ -3115,6 +3210,9 @@ function setJogStatus(message: string): void {
   const status = document.getElementById("jog-status");
   if (status) status.textContent = message;
   for (const node of document.querySelectorAll<HTMLElement>(".jog-status")) node.textContent = message;
+  if (/^Connect the arm|^Stop the job before jogging|^Jog failed|^Home failed/i.test(message)) {
+    showCaution(message, /failed/i.test(message) ? "error" : "caution");
+  }
 }
 
 function noteJogProgress(): void {
@@ -3555,7 +3653,7 @@ function closeSheets(): void {
   document.getElementById("picker-sheet")?.classList.add("hidden");
   $("more-toggle").setAttribute("aria-expanded", "false");
   stopSetupScan();
-  if (!$("interrupt-sheet").classList.contains("hidden")) {
+  if (!$("interrupt-sheet").classList.contains("hidden") || !$("disclaimer-sheet").classList.contains("hidden") || !$("caution-sheet").classList.contains("hidden")) {
     $("sheet-backdrop").classList.remove("hidden");
     return;
   }
@@ -3724,12 +3822,11 @@ function showTab(name: string, flow = ""): void {
   closeSheets();
   renderNav();
   previewSceneLive = name === "preview";
-  heroSceneLive = name === "connect";
-  if (name === "connect") {
-    ensureHeroScene();
-    heroScene?.resize();
-    heroScene?.setIdle(!session.isOpen);
-    heroScene?.render();
+  burnSceneLive = name === "run";
+  if (name === "connect") refreshHomeMode();
+  if (name === "run") {
+    ensureBurnScene();
+    refreshBurnMonitor(true);
   }
   if (name === "preview") {
     ensureScene();
@@ -3873,26 +3970,51 @@ function ensureScene(): void {
   requestAnimationFrame(tick);
 }
 
-function ensureHeroScene(): void {
-  const canvas = document.getElementById("home-sim") as HTMLCanvasElement | null;
-  const fallback = document.getElementById("home-hero-fallback");
-  if (!canvas) return;
-  if (sceneQuality() === "low") {
-    canvas.classList.add("hidden");
-    fallback?.classList.remove("hidden");
-    return;
+function refreshHomeMode(): void {
+  const mock = session.isOpen && lastLink === "mock";
+  const real = session.isOpen && (lastLink === "usb" || lastLink === "ble");
+  const mode = document.getElementById("home-mode");
+  const note = document.getElementById("home-mode-note");
+  if (mode) mode.textContent = mock ? "Mock mode" : real ? "Real arm connected" : "Not connected";
+  if (note) {
+    note.textContent = mock
+      ? "This is practice. The pretend arm and camera stay on this phone. The real HUENIT does not move."
+      : real
+        ? "The real arm is connected. The picture above is only a still. Watch the moving arm on the Burn tab."
+        : "Choose Mock to practice with a pretend arm and camera. Choose Real when the HUENIT is plugged in or paired.";
   }
-  canvas.classList.remove("hidden");
-  fallback?.classList.add("hidden");
-  if (heroScene) return;
-  heroScene = new ArmScene(canvas);
-  heroScene.setView("iso");
-  heroScene.setIdle(!session.isOpen);
-  const tick = () => {
-    if (!document.hidden && heroSceneLive) heroScene?.render();
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  document.getElementById("mode-mock")?.classList.toggle("active", mock);
+  document.getElementById("mode-real")?.classList.toggle("active", !mock);
+}
+
+function ensureBurnScene(): void {
+  const canvas = document.getElementById("burn-sim") as HTMLCanvasElement | null;
+  const monitor = document.getElementById("burn-monitor");
+  if (!canvas || burnScene) return;
+  try {
+    burnScene = new ArmScene(canvas, { monitor: true });
+    burnScene.setView("iso");
+    burnScene.setPose(currentPose, laser.on, laser.power);
+    burnScene.resize();
+    burnScene.render();
+    monitor?.setAttribute("data-ready", "1");
+  } catch {
+    monitor?.removeAttribute("data-ready");
+  }
+}
+
+function refreshBurnMonitor(force = false): void {
+  if (!burnSceneLive && !force) return;
+  ensureBurnScene();
+  if (!burnScene) return;
+  burnScene.setPose(currentPose, laser.on, laser.power);
+  if (burnRenderTimer) return;
+  burnRenderTimer = window.setTimeout(() => {
+    burnRenderTimer = 0;
+    if (!burnSceneLive && !force) return;
+    burnScene?.resize();
+    burnScene?.render();
+  }, 50);
 }
 
 function updateBurnRing(progress: number): void {
@@ -3941,6 +4063,8 @@ function drawSample(): void {
   viewCtx.restore();
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
   rectifiedCache = null;
+  mapLayerKey = "";
+  photoLayerKey = "";
   const pairs: CalibrationPair[] = [
     { pixel: { x: 0, y: 0 }, arm: { x: -90, y: 140 } },
     { pixel: { x: 639, y: 0 }, arm: { x: 90, y: 140 } },
@@ -4028,7 +4152,13 @@ function setPreviewViewMode(mode: "map" | "photo"): void {
   $("show-map").classList.toggle("primary", mode === "map");
   $("show-photo").classList.toggle("primary", mode === "photo");
   $("view").setAttribute("aria-label", mode === "map" ? "Top-down mat map with the workpiece and design" : "Raw camera photo of the mat");
-  drawView();
+  const stage = $("preview-stage");
+  stage.classList.toggle("map-mode", mode === "map");
+  stage.classList.toggle("photo-mode", mode === "photo");
+  viewPhoto.classList.toggle("hidden", false);
+  const ready = mode === "map" ? mapLayerKey !== "" : photoLayerKey !== "";
+  if (!ready) drawView();
+  else drawPlacementOverlay();
 }
 
 const NO_CAMERA_PICTURE =
@@ -4052,138 +4182,218 @@ function drawNoCameraPicture(): void {
   if (note) note.classList.toggle("hidden", liveRunning && !!liveBitmap);
 }
 
-function drawView(): void {
-  const noPicture = document.getElementById("no-camera-picture");
-  if (!viewImage && !preferManual && !workpieceOnMat && !matDetection) {
-    drawNoCameraPicture();
-    return;
+function syncPlaceFields(): void {
+  const place = placement;
+  const point = anchorCoords(place, placeAnchor);
+  const set = (id: string, value: string) => {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    if (input && document.activeElement !== input) input.value = value;
+  };
+  set("place-view-x", point.x.toFixed(1));
+  set("place-view-y", point.y.toFixed(1));
+  set("place-view-r", String(Math.round(place.rotationDeg)));
+  set("place-view-w", place.widthMm.toFixed(1));
+  set("place-view-h", place.heightMm.toFixed(1));
+}
+
+function rememberPlacementDefault(force = false): void {
+  if (placementBaselineReady && !force) return;
+  placementBaseline = resetPlacement(placementFromInputs());
+  placementBaselineReady = true;
+}
+
+function mapBackgroundKey(): string {
+  const pose = matFit?.pose;
+  return [
+    viewImage ? `${viewImage.width}x${viewImage.height}` : "none",
+    matDetection ? "mat" : "blank",
+    workpieceOnMat ? `${workpieceOnMat.outlineMatMm.length}:${workpieceOnMat.centerMatMm.x.toFixed(1)}:${workpieceOnMat.centerMatMm.y.toFixed(1)}` : "no-piece",
+    manualStop ? `${manualStop.x},${manualStop.y}` : "",
+    pose ? `${pose.origin.x.toFixed(2)},${pose.origin.y.toFixed(2)},${pose.angleDeg.toFixed(2)}` : "",
+    String(num("work-z") || 0),
+  ].join("|");
+}
+
+function paintMapBackground(): void {
+  const size = mapSize();
+  if (view.width !== size.width || view.height !== size.height) {
+    view.width = size.width;
+    view.height = size.height;
+    mapLayerKey = "";
   }
-  noPicture?.classList.add("hidden");
-  const locateNode = document.getElementById("mat-locate-note");
-  if (locateNode) locateNode.textContent = locateNote;
-  if (previewView === "map" && (workpieceOnMat || matDetection || preferManual)) {
-    const size = mapSize();
-    if (view.width !== size.width || view.height !== size.height) {
-      view.width = size.width;
-      view.height = size.height;
-    }
-    if (!rectifiedCache) {
-      rectifiedCache = viewImage && matDetection ? rectifyMat(viewImage, matDetection.homography) : blankMatMap();
-    }
-    drawMatMap(viewCtx, {
-      base: rectifiedCache,
-      outlineMatMm: workpieceOnMat?.outlineMatMm ?? [],
-      placement: workpieceOnMat ? placementFromInputs() : null,
-      designLines: designLines?.lines ?? null,
-      designSize: designLines ? { width: designLines.width, height: designLines.height } : null,
-      pose: matFit?.pose ?? null,
-      workZ: num("work-z") || 0,
-      stopInch: manualStop,
-      burnProgress: streamTotal ? streamSent / streamTotal : 0,
-    });
-    updateMapReadout();
-    return;
+  if (!rectifiedCache) {
+    rectifiedCache = viewImage && matDetection ? rectifyMat(viewImage, matDetection.homography) : blankMatMap();
   }
-  if (viewImage && (view.width !== viewImage.width || view.height !== viewImage.height)) {
-    view.width = viewImage.width;
-    view.height = viewImage.height;
+  const key = mapBackgroundKey();
+  if (key === mapLayerKey) return;
+  drawMatMap(viewCtx, {
+    base: rectifiedCache,
+    outlineMatMm: workpieceOnMat?.outlineMatMm ?? [],
+    placement: null,
+    designLines: null,
+    designSize: null,
+    pose: matFit?.pose ?? null,
+    workZ: num("work-z") || 0,
+    stopInch: manualStop,
+  });
+  mapLayerKey = key;
+}
+
+function paintPhotoBackground(): void {
+  if (!viewImage) return;
+  const key = `${viewImage.width}x${viewImage.height}:${detectedShape?.kind ?? ""}:${calibration.length}:${matDetection ? 1 : 0}`;
+  if (viewPhoto.width !== viewImage.width || viewPhoto.height !== viewImage.height) {
+    viewPhoto.width = viewImage.width;
+    viewPhoto.height = viewImage.height;
   }
-  if (viewImage) viewCtx.putImageData(viewImage, 0, 0);
+  if (key === photoLayerKey) return;
+  viewPhotoCtx.putImageData(viewImage, 0, 0);
   const outline = detectedShape?.outline ?? borderPixels;
   if (outline.length > 1) {
-    viewCtx.strokeStyle = "#1f9d6a";
-    viewCtx.lineWidth = 2;
-    viewCtx.beginPath();
-    viewCtx.moveTo(outline[0]!.x, outline[0]!.y);
-    for (const point of outline) viewCtx.lineTo(point.x, point.y);
-    viewCtx.closePath();
-    viewCtx.stroke();
+    viewPhotoCtx.strokeStyle = "#1f9d6a";
+    viewPhotoCtx.lineWidth = 2;
+    viewPhotoCtx.beginPath();
+    viewPhotoCtx.moveTo(outline[0]!.x, outline[0]!.y);
+    for (const point of outline) viewPhotoCtx.lineTo(point.x, point.y);
+    viewPhotoCtx.closePath();
+    viewPhotoCtx.stroke();
   }
   if (detectedShape) {
-    viewCtx.fillStyle = "#1d4ed8";
-    viewCtx.beginPath();
-    viewCtx.arc(detectedShape.centroid.x, detectedShape.centroid.y, 5, 0, Math.PI * 2);
-    viewCtx.fill();
+    viewPhotoCtx.fillStyle = "#1d4ed8";
+    viewPhotoCtx.beginPath();
+    viewPhotoCtx.arc(detectedShape.centroid.x, detectedShape.centroid.y, 5, 0, Math.PI * 2);
+    viewPhotoCtx.fill();
     if (detectedShape.incenter) {
-      viewCtx.fillStyle = "#7c3aed";
-      viewCtx.beginPath();
-      viewCtx.arc(detectedShape.incenter.x, detectedShape.incenter.y, 4, 0, Math.PI * 2);
-      viewCtx.fill();
+      viewPhotoCtx.fillStyle = "#7c3aed";
+      viewPhotoCtx.beginPath();
+      viewPhotoCtx.arc(detectedShape.incenter.x, detectedShape.incenter.y, 4, 0, Math.PI * 2);
+      viewPhotoCtx.fill();
     }
   }
-  const inverse = homography ? invertHomography(homography) : null;
-  if (inverse) {
-    const corners = placementCorners(placementFromInputs());
-    viewCtx.strokeStyle = "#c2410c";
-    viewCtx.lineWidth = 2;
-    viewCtx.beginPath();
-    corners.forEach((corner, index) => {
-      const pixel = applyHomography(inverse, corner);
-      if (!pixel) return;
-      if (index === 0) viewCtx.moveTo(pixel.x, pixel.y);
-      else viewCtx.lineTo(pixel.x, pixel.y);
+  for (const pair of calibration) {
+    viewPhotoCtx.fillStyle = "#1d4ed8";
+    viewPhotoCtx.beginPath();
+    viewPhotoCtx.arc(pair.pixel.x, pair.pixel.y, 4, 0, Math.PI * 2);
+    viewPhotoCtx.fill();
+  }
+  if (matDetection) {
+    viewPhotoCtx.strokeStyle = "#7dd3fc";
+    viewPhotoCtx.lineWidth = 1;
+    for (const line of matDetection.gridLinesPx) {
+      viewPhotoCtx.beginPath();
+      viewPhotoCtx.moveTo(line.a.x, line.a.y);
+      viewPhotoCtx.lineTo(line.b.x, line.b.y);
+      viewPhotoCtx.stroke();
+    }
+    viewPhotoCtx.strokeStyle = "#fbbf24";
+    for (const line of matDetection.angleLinesPx) {
+      viewPhotoCtx.beginPath();
+      viewPhotoCtx.moveTo(line.a.x, line.a.y);
+      viewPhotoCtx.lineTo(line.b.x, line.b.y);
+      viewPhotoCtx.stroke();
+    }
+    viewPhotoCtx.fillStyle = "#fb7185";
+    matDetection.cornersPx.forEach((corner, index) => {
+      viewPhotoCtx.beginPath();
+      viewPhotoCtx.arc(corner.x, corner.y, 5, 0, Math.PI * 2);
+      viewPhotoCtx.fill();
+      viewPhotoCtx.fillText(RULER_CORNERS[index]?.label ?? "", corner.x + 6, corner.y - 6);
     });
-    viewCtx.closePath();
-    viewCtx.stroke();
+  }
+  photoLayerKey = key;
+}
+
+function strokeOverlay(points: Point2[], color: string, width: number, close = false): void {
+  if (points.length < 2) return;
+  placeOverlayCtx.strokeStyle = color;
+  placeOverlayCtx.lineWidth = width;
+  placeOverlayCtx.beginPath();
+  placeOverlayCtx.moveTo(points[0]!.x, points[0]!.y);
+  for (const point of points) placeOverlayCtx.lineTo(point.x, point.y);
+  if (close) placeOverlayCtx.closePath();
+  placeOverlayCtx.stroke();
+}
+
+function drawPlacementOverlay(): void {
+  const source = previewView === "photo" && viewImage ? viewPhoto : view;
+  if (placeOverlay.width !== source.width || placeOverlay.height !== source.height) {
+    placeOverlay.width = source.width;
+    placeOverlay.height = source.height;
+  }
+  placeOverlayCtx.clearRect(0, 0, placeOverlay.width, placeOverlay.height);
+  if (!workpieceOnMat && !designLines && !designImage) return;
+  const place = placement;
+  if (previewView === "map" && matFit) {
+    const width = placeOverlay.width;
+    const height = placeOverlay.height;
+    const corners = placementCorners(place).map((arm) => matMmToMap(armToMatMm(matFit!.pose, arm), width, height));
+    strokeOverlay(corners, "#FFB020", 2, true);
     if (designLines) {
-      const place = placementFromInputs();
-      viewCtx.strokeStyle = "#9a3412";
-      viewCtx.lineWidth = 1.5;
       for (const line of designLines.lines) {
-        if (line.points.length < 2) continue;
-        viewCtx.beginPath();
-        line.points.forEach((point, index) => {
+        const mapped = line.points.map((point) => {
           const arm = designPointToArm(
             (point.x / designLines!.width) * place.widthMm,
             (point.y / designLines!.height) * place.heightMm,
             place,
           );
-          const pixel = applyHomography(inverse, arm);
-          if (!pixel) return;
-          if (index === 0) viewCtx.moveTo(pixel.x, pixel.y);
-          else viewCtx.lineTo(pixel.x, pixel.y);
+          return matMmToMap(armToMatMm(matFit!.pose, arm), width, height);
         });
-        viewCtx.stroke();
+        strokeOverlay(mapped, "#FF8A3D", 1.4);
+        const progress = streamTotal ? streamSent / streamTotal : 0;
+        if (progress > 0 && mapped.length > 1) {
+          const count = Math.max(2, Math.ceil(mapped.length * Math.min(1, progress)));
+          strokeOverlay(mapped.slice(0, count), "#7B6CFF", 2.2);
+        }
       }
     }
+    return;
   }
-  for (const pair of calibration) {
-    viewCtx.fillStyle = "#1d4ed8";
-    viewCtx.beginPath();
-    viewCtx.arc(pair.pixel.x, pair.pixel.y, 4, 0, Math.PI * 2);
-    viewCtx.fill();
-  }
-  if (matDetection) {
-    viewCtx.strokeStyle = "#7dd3fc";
-    viewCtx.lineWidth = 1;
-    for (const line of matDetection.gridLinesPx) {
-      viewCtx.beginPath();
-      viewCtx.moveTo(line.a.x, line.a.y);
-      viewCtx.lineTo(line.b.x, line.b.y);
-      viewCtx.stroke();
-    }
-    viewCtx.strokeStyle = "#fbbf24";
-    for (const line of matDetection.angleLinesPx) {
-      viewCtx.beginPath();
-      viewCtx.moveTo(line.a.x, line.a.y);
-      viewCtx.lineTo(line.b.x, line.b.y);
-      viewCtx.stroke();
-    }
-    viewCtx.fillStyle = "#fb7185";
-    matDetection.cornersPx.forEach((corner, index) => {
-      viewCtx.beginPath();
-      viewCtx.arc(corner.x, corner.y, 5, 0, Math.PI * 2);
-      viewCtx.fill();
-      viewCtx.fillText(RULER_CORNERS[index]?.label ?? "", corner.x + 6, corner.y - 6);
-    });
+  const inverse = homography ? invertHomography(homography) : null;
+  if (!inverse) return;
+  const corners = placementCorners(place).map((corner) => applyHomography(inverse, corner)).filter((point): point is Point2 => !!point);
+  strokeOverlay(corners, "#c2410c", 2, true);
+  if (!designLines) return;
+  for (const line of designLines.lines) {
+    const mapped = line.points.map((point) => {
+      const arm = designPointToArm(
+        (point.x / designLines!.width) * place.widthMm,
+        (point.y / designLines!.height) * place.heightMm,
+        place,
+      );
+      return applyHomography(inverse, arm);
+    }).filter((point): point is Point2 => !!point);
+    strokeOverlay(mapped, "#9a3412", 1.5);
   }
 }
 
+function drawView(): void {
+  const noPicture = document.getElementById("no-camera-picture");
+  if (!viewImage && !preferManual && !workpieceOnMat && !matDetection) {
+    drawNoCameraPicture();
+    placeOverlayCtx.clearRect(0, 0, placeOverlay.width, placeOverlay.height);
+    return;
+  }
+  noPicture?.classList.add("hidden");
+  const locateNode = document.getElementById("mat-locate-note");
+  if (locateNode) locateNode.textContent = locateNote;
+  if (workpieceOnMat || matDetection || preferManual) paintMapBackground();
+  if (viewImage) paintPhotoBackground();
+  if (previewView === "map" && (workpieceOnMat || matDetection || preferManual)) {
+    updateMapReadout();
+    drawPlacementOverlay();
+    return;
+  }
+  drawPlacementOverlay();
+}
+
 function canvasPoint(event: PointerEvent): Point2 {
-  const rect = view.getBoundingClientRect();
+  const canvas = previewView === "photo" && viewImage ? viewPhoto : view;
+  const rect = canvas.getBoundingClientRect();
+  const width = rect.width || 1;
+  const height = rect.height || 1;
   return {
-    x: ((event.clientX - rect.left) / rect.width) * view.width,
-    y: ((event.clientY - rect.top) / rect.height) * view.height,
+    x: ((event.clientX - rect.left) / width) * canvas.width,
+    y: ((event.clientY - rect.top) / height) * canvas.height,
   };
 }
 
@@ -4196,10 +4406,89 @@ function manualMapActive(): boolean {
   return preferManual && previewView === "map" && view.width === mapSize().width;
 }
 
-view.addEventListener("pointerdown", (event) => {
+function snapPlaced(place: JobPlacement): JobPlacement {
+  const box = document.getElementById("place-snap") as HTMLInputElement | null;
+  if (box && !box.checked) return place;
+  const pose = matFit?.pose;
+  if (!pose) return snapCenter(place, [{ x: 0, y: 200 }], 25.4, 2.2);
+  const mat = armToMatMm(pose, { x: place.centerX, y: place.centerY });
+  const center = { x: MAT_WIDTH_MM / 2, y: MAT_HEIGHT_MM / 2 };
+  let next = mat;
+  if (Math.hypot(mat.x - center.x, mat.y - center.y) <= 4) next = center;
+  else {
+    const sx = Math.round(mat.x / MAT_INCH_MM) * MAT_INCH_MM;
+    const sy = Math.round(mat.y / MAT_INCH_MM) * MAT_INCH_MM;
+    next = {
+      x: Math.abs(mat.x - sx) <= 2.2 ? sx : mat.x,
+      y: Math.abs(mat.y - sy) <= 2.2 ? sy : mat.y,
+    };
+  }
+  const arm = matMmToArm(pose, next);
+  return { ...place, centerX: arm.x, centerY: arm.y };
+}
+
+function designCenterCss(): { x: number; y: number } {
+  const place = placeGesture?.start ?? placement;
+  const rect = placeOverlay.getBoundingClientRect();
+  let pixel: Point2 | null = null;
+  if (previewView === "map" && matFit) {
+    pixel = matMmToMap(armToMatMm(matFit.pose, { x: place.centerX, y: place.centerY }), placeOverlay.width, placeOverlay.height);
+  } else if (homography) {
+    const inverse = invertHomography(homography);
+    pixel = inverse ? applyHomography(inverse, { x: place.centerX, y: place.centerY }) : null;
+  }
+  if (!pixel || !placeOverlay.width) return { x: rect.width / 2, y: rect.height / 2 };
+  return { x: (pixel.x / placeOverlay.width) * rect.width, y: (pixel.y / placeOverlay.height) * rect.height };
+}
+
+function paintPlaceGesture(): void {
+  placeFrame = 0;
+  if (!placeGesture || !pendingPlace) return;
+  const start = placeGesture.start;
+  const next = pendingPlace;
+  let dx = 0;
+  let dy = 0;
+  if (placeGesture.kind === "drag") {
+    const point = placePointers.values().next().value;
+    dx = (point?.x ?? placeGesture.startX) - placeGesture.startX;
+    dy = (point?.y ?? placeGesture.startY) - placeGesture.startY;
+  } else if (placePointers.size >= 2) {
+    const points = [...placePointers.values()];
+    dx = (points[0]!.x + points[1]!.x) / 2 - placeGesture.startX;
+    dy = (points[0]!.y + points[1]!.y) / 2 - placeGesture.startY;
+  }
+  const scale = start.widthMm ? next.widthMm / start.widthMm : 1;
+  const turn = next.rotationDeg - start.rotationDeg;
+  const center = designCenterCss();
+  placeOverlay.style.transformOrigin = `${center.x}px ${center.y}px`;
+  placeOverlay.style.transform = `translate(${dx}px, ${dy}px) rotate(${turn}deg) scale(${scale})`;
+  placement = next;
+  syncPlaceFields();
+}
+
+function queuePlaceGesture(next: JobPlacement): void {
+  pendingPlace = next;
+  if (placeFrame) return;
+  placeFrame = requestAnimationFrame(paintPlaceGesture);
+}
+
+function finishPlaceGesture(): void {
+  if (placeFrame) cancelAnimationFrame(placeFrame);
+  placeFrame = 0;
+  const next = pendingPlace;
+  placeGesture = null;
+  pendingPlace = null;
+  placeOverlay.style.transform = "";
+  if (next) writePlacement(snapPlaced(next));
+  else drawPlacementOverlay();
+}
+
+placeOverlay.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
   pendingPixel = point;
-  if (manualMapActive()) {
+  placePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  placeOverlay.setPointerCapture(event.pointerId);
+  if (manualMapActive() && placePointers.size === 1) {
     const inch = mapInchFromCanvas(point);
     const parsed = parseManualDraft(readManualDraft());
     manualDrag = {
@@ -4209,14 +4498,28 @@ view.addEventListener("pointerdown", (event) => {
       stopY: parsed.ok ? parsed.piece!.stopY : inch.y,
       moved: false,
     };
-    view.setPointerCapture(event.pointerId);
     return;
   }
-  const arm = armFromCanvas(point);
-  if (arm) dragStart = { x: arm.x, y: arm.y, cx: placement.centerX, cy: placement.centerY };
-  view.setPointerCapture(event.pointerId);
+  const start = placementFromInputs();
+  if (placePointers.size >= 2) {
+    const points = [...placePointers.values()];
+    const a = points[0]!;
+    const b = points[1]!;
+    placeGesture = {
+      kind: "pinch",
+      start,
+      startX: (a.x + b.x) / 2,
+      startY: (a.y + b.y) / 2,
+      dist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+    };
+    return;
+  }
+  placeGesture = { kind: "drag", start, startX: event.clientX, startY: event.clientY, dist: 1, angle: 0 };
 });
-view.addEventListener("pointermove", (event) => {
+placeOverlay.addEventListener("pointermove", (event) => {
+  if (!placePointers.has(event.pointerId) && !manualDrag) return;
+  if (placePointers.has(event.pointerId)) placePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (manualDrag) {
     const inch = mapInchFromCanvas(canvasPoint(event));
     if (Math.hypot(inch.x - manualDrag.startX, inch.y - manualDrag.startY) > 0.04) manualDrag.moved = true;
@@ -4224,16 +4527,40 @@ view.addEventListener("pointermove", (event) => {
     moveManualStop(manualDrag.stopX + (inch.x - manualDrag.startX), manualDrag.stopY + (inch.y - manualDrag.startY), false);
     return;
   }
-  if (!dragStart) return;
-  const arm = armFromCanvas(canvasPoint(event));
-  if (!arm) return;
-  writePlacement({
-    ...placementFromInputs(),
-    centerX: dragStart.cx + (arm.x - dragStart.x),
-    centerY: dragStart.cy + (arm.y - dragStart.y),
+  if (!placeGesture) return;
+  if (placeGesture.kind === "pinch" && placePointers.size >= 2) {
+    const points = [...placePointers.values()];
+    const a = points[0]!;
+    const b = points[1]!;
+    const dist = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const scale = Math.max(0.2, Math.min(4, dist / placeGesture.dist));
+    const turn = ((angle - placeGesture.angle) * 180) / Math.PI;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const startArm = armFromCanvas(canvasPoint({ clientX: placeGesture.startX, clientY: placeGesture.startY } as PointerEvent));
+    const nowArm = armFromCanvas(canvasPoint({ clientX: midX, clientY: midY } as PointerEvent));
+    queuePlaceGesture({
+      ...placeGesture.start,
+      centerX: placeGesture.start.centerX + (startArm && nowArm ? nowArm.x - startArm.x : 0),
+      centerY: placeGesture.start.centerY + (startArm && nowArm ? nowArm.y - startArm.y : 0),
+      widthMm: placeGesture.start.widthMm * scale,
+      heightMm: placeGesture.start.heightMm * scale,
+      rotationDeg: placeGesture.start.rotationDeg + turn,
+    });
+    return;
+  }
+  const startArm = armFromCanvas(canvasPoint({ clientX: placeGesture.startX, clientY: placeGesture.startY } as PointerEvent));
+  const nowArm = armFromCanvas(canvasPoint(event));
+  if (!startArm || !nowArm) return;
+  queuePlaceGesture({
+    ...placeGesture.start,
+    centerX: placeGesture.start.centerX + (nowArm.x - startArm.x),
+    centerY: placeGesture.start.centerY + (nowArm.y - startArm.y),
   });
 });
-view.addEventListener("pointerup", (event) => {
+function endPlacePointer(event: PointerEvent): void {
+  placePointers.delete(event.pointerId);
   if (manualDrag) {
     const inch = mapInchFromCanvas(canvasPoint(event));
     if (!manualDrag.moved) moveManualStop(inch.x, inch.y, true);
@@ -4241,14 +4568,70 @@ view.addEventListener("pointerup", (event) => {
     manualDrag = null;
     return;
   }
-  dragStart = null;
-});
-view.addEventListener("wheel", (event) => {
+  if (placePointers.size === 0) finishPlaceGesture();
+}
+placeOverlay.addEventListener("pointerup", endPlacePointer);
+placeOverlay.addEventListener("pointercancel", endPlacePointer);
+placeOverlay.addEventListener("wheel", (event) => {
   event.preventDefault();
   const place = placementFromInputs();
   const factor = event.deltaY > 0 ? 0.95 : 1.05;
-  writePlacement({ ...place, widthMm: place.widthMm * factor, heightMm: place.heightMm * factor });
+  writePlacement(snapPlaced({ ...place, widthMm: place.widthMm * factor, heightMm: place.heightMm * factor }));
 }, { passive: false });
+
+function nudgePlacement(dx: number, dy: number): void {
+  const place = placementFromInputs();
+  writePlacement(snapPlaced({ ...place, centerX: place.centerX + dx, centerY: place.centerY + dy }));
+}
+
+function wirePlacementControls(): void {
+  syncPlaceFields();
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#place-anchor button")) {
+    button.addEventListener("click", () => {
+      placeAnchor = button.dataset.anchor === "corner" ? "corner" : "center";
+      for (const item of document.querySelectorAll<HTMLButtonElement>("#place-anchor button")) {
+        item.classList.toggle("active", item === button);
+      }
+      syncPlaceFields();
+    });
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#place-step button")) {
+    button.addEventListener("click", () => {
+      placeStepMm = Number(button.dataset.step) || 1;
+      for (const item of document.querySelectorAll<HTMLButtonElement>("#place-step button")) {
+        item.classList.toggle("active", item === button);
+      }
+    });
+  }
+  $("place-nudge-up").addEventListener("click", () => nudgePlacement(0, placeStepMm));
+  $("place-nudge-down").addEventListener("click", () => nudgePlacement(0, -placeStepMm));
+  $("place-nudge-left").addEventListener("click", () => nudgePlacement(-placeStepMm, 0));
+  $("place-nudge-right").addEventListener("click", () => nudgePlacement(placeStepMm, 0));
+  $("place-reset").addEventListener("click", () => {
+    writePlacement(resetPlacement(placementBaseline));
+    flowStatus("Placement reset to the starting position, size, and rotation.");
+  });
+  $("place-center-pad").addEventListener("click", () => $("place-center").click());
+  $("place-center").addEventListener("click", () => {
+    const pose = matFit?.pose;
+    const center = pose ? matMmToArm(pose, { x: MAT_WIDTH_MM / 2, y: MAT_HEIGHT_MM / 2 }) : { x: 0, y: 200 };
+    writePlacement({ ...placementFromInputs(), centerX: center.x, centerY: center.y });
+  });
+  $("place-frame").addEventListener("click", () => $("frame").click());
+  const applyFields = () => {
+    const place = placementFromInputs();
+    const x = Number((document.getElementById("place-view-x") as HTMLInputElement).value);
+    const y = Number((document.getElementById("place-view-y") as HTMLInputElement).value);
+    const width = Math.max(1, Number((document.getElementById("place-view-w") as HTMLInputElement).value) || place.widthMm);
+    const height = Math.max(1, Number((document.getElementById("place-view-h") as HTMLInputElement).value) || place.heightMm);
+    const rotation = Number((document.getElementById("place-view-r") as HTMLInputElement).value);
+    const sized = { ...place, widthMm: width, heightMm: height, rotationDeg: Number.isFinite(rotation) ? rotation : place.rotationDeg };
+    writePlacement(placeFromAnchor(sized, placeAnchor, Number.isFinite(x) ? x : place.centerX, Number.isFinite(y) ? y : place.centerY));
+  };
+  for (const id of ["place-view-x", "place-view-y", "place-view-r", "place-view-w", "place-view-h"]) {
+    document.getElementById(id)?.addEventListener("change", applyFields);
+  }
+}
 
 $("sample-view").addEventListener("click", () => drawSample());
 
@@ -4568,7 +4951,7 @@ $("live-canvas")?.addEventListener("pointermove", (event) => {
     writePlacement({ ...liveDrag.place, rotationDeg: liveDrag.place.rotationDeg + angle });
   }
   drawLiveCanvas();
-  drawView();
+  drawPlacementOverlay();
 });
 $("live-canvas")?.addEventListener("pointerup", () => {
   liveDrag = null;
@@ -4895,12 +5278,18 @@ async function showJpeg(frame: Uint8Array): Promise<void> {
   copy.set(frame);
   const blob = new Blob([copy], { type: "image/jpeg" });
   const bitmap = await createImageBitmap(blob);
+  viewPhoto.width = bitmap.width;
+  viewPhoto.height = bitmap.height;
+  viewPhotoCtx.drawImage(bitmap, 0, 0);
   view.width = bitmap.width;
   view.height = bitmap.height;
   viewCtx.drawImage(bitmap, 0, 0);
-  viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
+  viewImage = viewPhotoCtx.getImageData(0, 0, viewPhoto.width, viewPhoto.height);
   detectedShape = null;
   rectifiedCache = null;
+  mapLayerKey = "";
+  photoLayerKey = "";
+  bitmap.close();
   drawView();
 }
 
@@ -5028,6 +5417,8 @@ async function startPhoneCamera(): Promise<void> {
   viewCtx.drawImage(video, 0, 0, view.width, view.height);
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
   rectifiedCache = null;
+  mapLayerKey = "";
+  photoLayerKey = "";
   $("camera-status").textContent = "Phone or webcam view. Calibrate this view at the capture pose before mapping to the arm.";
   drawView();
 }
@@ -5266,6 +5657,7 @@ $("fit-corners").addEventListener("click", () => {
     return;
   }
   writePlacement(fitted);
+  rememberPlacementDefault(true);
   $("corner-status").textContent = "Design fitted to the taught corners.";
 });
 
@@ -6101,8 +6493,8 @@ $("tools-index").addEventListener("click", (event) => {
 });
 $("tools-tour-replay")?.addEventListener("click", () => {
   tutorial?.startMiniTour([
-    { id: "tools-1", target: "#tools-hero", title: "Try this next", body: "This card suggests a tool you have not opened yet.", prepare: () => showToolsPage("") },
-    { id: "tools-2", target: "#tools-sections", title: "Pick a card", body: "Each card says what the tool does and about how long it takes.", prepare: () => showToolsPage("") },
+    { id: "tools-1", target: "#tools-hero", title: "Try this next", body: "**This card suggests a tool** you have not opened yet.", prepare: () => showToolsPage("") },
+    { id: "tools-2", target: "#tools-sections", title: "Pick a card", body: "**Each card says what the tool does** and about how long it takes.", prepare: () => showToolsPage("") },
     { id: "tools-3", target: "#tools-projects", title: "Guided projects", body: "A project walks through several tools, one step at a time.", prepare: () => showToolsPage("") },
   ]);
 });
@@ -6719,7 +7111,10 @@ $("grid-generate").addEventListener("click", () => {
 
 $("frame").addEventListener("click", () => {
   void (async () => {
-    if (!session.isOpen) return;
+    if (!session.isOpen) {
+      showCaution("Connect the arm or the mock arm before tracing the outline.", "caution");
+      return;
+    }
     const minimal = $<HTMLInputElement>("frame-power").checked;
     if (minimal) {
       const ok = await confirmAction("Frame with the laser at minimal power? Wear eye protection.");
@@ -6988,6 +7383,8 @@ function showRgba(image: RgbaImage): void {
   viewCtx.putImageData(pixels, 0, 0);
   viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
   rectifiedCache = null;
+  mapLayerKey = "";
+  photoLayerKey = "";
 }
 
 function flowStatus(text: string): void {
@@ -7007,13 +7404,14 @@ async function confirmPointer(): Promise<boolean> {
 }
 
 function setPreviewChrome(visible: boolean): void {
-  for (const id of ["preview-stage", "preview-actions", "map-readout", "work-measure", "reach-readout"]) {
+  for (const id of ["preview-stage", "preview-actions", "place-controls", "map-readout", "work-measure", "reach-readout"]) {
     $(id).classList.toggle("hidden", !visible);
   }
   document.querySelector(".preview-toggle")?.classList.toggle("hidden", !visible);
 }
 
 function needUser(text: string, panel: "reg" | "pointer" | ""): void {
+  showCaution(text, "caution");
   $("need-user").classList.remove("hidden");
   $("need-user-text").textContent = text;
   $("reg-panel").classList.toggle("hidden", panel !== "reg");
@@ -7094,6 +7492,7 @@ function fitDetectedWorkpiece(): boolean {
     const scale = fitted && size.width > 0 ? fitted.widthMm / size.width : 0;
     if (fitted && scale >= 0.98) {
       writePlacement({ ...fitted, widthMm: size.width, heightMm: size.height });
+      rememberPlacementDefault(true);
       applySurfaceZ({ x: fitted.centerX, y: fitted.centerY });
       $("work-measure").textContent = workpieceOnMat.label;
       return true;
@@ -7107,6 +7506,7 @@ function fitDetectedWorkpiece(): boolean {
       heightMm: size.height,
       rotationDeg: 0,
     });
+    rememberPlacementDefault(true);
     applySurfaceZ(center);
     $("work-measure").textContent = focusStripJob
       ? "Focus strip kept at 1 inch squares on the mat."
@@ -7118,6 +7518,7 @@ function fitDetectedWorkpiece(): boolean {
     return false;
   }
   writePlacement(fitted);
+  rememberPlacementDefault(true);
   applySurfaceZ({ x: fitted.centerX, y: fitted.centerY });
   $("work-measure").textContent = workpieceOnMat.label;
   return true;
@@ -7550,6 +7951,8 @@ async function runPlacement(): Promise<void> {
   const found = detectOnPhoto(viewImage);
   matDetection = found.mat;
   rectifiedCache = null;
+  mapLayerKey = "";
+  photoLayerKey = "";
   if (!matDetection || !matDetection.orientationCertain || matDetection.confidence < 0.55) {
     previewView = "photo";
     needUser(matDetection?.message || "The mat was not clear. Uncover the ruler corners and the 30/45/60° lines, then recapture. Or place the piece without the camera.", "");
@@ -7589,7 +7992,7 @@ async function runPlacement(): Promise<void> {
   }
   generateDesign();
   drawView();
-  flowStatus("Drag to move. Rotate with the buttons or the handle. Confirm when the placement looks right.");
+  flowStatus("Drag with one finger. Pinch to turn and resize. Confirm when it looks right.");
 }
 
 let placementConfirmed = false;
@@ -7823,6 +8226,7 @@ async function runBurn(): Promise<void> {
   if (cameraRunSelected() && (lastLink === "ble" || lastLink === "mock")) {
     if (!session.isOpen) {
       $("progress-text").textContent = "Connect the arm or the mock arm first.";
+      showCaution("Connect the arm or the mock arm first.", "caution");
       return;
     }
     if (lastLink === "ble" && !placementConfirmed) {
@@ -8007,6 +8411,8 @@ function wireSimpleFlow(): void {
     showTab("place", "preview");
     $("design-card").classList.add("hidden");
     $("preview-card").classList.remove("hidden");
+    placementBaselineReady = false;
+    rememberPlacementDefault(true);
     drawView();
     if (registering) {
       showRegistration();
@@ -8017,11 +8423,12 @@ function wireSimpleFlow(): void {
   $("show-map").addEventListener("click", () => setPreviewViewMode("map"));
   $("show-photo").addEventListener("click", () => {
     if (!viewImage) {
-      flowStatus("No raw photo yet. Recapture, or stay on the mat map.");
+      flowStatus("No camera photo yet. Recapture, or stay on the mat map.");
       return;
     }
     setPreviewViewMode("photo");
   });
+  wirePlacementControls();
   $("no-camera").addEventListener("click", () => {
     placementConfirmed = false;
     void (async () => {
@@ -8599,7 +9006,33 @@ async function saveDotSample(which: 1 | 2): Promise<void> {
   $("dot-status").textContent = `Saved dot sample ${which} at Z ${z.toFixed(2)}.`;
 }
 
+function wireWhy(): void {
+  for (const details of document.querySelectorAll<HTMLDetailsElement>("details.why")) {
+    const summary = details.querySelector("summary");
+    const body = details.querySelector<HTMLElement>(".why-body");
+    if (!summary || !body || details.dataset.wired) continue;
+    details.dataset.wired = "1";
+    summary.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (details.open) {
+        body.style.gridTemplateRows = "0fr";
+        window.setTimeout(() => {
+          details.open = false;
+          body.style.gridTemplateRows = "";
+        }, 280);
+        return;
+      }
+      details.open = true;
+      body.style.gridTemplateRows = "0fr";
+      requestAnimationFrame(() => {
+        body.style.gridTemplateRows = "1fr";
+      });
+    });
+  }
+}
+
 function wireHelp(): void {
+  wireWhy();
   const sheet = $("help-sheet");
   const text = $("help-sheet-text");
   document.body.addEventListener("click", (event) => {
@@ -8608,7 +9041,7 @@ function wireHelp(): void {
     const help = target.closest<HTMLElement>("[data-help]");
     if (!help) return;
     event.preventDefault();
-    text.textContent = help.dataset.help || "";
+    fillRichText(text, help.dataset.help || "");
     $("more-sheet").classList.add("hidden");
     sheet.classList.remove("hidden");
     $("sheet-backdrop").classList.remove("hidden");
@@ -8904,7 +9337,7 @@ function wireSetupTransfer(): void {
 }
 
 document.documentElement.classList.toggle("gpu-low", sceneQuality() === "low");
-ensureHeroScene();
+refreshHomeMode();
 wireChrome();
 wireSimpleFlow();
 wireHelp();
@@ -9208,6 +9641,34 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
   };
 }
 
+function mockTutorialSteps(): ConstructorParameters<typeof Tutorial>[0] {
+  return [
+    { id: "mock-mode", target: "#mode-mock, #home-hero", title: "Practice in Mock", body: "**Mock stays on this phone.** The real HUENIT does not move. *Tap Real when you want the machine.*", prepare: () => { showTab("connect"); startMockMode(); } },
+    { id: "mock-jog", target: ".jog-pad", title: "Move the pretend arm", body: "**Tap a direction.** Only the practice arm moves.", prepare: () => showRoot("jog") },
+    { id: "mock-design", target: "#design-card", title: "Choose a design", body: "**Pick Hello, a shape, or a photo.** This is what you will place.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
+    { id: "mock-camera", target: "#place-controls, #preview-card", title: "Place it on the mat", body: "**Drag with one finger.** Pinch to turn and resize. *The phone camera is not used.*", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+    { id: "mock-burn", target: "#burn-sim, #run", title: "Watch the burn", body: "**The arm picture follows the job.** Mock simulates the move.", prepare: () => showTab("run", "burn") },
+  ];
+}
+
+function startMockTutorial(): void {
+  tutorial?.startMiniTour(mockTutorialSteps());
+}
+
+function afterIntroSlides(): void {
+  finishTutorialOnHome();
+  const beginMock = () => {
+    let seen = false;
+    try { seen = localStorage.getItem(MOCK_TUTORIAL_KEY) === "1"; } catch { seen = false; }
+    if (!seen) {
+      try { localStorage.setItem(MOCK_TUTORIAL_KEY, "1"); } catch { /* Storage can be blocked. */ }
+      startMockTutorial();
+    }
+  };
+  if (!disclaimerAccepted()) showDisclaimer(beginMock);
+  else beginMock();
+}
+
 function finishTutorialOnHome(): void {
   cancelToolTour();
   markTipSeen("connect");
@@ -9241,11 +9702,17 @@ function wireTutorial(): void {
   loadLang();
   applyI18n();
   const copy = tutorialCopy();
-  tutorial = new Tutorial(copy.steps, copy.tips, () => finishTutorialOnHome());
+  tutorial = new Tutorial(copy.steps, copy.tips, () => afterIntroSlides());
   $("show-tutorial").addEventListener("click", () => {
     cancelToolTour();
     tutorial?.startTour();
   });
+  $("replay-mock-tutorial")?.addEventListener("click", () => {
+    cancelToolTour();
+    startMockMode();
+    startMockTutorial();
+  });
+  $("review-disclaimer")?.addEventListener("click", () => showDisclaimer());
   $("reset-tutorial").addEventListener("click", () => {
     cancelToolTour();
     resetTutorialState();
@@ -9265,6 +9732,7 @@ function wireTutorial(): void {
     });
   }
   if (!tourSeen()) window.setTimeout(() => tutorial?.startTour(), 400);
+  else window.setTimeout(() => afterIntroSlides(), 400);
 }
 
 function wireBrand(): void {

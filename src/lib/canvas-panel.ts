@@ -236,6 +236,16 @@ export function bindCanvasPanel(canvas: HTMLCanvasElement, doc: () => CanvasDoc,
     draw();
   });
 
+  let layoutFrame = 0;
+  const scheduleDraw = () => {
+    if (layoutFrame) return;
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = 0;
+      handlers.onChange();
+      draw();
+    });
+  };
+
   canvas.addEventListener("pointermove", (event) => {
     if (!pointers.has(event.pointerId)) return;
     const screen = localPoint(event);
@@ -246,8 +256,7 @@ export function bindCanvasPanel(canvas: HTMLCanvasElement, doc: () => CanvasDoc,
       if (object && points[0] && points[1] && pinch.distance > 8) {
         const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
         object.scale = Math.max(0.2, Math.min(4, pinch.scale * (distance / pinch.distance)));
-        handlers.onChange();
-        draw();
+        scheduleDraw();
       }
       return;
     }
@@ -274,8 +283,7 @@ export function bindCanvasPanel(canvas: HTMLCanvasElement, doc: () => CanvasDoc,
       const cy = (bounds.minY + bounds.maxY) / 2;
       object.rotationDeg = (Math.atan2(point.y - cy, point.x - cx) * 180) / Math.PI - 90;
     }
-    handlers.onChange();
-    draw();
+    scheduleDraw();
   });
 
   const end = (event: PointerEvent) => {

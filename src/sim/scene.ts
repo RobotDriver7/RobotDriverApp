@@ -43,12 +43,15 @@ export class ArmScene {
   private idle = false;
   private restYaw = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.quality = sceneQuality();
+  readonly monitor: boolean;
+
+  constructor(private readonly canvas: HTMLCanvasElement, options: { monitor?: boolean } = {}) {
+    this.monitor = options.monitor === true;
+    this.quality = this.monitor ? "low" : sceneQuality();
     const low = this.quality === "low";
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, alpha: false, powerPreference: low ? "low-power" : "default" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1 : 1.75));
-    this.renderer.shadowMap.enabled = !low;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, alpha: false, powerPreference: "low-power" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.monitor ? 1.25 : low ? 1 : 1.75));
+    this.renderer.shadowMap.enabled = !low && !this.monitor;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
@@ -103,10 +106,12 @@ export class ArmScene {
     this.scene.add(this.pathGroup);
     this.scene.add(this.burnGroup);
     this.setEnvelopeZ(0);
-    this.bindOrbit();
+    if (!this.monitor) this.bindOrbit();
+    else this.canvas.style.touchAction = "pan-y";
     this.resize();
-    this.setView("top");
+    this.setView(this.monitor ? "iso" : "top");
     this.setPose({ x: 0, y: 180, z: 0 }, false, 0);
+    this.render();
   }
 
   setMatPose(originX: number, originY: number, angleDeg: number): void {
