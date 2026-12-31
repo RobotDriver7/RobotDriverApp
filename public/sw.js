@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v34";
+const CACHE = "huenit-shell-v36";
 const SHELL = [
   "/",
   "/index.html",
@@ -9,7 +9,7 @@ const SHELL = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/samples/star.svg",
-  "/tour-preview-arm.jpg",
+  "/tour-preview-arm-3d.jpg",
   "/samples/demo-square.gcode",
   "/fonts/Inter-Regular.ttf",
   "/fonts/Inter-Medium.ttf",

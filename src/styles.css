@@ -392,7 +392,10 @@ dialog { border-radius: 22px; }
 .style-card span { color: var(--muted); font-size: 0.92rem; font-weight: 550; }
 .credit-list { margin: 8px 0 8px 18px; padding: 0; }
 .credit-list a { color: var(--accent); }
-.tour { position: fixed; inset: 0; z-index: 20; }
+html.tour-lock, body.tour-lock { overflow: hidden; overscroll-behavior: none; touch-action: none; }
+body.tour-lock { position: fixed; width: 100%; }
+.tour { position: fixed; inset: 0; z-index: 20; touch-action: none; overscroll-behavior: none; }
+.tour-card { touch-action: manipulation; }
 .tour-dim { position: absolute; inset: 0; background: rgba(8, 10, 12, 0.55); backdrop-filter: blur(10px); }
 .tour-spot { position: fixed; border-radius: 16px; box-shadow: 0 0 0 2px #e25b52; pointer-events: none; opacity: 0; transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease; }
 .tour-spot.off { display: none; box-shadow: none; }
@@ -406,7 +409,7 @@ body.coach-top, body.coach-bottom { overflow-anchor: none; }
   0%, 100% { color: #f0b7b1; }
   50% { color: #e25b52; }
 }
-.tour-preview-art { display: none; width: 100%; max-height: min(42vh, 360px); height: auto; object-fit: contain; object-position: center; border-radius: 18px; background: #f4efe4; }
+.tour-preview-art { display: none; width: 100%; max-height: min(42vh, 360px); height: auto; object-fit: contain; object-position: center; border-radius: 18px; background: #f4f0e8; }
 body.tour-preview .tour-preview-art { display: block; }
 body.tour-preview #view, body.tour-preview #rotate-handle, body.tour-preview #video { display: none; }
 body.tour-preview #preview-stage { background: #f7f1e4; }

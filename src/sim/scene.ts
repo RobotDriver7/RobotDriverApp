@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { sampleEnvelope } from "../lib/envelope";
-import { ARM_MODEL, inverseKinematics } from "../lib/kinematics";
+import { inverseKinematics } from "../lib/kinematics";
 import { MAT_HEIGHT_MM, MAT_WIDTH_MM } from "../lib/mat-synth";
 import type { Pose } from "../lib/protocol";
 import { sceneQuality } from "../lib/scene-quality";
 import type { SimulatedPath } from "../lib/toolpath";
+import { attachArm, matTexture } from "./arm-mesh";
 
 export { sceneQuality } from "../lib/scene-quality";
 
@@ -14,40 +15,6 @@ const MIN_RADIUS = 280;
 const MAX_RADIUS = 920;
 const MIN_PHI = 0.12;
 const MAX_PHI = 1.42;
-
-function matTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 384;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#2f9a55";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = "rgba(232, 245, 228, 0.55)";
-  ctx.lineWidth = 1;
-  const stepX = canvas.width / 8;
-  const stepY = canvas.height / 6;
-  for (let x = 0; x <= 8; x++) {
-    ctx.beginPath();
-    ctx.moveTo(x * stepX, 0);
-    ctx.lineTo(x * stepX, canvas.height);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= 6; y++) {
-    ctx.beginPath();
-    ctx.moveTo(0, y * stepY);
-    ctx.lineTo(canvas.width, y * stepY);
-    ctx.stroke();
-  }
-  ctx.fillStyle = "rgba(255,255,255,0.82)";
-  ctx.fillRect(0, canvas.height - 18, canvas.width, 18);
-  ctx.fillStyle = "#1d4d32";
-  ctx.font = "12px sans-serif";
-  for (let inch = 0; inch <= 8; inch++) ctx.fillText(String(inch), inch * stepX + 3, canvas.height - 5);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 2;
-  return texture;
-}
 
 export class ArmScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -124,77 +91,7 @@ export class ArmScene {
     contact.position.y = 0.02;
     this.scene.add(contact);
 
-    const white = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.58, metalness: 0.04 });
-    const joint = new THREE.MeshStandardMaterial({ color: 0xe7e1d6, roughness: 0.34, metalness: 0.16 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.48, metalness: 0.08 });
-    const lens = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.22, metalness: 0.2 });
-
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(82, 88, 34, 48), white);
-    base.position.y = 17;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    this.scene.add(base);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(54, 60, 26, 40), white);
-    collar.position.y = 46;
-    collar.castShadow = true;
-    this.scene.add(collar);
-    const button = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 6, 32), joint);
-    button.position.y = 62;
-    button.castShadow = true;
-    this.scene.add(button);
-
-    this.yaw.position.y = 62;
-    this.scene.add(this.yaw);
-    const shoulderHousing = new THREE.Mesh(new THREE.SphereGeometry(30, 24, 16), joint);
-    shoulderHousing.castShadow = true;
-    this.yaw.add(shoulderHousing);
-
-    this.shoulder.position.set(0, ARM_MODEL.shoulderHeight - 62, ARM_MODEL.shoulderRadial);
-    this.yaw.add(this.shoulder);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(17, ARM_MODEL.upper - 22, 8, 14), white);
-    upper.position.y = ARM_MODEL.upper / 2;
-    upper.castShadow = true;
-    this.shoulder.add(upper);
-
-    this.elbow.position.y = ARM_MODEL.upper;
-    this.shoulder.add(this.elbow);
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(20, 22, 16), joint);
-    elbowJoint.castShadow = true;
-    this.elbow.add(elbowJoint);
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(15, ARM_MODEL.forearm - 20, 8, 14), white);
-    forearm.position.y = ARM_MODEL.forearm / 2;
-    forearm.castShadow = true;
-    this.elbow.add(forearm);
-
-    const wrist = new THREE.Group();
-    wrist.position.y = ARM_MODEL.forearm;
-    this.elbow.add(wrist);
-    const wristHousing = new THREE.Mesh(new THREE.SphereGeometry(16, 20, 14), joint);
-    wristHousing.castShadow = true;
-    wrist.add(wristHousing);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(30, 24, 36), white);
-    head.position.y = -10;
-    head.castShadow = true;
-    wrist.add(head);
-    const camera = new THREE.Mesh(new THREE.BoxGeometry(18, 10, 16), dark);
-    camera.position.set(0, 8, 0);
-    camera.castShadow = true;
-    wrist.add(camera);
-    const cameraLens = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 4, 16), lens);
-    cameraLens.rotation.x = Math.PI / 2;
-    cameraLens.position.set(0, 8, 9);
-    wrist.add(cameraLens);
-    const laser = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 28, 20), dark);
-    laser.position.y = -28;
-    laser.castShadow = true;
-    wrist.add(laser);
-
-    this.beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.6, 1.4, ARM_MODEL.toolDrop, 8),
-      new THREE.MeshBasicMaterial({ color: 0x7b6cff, transparent: true, opacity: 0 }),
-    );
-    this.beam.position.y = -ARM_MODEL.toolDrop / 2 - 28;
-    wrist.add(this.beam);
+    this.beam = attachArm(this.scene, this.yaw, this.shoulder, this.elbow).beam;
 
     this.scene.add(this.matGroup);
     this.setMatPose(-80, 160, 0);

@@ -95,6 +95,8 @@ export class Tutorial {
   private tipTarget = "";
   private placing = false;
   private queued = 0;
+  private lockedY = 0;
+  private backgroundLocked = false;
 
   constructor(
     private steps: TourStep[],
@@ -107,6 +109,10 @@ export class Tutorial {
     window.addEventListener("keydown", (event) => this.onKey(event));
     window.addEventListener("resize", () => this.queuePlace());
     window.addEventListener("scroll", () => this.queuePlace(), true);
+    window.visualViewport?.addEventListener("resize", () => this.queuePlace());
+    window.visualViewport?.addEventListener("scroll", () => this.queuePlace());
+    document.addEventListener("touchmove", (event) => this.blockBackgroundScroll(event), { passive: false });
+    document.addEventListener("wheel", (event) => this.blockBackgroundScroll(event), { passive: false });
   }
 
   setCopy(steps: TourStep[], tips: Record<string, TipSpec>): void {
@@ -164,17 +170,77 @@ export class Tutorial {
       dot.className = index === this.index ? "on" : "";
       dots.append(dot);
     });
+    this.releaseBackground();
     const target = visibleTarget(step.target);
-    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+    this.place();
+    this.lockBackground();
+    this.refreshSpot();
     this.schedulePlace();
     $("tour-next").focus();
+  }
+
+  private lockBackground(): void {
+    if (this.backgroundLocked) return;
+    this.lockedY = window.scrollY;
+    document.documentElement.classList.add("tour-lock");
+    document.body.classList.add("tour-lock");
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${this.lockedY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    this.backgroundLocked = true;
+  }
+
+  private releaseBackground(): void {
+    if (!this.backgroundLocked) return;
+    document.documentElement.classList.remove("tour-lock");
+    document.body.classList.remove("tour-lock");
+    document.body.style.position = "";
+    document.body.style.top = "";
+    document.body.style.left = "";
+    document.body.style.right = "";
+    document.body.style.width = "";
+    this.backgroundLocked = false;
+    window.scrollTo(0, this.lockedY);
+  }
+
+  private unlockBackground(): void {
+    this.releaseBackground();
+  }
+
+  private refreshSpot(): void {
+    if (this.mode !== "tour") return;
+    const step = this.steps[this.index];
+    if (!step) return;
+    const target = visibleTarget(step.target);
+    if (!target) return;
+    const spot = this.spotlight(target.getBoundingClientRect(), $("tour-card"));
+    if (!spot) {
+      this.hideSpot();
+      return;
+    }
+    this.drawSpot(spot);
+  }
+
+  private blockBackgroundScroll(event: Event): void {
+    if (this.mode !== "tour") return;
+    const node = event.target as HTMLElement | null;
+    if (node?.closest(".tour-card")) return;
+    event.preventDefault();
   }
 
   private schedulePlace(): void {
     const gen = ++this.placeGen;
     const run = () => {
       if (gen !== this.placeGen) return;
+      if (this.mode === "tour") this.releaseBackground();
       this.place();
+      if (this.mode === "tour") {
+        this.lockBackground();
+        this.refreshSpot();
+      }
     };
     requestAnimationFrame(() => requestAnimationFrame(run));
     window.setTimeout(run, reducedMotion() ? 40 : 320);
@@ -184,7 +250,16 @@ export class Tutorial {
   private queuePlace(): void {
     if (this.placing || !this.mode) return;
     window.clearTimeout(this.queued);
-    this.queued = window.setTimeout(() => this.place(), 80);
+    this.queued = window.setTimeout(() => {
+      if (this.mode === "tour") {
+        this.releaseBackground();
+        this.place();
+        this.lockBackground();
+        this.refreshSpot();
+        return;
+      }
+      this.place();
+    }, 80);
   }
 
   private place(): void {
@@ -252,6 +327,19 @@ export class Tutorial {
       this.scrollIntoFreeBand(target, card);
       this.scrollClear(target, card);
       if (home && this.tipTarget.includes("jog-pad")) this.scrollIntoFreeBand(home, card);
+    }
+    if (boxesOverlap(boxOf(target), boxOf(card), 6)) this.scrollTargetClear(target, card);
+  }
+
+  private scrollTargetClear(target: HTMLElement, card: HTMLElement): void {
+    if (getComputedStyle(target).position === "fixed") return;
+    const spot = boxOf(target);
+    const box = boxOf(card);
+    if (!boxesOverlap(spot, box, 6)) return;
+    if (card.dataset.dock === "top") {
+      window.scrollBy({ top: spot.top - (box.bottom + 12), behavior: "auto" });
+    } else {
+      window.scrollBy({ top: spot.bottom - (box.top - 12), behavior: "auto" });
     }
   }
 
@@ -485,6 +573,7 @@ export class Tutorial {
     document.body.classList.remove("tour-preview");
     $("tour").classList.add("hidden");
     document.body.classList.remove("tour-open");
+    this.unlockBackground();
     this.lastFocus?.focus();
   }
 

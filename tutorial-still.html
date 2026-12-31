@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Tutorial still</title>
+    <style>
+      html, body { margin: 0; background: #f4f0e8; }
+      canvas { display: block; width: 1152px; height: 864px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="still" width="1152" height="864"></canvas>
+    <script type="module">
+      import { renderTutorialStill } from "/src/sim/tutorial-still.ts";
+      renderTutorialStill(document.getElementById("still"));
+      document.body.dataset.ready = "1";
+    </script>
+  </body>
+</html>
