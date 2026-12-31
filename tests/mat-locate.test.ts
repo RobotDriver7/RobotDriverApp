@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   burnRegistrationAllowed,
   cameraModelFromCorners,
+  captureZUsable,
   fitTwoCornerPose,
+  jobRegistrationCurrent,
   matMoved,
   poseChange,
+  parseWristDeg,
   relocateFromCorners,
   thirdCornerResidual,
 } from "../src/lib/mat-locate";
@@ -75,13 +78,13 @@ describe("mat re-location", () => {
     ];
     const model = cameraModelFromCorners(cornersPx, pose.pose, { x: 0, y: 180, z: 60 });
     expect(model).not.toBeNull();
-    const relocated = relocateFromCorners(cornersPx, model!, { x: 0, y: 180 });
+    const relocated = relocateFromCorners(cornersPx, model!, { x: 0, y: 180, z: 60 });
     expect(relocated).not.toBeNull();
     expect(relocated!.pose.origin.x).toBeCloseTo(-80, 3);
     expect(relocated!.pose.origin.y).toBeCloseTo(160, 3);
     const shiftedCorners = cornersPx.map((corner) => ({ x: corner.x, y: corner.y }));
-    const moved = relocateFromCorners(shiftedCorners, model!, { x: 10, y: 180 });
-    expect(moved!.pose.origin.x).toBeCloseTo(-70, 3);
+    const moved = relocateFromCorners(shiftedCorners, model!, { x: 0, y: 190, z: 60 });
+    expect(moved!.pose.origin.y).toBeCloseTo(170, 3);
   });
 
   it("recovers the sample mat pose from the mock camera photo", () => {
@@ -91,9 +94,101 @@ describe("mat re-location", () => {
     const sample = defaultSampleMatPose();
     const model = cameraModelFromCorners(mat!.cornersPx, sample.pose, { x: 0, y: 180, z: 0 });
     expect(model).not.toBeNull();
-    const fit = relocateFromCorners(mat!.cornersPx, model!, { x: 0, y: 180 });
+    const fit = relocateFromCorners(mat!.cornersPx, model!, { x: 0, y: 180, z: 0 });
     expect(fit?.ok).toBe(true);
     expect(poseChange(sample.pose, fit!.pose).shiftMm).toBeLessThan(1);
     expect(poseChange(sample.pose, fit!.pose).angleDeg).toBeLessThan(0.5);
+  });
+
+  it("lets the first Bluetooth job burn after one manual relocation", () => {
+    const fresh = { sessionToken: "s1", jobToken: "j1", registeredSession: "", registeredJob: "" };
+    expect(jobRegistrationCurrent(fresh)).toBe(false);
+    const located = { ...fresh, registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(located)).toBe(true);
+  });
+
+  it("requires a new relocation for the next job", () => {
+    const burned = { sessionToken: "s1", jobToken: "j2", registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(burned)).toBe(false);
+    expect(jobRegistrationCurrent({ ...burned, registeredJob: "j2" })).toBe(true);
+  });
+
+  it("invalidates the registration after a reconnect", () => {
+    const before = { sessionToken: "s1", jobToken: "j1", registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(before)).toBe(true);
+    const after = { sessionToken: "s2", jobToken: "j2", registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(after)).toBe(false);
+  });
+
+  it("invalidates the registration after a position-estimate reset", () => {
+    const located = { sessionToken: "s1", jobToken: "j1", registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(located)).toBe(true);
+    expect(jobRegistrationCurrent({ ...located, registeredSession: "", registeredJob: "" })).toBe(false);
+  });
+
+  it("keeps the same job registration when returning to preview", () => {
+    const preview = { sessionToken: "s1", jobToken: "j1", registeredSession: "s1", registeredJob: "j1" };
+    expect(jobRegistrationCurrent(preview)).toBe(true);
+  });
+
+  it("reads a wrist angle and ignores a pose reply", () => {
+    expect(parseWristDeg("COORD- X:0.00 Y:180.00 Z:30.00")).toBeNull();
+    expect(parseWristDeg("W:12.5")).toBe(12.5);
+    expect(parseWristDeg("WRIST= -4")).toBe(-4);
+  });
+
+  it("maps camera corners after a yaw, position, or wrist change and rejects a Z change", () => {
+    const points = taught({ x: -80, y: 160 }, 0);
+    const pose = fitMatPose(points)!;
+    const cornersPx = [
+      { x: 40, y: 200 },
+      { x: 280, y: 200 },
+      { x: 280, y: 40 },
+      { x: 40, y: 40 },
+    ];
+    const model = cameraModelFromCorners(cornersPx, pose.pose, { x: 0, y: 180, z: 60 });
+    expect(model).not.toBeNull();
+    const shifted = relocateFromCorners(cornersPx, model!, { x: 0, y: 200, z: 60 });
+    expect(shifted!.pose.origin.y).toBeCloseTo(180, 3);
+
+    const yawedPose = { x: 180, y: 0, z: 60 };
+    const yawed = relocateFromCorners(cornersPx, model!, yawedPose);
+    expect(yawed).not.toBeNull();
+    const captureCorner = matMmToArm(pose.pose, inchToMatMm(0, 0));
+    const offset = { x: captureCorner.x - 0, y: captureCorner.y - 180 };
+    const turned = { x: yawedPose.x - offset.y, y: yawedPose.y + offset.x };
+    expect(yawed!.pose.origin.x).toBeCloseTo(turned.x, 2);
+    expect(yawed!.pose.origin.y).toBeCloseTo(turned.y, 2);
+
+    const wrist = relocateFromCorners(cornersPx, model!, { x: 0, y: 180, z: 60, wristDeg: 90 });
+    expect(wrist).not.toBeNull();
+    expect(wrist!.pose.origin.x).toBeCloseTo(0 - (captureCorner.y - 180), 2);
+    expect(wrist!.pose.origin.y).toBeCloseTo(180 + (captureCorner.x - 0), 2);
+
+    expect(captureZUsable(60, 61.5)).toBe(true);
+    expect(captureZUsable(60, 63)).toBe(false);
+    expect(relocateFromCorners(cornersPx, model!, { x: 0, y: 180, z: 66 })).toBeNull();
+  });
+
+  it("rejects a skewed camera mat instead of treating it as located", () => {
+    const points = taught({ x: -80, y: 160 }, 0);
+    const pose = fitMatPose(points)!;
+    const cornersPx = [
+      { x: 40, y: 200 },
+      { x: 280, y: 200 },
+      { x: 250, y: 40 },
+      { x: 40, y: 40 },
+    ];
+    const model = cameraModelFromCorners(
+      [
+        { x: 40, y: 200 },
+        { x: 280, y: 200 },
+        { x: 280, y: 40 },
+        { x: 40, y: 40 },
+      ],
+      pose.pose,
+      { x: 0, y: 180, z: 60 },
+    );
+    expect(relocateFromCorners(cornersPx, model!, { x: 0, y: 180, z: 60 })).toBeNull();
   });
 });

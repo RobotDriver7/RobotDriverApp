@@ -10,7 +10,7 @@ Connect, Design, Preview, Burn.
 
 1. Connect USB, or hold the arm button 3 seconds until the blue light blinks and connect Bluetooth. The app remembers the paired Bluetooth arm and a previously allowed USB port for one-tap reconnect, and tries to reconnect after a dropout. Mock arm tries the flow with no hardware.
 2. Choose the design to burn: a photo, text, a shape, or a QR code.
-3. Locate the mat again each session and before each burn. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. A saved registration may be stale if the arm or the mat moved. Mount the arm base and the mat on a shared baseboard so they move together. Preview then finds the workpiece on the mat picture, or you place the piece against a corner stop. The mat map is the photo flattened onto the inch grid. Drag to move, use the rotate handle, then Confirm.
+3. Locate the mat again for each job. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners once for that job. A saved registration may be stale if the arm or the mat moved, after a reconnect, or after a position-estimate reset. Mount the arm base and the mat on a shared baseboard so they move together. Preview then finds the workpiece on the mat picture, or you line the piece up with the printed grid and place it at the matching spot on the mat map. Tape or a corner stop can stay as extra references fixed to the mat. The mat map is the photo flattened onto the inch grid. Drag to move, use the rotate handle, then Confirm.
 4. Burn traces the outline with the low-power pointer, then engraves. Stop stays available. If Bluetooth sends no replies, **Camera-run job (wireless)** uploads the path to the camera. If the arm answers over Bluetooth, Preview and Burn use the camera the same way as USB. The Bluetooth hop to the camera is not yet verified on hardware. USB still streams G-code from the browser.
 
 Jog is its own tab. Tools holds materials, mat setup, and jobs. Diagnostics holds Test connection, hardware checks, the Bluetooth log, and the console. Help holds the short guide and settings. A floating Stop stays on screen while the arm is connected.
@@ -34,13 +34,13 @@ Home raises Z first, then moves to X0 Y180 with `G1`, keeping Z at least 30 mm. 
 
 The default path uses the stock camera and installs nothing. The official Android app does not receive camera results over Bluetooth, and the stock camera does not send shape, color, rotation, or mat-corner results through the arm. Details are in `docs/camera-stock-protocol.md`.
 
-Mock mode shows a rendered mat photo and finds the workpiece on it. If the stock camera USB stream is open, the app finds the workpiece in that picture. If no picture is available, locate the mat from the bottom ruler corners, then seat the piece on the corner stop. The pointer trace still checks the frame before a burn. A burn does not use a registration from an earlier session unless the frame was traced and that earlier registration is confirmed.
+Mock mode shows a rendered mat photo and finds the workpiece on it. If the stock camera USB stream is open, the app finds the workpiece in that picture. If no picture is available, locate the mat from the bottom ruler corners, then line the piece up with the printed grid. The pointer trace still checks the frame before a burn. A burn does not use a registration from an earlier job or session unless the frame was traced and that earlier registration is confirmed.
 
 The optional camera bridge stays under Advanced. It can find the workpiece through the arm after both camera files are installed and the camera button is pressed. Connect DC power before attaching the camera.
 
 The preview draws the official reachable sector. See `PROTOCOL.md` for the firmware and LAB sources, mat registration, pointer limits, and PVC clipping. Jobs that leave that sector are blocked.
 
-No camera picture: print `public/corner-stop.svg` or `public/corner-stop.stl` at 100%, seat the piece on the tape or corner stop, enter the caliper size in mm or inches, and tap the mat map to set the stop.
+No camera picture: line the piece up with the printed grid, enter the caliper size in mm or inches, and tap the matching spot on the mat map. Tape or the printable corner stop can stay as extra references fixed to the mat.
 
 ## Laser
 

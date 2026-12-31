@@ -17,7 +17,7 @@ export const STOCK_CAMERA = {
 } as const;
 
 export const STOCK_CAMERA_UNAVAILABLE =
-  "The stock camera does not send a picture through the arm. Locate the mat from two ruler corners, then place the piece on the tape or corner stop.";
+  "The stock camera does not send a picture through the arm. Locate the mat from two ruler corners, then line the piece up with the printed grid.";
 
 export interface StockFind {
   mat: MatDetection;

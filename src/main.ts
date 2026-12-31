@@ -57,12 +57,17 @@ import {
 import {
   burnRegistrationAllowed,
   cameraModelFromCorners,
+  captureZUsable,
   fitTwoCornerPose,
+  jobRegistrationCurrent,
   matMoved,
+  normalizeCameraModel,
+  parseWristDeg,
   poseChange,
   relocateFromCorners,
   thirdCornerResidual,
   type CameraModel,
+  type CapturePose,
 } from "./lib/mat-locate";
 import { MAT_INCH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
@@ -162,6 +167,7 @@ import {
   CMD_MOTORS_OFF,
   CMD_MOTORS_ON,
   CMD_QUERY_MODULE,
+  CMD_QUERY_JOINTS,
   CMD_QUERY_POSE,
   CMD_QUERY_POSE_ALT,
   CMD_QUICKSTOP,
@@ -381,16 +387,15 @@ let registering = false;
 let locateMode: "full" | "quick" = "full";
 let sessionToken = "";
 let registrationSession = "";
+let jobToken = "";
+let registrationJob = "";
 let cameraModel: CameraModel | null = null;
 let frameTraced = false;
 let staleConfirmed = false;
 let mockPicture = true;
 let locateCount = 0;
-let burnUsedLocate = 0;
 let locateNote = "";
 let locateBusy = false;
-let burnAwaitingLocate = false;
-let burnLocateReady = false;
 const wakeLock = new ScreenWakeLock();
 let activeKind: InterruptKind | null = null;
 let streamSent = 0;
@@ -1897,6 +1902,7 @@ $("run").addEventListener("click", () => {
       await queueJogMotion();
       updateStopButton();
       $("time-left").textContent = jobStartedAt ? `Last job ran in ${formatDuration((Date.now() - jobStartedAt) / 1000)}` : "";
+      startNextJob();
     }
   })();
 });
@@ -2284,6 +2290,7 @@ $("reset-estimate").addEventListener("click", () => {
   renderPose();
   updatePill();
   setJogStatus(`Position estimate reset to X${pose.x.toFixed(1)} Y${pose.y.toFixed(1)} Z${pose.z.toFixed(1)}. The arm was not moved.`);
+  invalidateMatRegistration("Position estimate reset. Locate the mat again.");
 });
 function limitsDeviceKey(): string {
   return rememberedBleDevice()?.id || lastLink || "local";
@@ -2845,7 +2852,7 @@ function setPreviewViewMode(mode: "map" | "photo"): void {
 }
 
 const NO_CAMERA_PICTURE =
-  "No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map.";
+  "No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map.";
 
 function drawNoCameraPicture(): void {
   if (view.width !== 576 || view.height !== 432) {
@@ -2857,7 +2864,7 @@ function drawNoCameraPicture(): void {
   viewCtx.fillStyle = "#f4f1ea";
   viewCtx.font = "600 22px sans-serif";
   viewCtx.textAlign = "center";
-  const lines = ["No camera picture", "Seat the piece on the tape or corner stop,", "then place it on the mat map."];
+  const lines = ["No camera picture", "Line the piece up with the printed grid,", "then place it on the mat map."];
   lines.forEach((line, index) => viewCtx.fillText(line, view.width / 2, 180 + index * 32));
   viewCtx.textAlign = "start";
   $("map-readout").textContent = NO_CAMERA_PICTURE;
@@ -3072,8 +3079,8 @@ $("move-capture").addEventListener("click", () => {
     }
     const pose = { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
     await sendLines(["G90", `G0 X${pose.x} Y${pose.y} Z${pose.z} F2400`, "M400", CMD_QUERY_POSE]);
-    capturePose = pose;
-    $("camera-status").textContent = `At capture pose ${formatPose(pose)}. Snap next. Pixel mapping is valid only for this pose.`;
+    const actual = await readCapturePose();
+    $("camera-status").textContent = `At capture pose ${formatPose(actual)}. Snap next. Pixel mapping is valid only for this pose.`;
   })();
 });
 
@@ -3159,6 +3166,7 @@ async function snapArmCamera(): Promise<Uint8Array> {
 $("snap-arm").addEventListener("click", () => {
   void (async () => {
     if (lastLink === "mock") {
+      await readCapturePose();
       showRgba(renderPhotoMat());
       $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
       return;
@@ -3170,6 +3178,7 @@ $("snap-arm").addEventListener("click", () => {
     if (!bridgeEnabled()) {
       const frame = cameraLink?.latestFrame();
       if (frame) {
+        await readCapturePose();
         await showJpeg(frame);
         $("camera-status").textContent = "Picture received from the stock camera.";
         return;
@@ -3190,6 +3199,7 @@ $("snap-arm").addEventListener("click", () => {
     $("camera-status").textContent = "Asking the camera bridge for a picture…";
     hideCameraNext();
     try {
+      await readCapturePose();
       const frame = await snapArmCamera();
       await showJpeg(frame);
       $("camera-status").textContent = "Frame received through the arm link. Line up the workpiece next.";
@@ -4062,7 +4072,27 @@ function cameraModelKey(): string {
 }
 
 function registrationCurrent(): boolean {
-  return !!sessionToken && registrationSession === sessionToken && !!matFit;
+  return !!matFit && jobRegistrationCurrent({
+    sessionToken,
+    jobToken,
+    registeredSession: registrationSession,
+    registeredJob: registrationJob,
+  });
+}
+
+function invalidateMatRegistration(note: string): void {
+  registrationSession = "";
+  registrationJob = "";
+  placementConfirmed = false;
+  frameTraced = false;
+  staleConfirmed = false;
+  showLocateNote(note);
+}
+
+function startNextJob(): void {
+  jobToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  registrationJob = "";
+  placementConfirmed = false;
 }
 
 function showLocateNote(text: string): void {
@@ -4077,7 +4107,7 @@ function imageFromRgba(image: RgbaImage): ImageData {
   return pixels;
 }
 
-function rememberCameraModel(cornersPx: Point2[], pose: MatPose, capture: { x: number; y: number; z: number }): void {
+function rememberCameraModel(cornersPx: Point2[], pose: MatPose, capture: CapturePose): void {
   const model = cameraModelFromCorners(cornersPx, pose, capture);
   if (!model) return;
   cameraModel = model;
@@ -4088,22 +4118,21 @@ function seedMockCameraModel(): void {
   if (lastLink !== "mock" || !mockPicture || cameraModel) return;
   const found = detectOnPhoto(imageFromRgba(renderPhotoMat()));
   if (!found.mat?.orientationCertain) return;
-  rememberCameraModel(found.mat.cornersPx, defaultSampleMatPose().pose, currentPose);
+  rememberCameraModel(found.mat.cornersPx, defaultSampleMatPose().pose, { ...currentPose, wristDeg: 0 });
 }
 
 function beginSession(): void {
   sessionToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  jobToken = `${sessionToken}-job`;
   registrationSession = "";
+  registrationJob = "";
   frameTraced = false;
   staleConfirmed = false;
   locateCount = 0;
-  burnUsedLocate = 0;
-  burnAwaitingLocate = false;
-  burnLocateReady = false;
   placementConfirmed = false;
+  capturePose = null;
   showLocateNote("");
-  cameraModel = loadJson<CameraModel>(cameraModelKey());
-  if (cameraModel && !Array.isArray(cameraModel.homography?.h)) cameraModel = null;
+  cameraModel = normalizeCameraModel(loadJson<CameraModel>(cameraModelKey()));
   seedMockCameraModel();
 }
 
@@ -4122,6 +4151,7 @@ function acceptLocatedFit(fit: MatFit): boolean {
   matPlane = fitMatPlane(next.pose.points) ?? matPlane;
   saveJson(calKey("mat-fit"), next);
   registrationSession = sessionToken;
+  registrationJob = jobToken;
   locateCount += 1;
   frameTraced = false;
   staleConfirmed = false;
@@ -4147,6 +4177,23 @@ async function readLocatePose(): Promise<Pose> {
   return { ...currentPose };
 }
 
+async function readCapturePose(): Promise<CapturePose> {
+  const pose = await readLocatePose();
+  let wristDeg = 0;
+  if (session.repliesExpected) {
+    try {
+      const joints = await session.command(CMD_QUERY_JOINTS, INTERACTIVE_TIMEOUT_MS);
+      wristDeg = parseWristDeg(joints.lines.join("\n")) ?? 0;
+    } catch {
+      wristDeg = 0;
+    }
+  }
+  const captured = { x: pose.x, y: pose.y, z: pose.z, wristDeg };
+  capturePose = { x: pose.x, y: pose.y, z: pose.z };
+  currentPose = { x: pose.x, y: pose.y, z: pose.z };
+  return captured;
+}
+
 async function captureForLocate(): Promise<boolean> {
   const path = chooseCameraPath({
     mock: lastLink === "mock",
@@ -4157,6 +4204,7 @@ async function captureForLocate(): Promise<boolean> {
   });
   if (path === "register") return false;
   if (path === "mock-stock") {
+    await readCapturePose();
     showRgba(renderPhotoMat());
     $("camera-status").textContent = "Mock camera photo. Locating the mat on this picture.";
     return true;
@@ -4165,6 +4213,7 @@ async function captureForLocate(): Promise<boolean> {
   if (path === "stock-frame") {
     const frame = cameraLink?.latestFrame();
     if (!frame) return false;
+    await readCapturePose();
     await showJpeg(frame);
     $("camera-status").textContent = "Picture received from the stock camera. Locating the mat.";
     return true;
@@ -4178,7 +4227,7 @@ async function captureForLocate(): Promise<boolean> {
       pose.y = center.y;
     }
     await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400", CMD_QUERY_POSE]);
-    capturePose = pose;
+    await readCapturePose();
     const frame = await snapArmCamera();
     await showJpeg(frame);
     return true;
@@ -4195,11 +4244,28 @@ async function autoRelocateMat(): Promise<boolean> {
   locateBusy = true;
   try {
     if (!(await captureForLocate()) || !viewImage) return false;
+    let pose = await readCapturePose();
+    if (!captureZUsable(cameraModel.captureZ, pose.z)) {
+      const bridge = bridgeEnabled() && !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS;
+      if (!bridge || lastLink === "mock") return false;
+      try {
+        await sendLines([
+          "G90",
+          `G0 X${cameraModel.captureX.toFixed(2)} Y${cameraModel.captureY.toFixed(2)} Z${cameraModel.captureZ.toFixed(2)} F2400`,
+          "M400",
+          CMD_QUERY_POSE,
+        ]);
+        if (!(await captureForLocate()) || !viewImage) return false;
+        pose = await readCapturePose();
+      } catch {
+        return false;
+      }
+      if (!captureZUsable(cameraModel.captureZ, pose.z)) return false;
+    }
     const found = detectOnPhoto(viewImage);
     if (!found.mat || !found.mat.orientationCertain || found.mat.cornersPx.length < 4) return false;
-    const pose = capturePose ?? currentPose;
     const fit = relocateFromCorners(found.mat.cornersPx, cameraModel, pose);
-    if (!fit?.ok) return false;
+    if (!fit) return false;
     acceptLocatedFit(fit);
     matDetection = found.mat;
     rememberCameraModel(found.mat.cornersPx, matFit!.pose, pose);
@@ -4214,7 +4280,7 @@ async function learnCameraModel(): Promise<void> {
   if (!(await captureForLocate()) || !viewImage) return;
   const found = detectOnPhoto(viewImage);
   if (!found.mat?.orientationCertain) return;
-  rememberCameraModel(found.mat.cornersPx, matFit.pose, capturePose ?? currentPose);
+  rememberCameraModel(found.mat.cornersPx, matFit.pose, await readCapturePose());
 }
 
 function startQuickRelocate(): void {
@@ -4251,15 +4317,6 @@ function finishQuickRelocate(): void {
   $("reg-done").classList.add("hidden");
   $("reg-skip").classList.remove("hidden");
   clearNeedUser();
-  if (burnAwaitingLocate) {
-    burnAwaitingLocate = false;
-    burnLocateReady = true;
-    if (workpieceOnMat && matFit) fitDetectedWorkpiece();
-    drawView();
-    flowStatus(moved || !placementConfirmed ? "Mat re-located. Confirm the placement, then burn." : "Mat re-located. Burn when ready.");
-    if (moved || !placementConfirmed) showTab("place", "preview");
-    return;
-  }
   if (preferManual) applyManualPlacement();
   else void runPlacement();
 }
@@ -4298,8 +4355,6 @@ async function traceFrameOnly(): Promise<boolean> {
 
 async function prepareBurnRegistration(): Promise<boolean> {
   if (await autoRelocateMat()) {
-    burnLocateReady = false;
-    burnUsedLocate = locateCount;
     const cameraRun = cameraRunSelected() && (lastLink === "ble" || lastLink === "mock");
     if (!placementConfirmed && !cameraRun) {
       if (workpieceOnMat && matFit) fitDetectedWorkpiece();
@@ -4311,17 +4366,9 @@ async function prepareBurnRegistration(): Promise<boolean> {
     }
     return true;
   }
-  if (registrationCurrent() && burnLocateReady) {
-    burnLocateReady = false;
-    burnUsedLocate = locateCount;
-    return placementConfirmed;
-  }
   if (registrationCurrent()) {
-    burnAwaitingLocate = true;
-    startQuickRelocate();
-    $("progress-text").textContent = "Locate the mat again before burning.";
-    showTab("place", "preview");
-    return false;
+    const cameraRun = cameraRunSelected() && (lastLink === "ble" || lastLink === "mock");
+    return placementConfirmed || cameraRun;
   }
   if (matFit && burnRegistrationAllowed({ registeredThisSession: false, frameTraced, staleConfirmed })) return true;
   if (matFit && placementConfirmed && !frameTraced && registering) {
@@ -4354,6 +4401,7 @@ async function captureMatView(): Promise<boolean> {
     stockFrame: !!cameraLink?.latestFrame(),
   });
   if (path === "mock-stock") {
+    await readCapturePose();
     showRgba(renderPhotoMat());
     $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
     return true;
@@ -4365,6 +4413,7 @@ async function captureMatView(): Promise<boolean> {
   if (path === "stock-frame") {
     const frame = cameraLink?.latestFrame();
     if (frame) {
+      await readCapturePose();
       await showJpeg(frame);
       $("camera-status").textContent = "Picture received from the stock camera. Finding the workpiece.";
       return true;
@@ -4372,8 +4421,8 @@ async function captureMatView(): Promise<boolean> {
   }
   if (path !== "bridge") {
     const message = registrationCurrent()
-      ? "No camera picture. Place the piece on the mat map."
-      : `${STOCK_CAMERA_UNAVAILABLE} Place the piece on the mat map.`;
+      ? "No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map."
+      : `${STOCK_CAMERA_UNAVAILABLE} Line the piece up with the printed grid.`;
     showCameraNext(message);
     needUser(message, "");
     placementConfirmed = false;
@@ -4388,7 +4437,7 @@ async function captureMatView(): Promise<boolean> {
       pose.y = center.y;
     }
     await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400", CMD_QUERY_POSE]);
-    capturePose = pose;
+    await readCapturePose();
     const frame = await snapArmCamera();
     await showJpeg(frame);
     return true;
@@ -4452,7 +4501,7 @@ async function runPlacement(): Promise<void> {
   workpieceOnMat = found.piece;
   if (!workpieceOnMat || workpieceOnMat.confidence < 0.45) {
     previewView = "map";
-    needUser("The workpiece was not clear against the green mat. Move it fully onto the mat and recapture, or place it against the corner stop.", "");
+    needUser("The workpiece was not clear against the green mat. Move it fully onto the mat and recapture, or line it up with the printed grid.", "");
     placementConfirmed = false;
     openManualPlacement(false);
     drawView();
@@ -4463,7 +4512,7 @@ async function runPlacement(): Promise<void> {
   manualApplied = false;
   manualStop = null;
   homography = composeHomography(poseHomography(matFit.pose), matDetection.homography);
-  rememberCameraModel(matDetection.cornersPx, matFit.pose, capturePose ?? currentPose);
+  rememberCameraModel(matDetection.cornersPx, matFit.pose, await readCapturePose());
   $("mat-status").textContent = matDetection.message;
   const reach = matReachWarning(matFit.pose, num("work-z") || 0);
   if (reach) $("reg-status").textContent = reach;
@@ -4673,6 +4722,7 @@ async function runCameraJob(): Promise<void> {
     });
     if (cameraJobRunning) {
       $("progress-text").textContent = "Camera job uploaded. The camera finds the workpiece and streams the job. Stop turns the laser off on the arm and cancels the camera job.";
+      startNextJob();
     }
   } catch (error) {
     $("progress-text").textContent = error instanceof Error ? error.message : "Camera job upload failed";
@@ -4760,7 +4810,7 @@ function wireSimpleFlow(): void {
     void (async () => {
       if (!(await locateMatForSession())) return;
       openManualPlacement(true);
-      flowStatus("Seat the piece on the tape, check the size, then confirm.");
+      flowStatus("Line the piece up with the printed grid, check the size, then confirm.");
     })();
   });
   $("camera-next-manual").addEventListener("click", () => {
@@ -4768,7 +4818,7 @@ function wireSimpleFlow(): void {
     void (async () => {
       if (!(await locateMatForSession())) return;
       openManualPlacement(true);
-      flowStatus("Seat the piece on the tape, check the size, then confirm.");
+      flowStatus("Line the piece up with the printed grid, check the size, then confirm.");
     })();
   });
   $("manual-show").addEventListener("click", () => applyManualPlacement());
@@ -4818,8 +4868,8 @@ function wireSimpleFlow(): void {
     if (preferManual) {
       const parsed = parseManualDraft(readManualDraft());
       if (!parsed.ok) {
-        showManualError(parsed.error || "Fix the workpiece size or stop.");
-        flowStatus(parsed.error || "Fix the workpiece size or stop.");
+        showManualError(parsed.error || "Fix the workpiece size or grid position.");
+        flowStatus(parsed.error || "Fix the workpiece size or grid position.");
         return;
       }
       if (!manualApplied) {
@@ -4831,7 +4881,7 @@ function wireSimpleFlow(): void {
       flowStatus("Wait for the placement preview, or recapture.");
       return;
     }
-    if (!matFit) {
+    if (!registrationCurrent() || !matFit) {
       flowStatus("Locate the mat before confirming the placement.");
       void locateMatForSession();
       return;
@@ -5056,11 +5106,11 @@ function syncConfirmEnabled(): void {
 }
 
 function orientNote(kind: string): string {
-  if (kind === "triangle") return "Triangle: base along the tape, apex pointing up, left end of the base on the stop.";
-  if (kind === "rectangle") return "Rectangle: lower-left corner on the stop, width along the tape.";
-  if (kind === "circle") return "Circle: the bounding square sits on the stop. Width is the diameter.";
-  if (kind === "oval") return "Oval: the bounding box sits on the stop, width along the tape.";
-  return "Square: lower-left corner on the stop, sides along the grid.";
+  if (kind === "triangle") return "Triangle: base along a grid line, apex pointing up, left end of the base on the grid point.";
+  if (kind === "rectangle") return "Rectangle: lower-left corner on the grid point, sides along the grid.";
+  if (kind === "circle") return "Circle: the bounding square sits on the grid point. Width is the diameter.";
+  if (kind === "oval") return "Oval: the bounding box sits on the grid point, sides along the grid.";
+  return "Square: lower-left corner on the grid point, sides along the grid.";
 }
 
 function syncManualControls(): void {
@@ -5124,14 +5174,14 @@ function setManualUnit(next: ManualUnit): void {
   if (saved) saveManualPiece(localStorage, { ...saved, unit: next });
   syncManualControls();
   const parsed = parseManualDraft(readManualDraft());
-  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or stop.");
+  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or grid position.");
 }
 
 function noteManualEdited(): void {
   manualApplied = false;
   placementConfirmed = false;
   const parsed = parseManualDraft(readManualDraft());
-  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or stop.");
+  showManualError(parsed.ok ? null : parsed.error || "Fix the workpiece size or grid position.");
   syncConfirmEnabled();
   if (preferManual) flowStatus("The workpiece changed. Show it on the mat map again, then confirm.");
 }
@@ -5139,7 +5189,7 @@ function noteManualEdited(): void {
 function moveManualStop(stopX: number, stopY: number, apply: boolean): void {
   const parsed = parseManualDraft(readManualDraft());
   if (!parsed.ok) {
-    showManualError(parsed.error || "Fix the workpiece size or stop.");
+    showManualError(parsed.error || "Fix the workpiece size or grid position.");
     syncConfirmEnabled();
     return;
   }
@@ -5212,9 +5262,9 @@ function applyManualPlacement(): void {
   if (!parsed.ok || !parsed.piece) {
     manualApplied = false;
     placementConfirmed = false;
-    showManualError(parsed.error || "Fix the workpiece size or stop.");
+    showManualError(parsed.error || "Fix the workpiece size or grid position.");
     syncConfirmEnabled();
-    flowStatus(parsed.error || "Fix the workpiece size or stop.");
+    flowStatus(parsed.error || "Fix the workpiece size or grid position.");
     return;
   }
   const piece = parsed.piece;
@@ -5252,7 +5302,7 @@ function applyManualPlacement(): void {
   $("manual-panel").classList.remove("hidden");
   syncManualControls();
   drawView();
-  flowStatus("Tap or drag the map to move the stop. Confirm when the placement looks right.");
+  flowStatus("Tap or drag the map to match the grid. Confirm when the placement looks right.");
 }
 
 async function frameThenBurn(): Promise<void> {

@@ -35,7 +35,7 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/id="home"/);
     expect(html).toMatch(/Reset position estimate/);
     expect(html).toMatch(/id="reach-map"/);
-    expect(html).toMatch(/No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map/);
+    expect(html).toMatch(/No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map/);
     expect(html).toMatch(/data-kind="triangle"/);
     expect(html).toMatch(/data-kind="oval"/);
     expect(html).toMatch(/id="manual-unit"/);

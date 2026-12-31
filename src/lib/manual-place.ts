@@ -89,16 +89,16 @@ export function parseManualDraft(draft: ManualDraft): ManualParse {
   }
   const stopX = readNumber(draft.stopX);
   const stopY = readNumber(draft.stopY);
-  if (stopX == null || stopY == null) return { ok: false, error: "Enter the stop position in inches on the mat." };
+  if (stopX == null || stopY == null) return { ok: false, error: "Enter the grid position in inches on the mat." };
   const widthMm = toMm(width, unit);
   const heightMm = toMm(draft.kind === "square" || draft.kind === "circle" ? width : height, unit);
   const widthIn = widthMm / MAT_INCH_MM;
   const heightIn = heightMm / MAT_INCH_MM;
   if (stopX < 0 || stopY < 0 || stopX > MAT_WIDTH_IN || stopY > MAT_HEIGHT_IN) {
-    return { ok: false, error: "The stop must stay on the 8 × 6 inch mat." };
+    return { ok: false, error: "The grid position must stay on the 8 × 6 inch mat." };
   }
   if (stopX + widthIn > MAT_WIDTH_IN + 1e-6 || stopY + heightIn > MAT_HEIGHT_IN + 1e-6) {
-    return { ok: false, error: "That size does not fit on the mat from this stop." };
+    return { ok: false, error: "That size does not fit on the mat from this grid position." };
   }
   return {
     ok: true,
@@ -132,7 +132,7 @@ function ellipse(cx: number, cy: number, rx: number, ry: number, steps = 64): Po
   });
 }
 
-/** Outline in mat millimetres. The base sits on the tape, with the lower-left corner on the stop. */
+/** Outline in mat millimetres. The lower-left corner sits on the chosen grid point. */
 export function manualOutline(piece: ManualPiece): Point2[] {
   const x0 = piece.stopX * MAT_INCH_MM;
   const y0 = piece.stopY * MAT_INCH_MM;
@@ -181,7 +181,7 @@ export function shapeFromManual(piece: ManualPiece, outlineMatMm: Point2[]): Sha
   };
 }
 
-/** Keep a taped triangle pointing up after the mat pose maps it into arm coordinates. */
+/** Keep a grid-aligned triangle pointing up after the mat pose maps it into arm coordinates. */
 export function orientManualShape(shape: ShapeDetection, poseAngleDeg: number): ShapeDetection {
   if (shape.kind !== "triangle") return shape;
   return { ...shape, angleDeg: poseAngleDeg + 90 };
@@ -191,7 +191,7 @@ export function manualLabel(piece: ManualPiece): string {
   const size = piece.unit === "mm"
     ? `${piece.widthMm.toFixed(1)} × ${piece.heightMm.toFixed(1)} mm`
     : `${piece.widthIn.toFixed(2)} × ${piece.heightIn.toFixed(2)} in`;
-  return `${size} ${piece.kind}, base on the tape, stop at ${piece.stopX.toFixed(2)}, ${piece.stopY.toFixed(2)} in`;
+  return `${size} ${piece.kind}, grid at ${piece.stopX.toFixed(2)}, ${piece.stopY.toFixed(2)} in`;
 }
 
 export function saveManualPiece(store: Pick<Storage, "setItem">, piece: ManualPiece): void {

@@ -13,13 +13,33 @@ import {
 
 export const MOVE_MM = 1;
 export const MOVE_DEG = 0.5;
+/** A larger Z change breaks the saved pixel-to-arm mapping. */
+export const CAPTURE_Z_TOLERANCE_MM = 2;
+export const SKEW_TOLERANCE_DEG = 8;
+
+export interface CapturePose {
+  x: number;
+  y: number;
+  z: number;
+  /** Extra camera rotation beyond base yaw, degrees. */
+  wristDeg?: number;
+}
 
 export interface CameraModel {
   captureX: number;
   captureY: number;
   captureZ: number;
+  captureYawDeg: number;
+  captureWristDeg: number;
   /** Pixel to arm millimetres at the capture pose. */
   homography: Homography;
+}
+
+export interface JobRegistration {
+  sessionToken: string;
+  jobToken: string;
+  registeredSession: string;
+  registeredJob: string;
 }
 
 export interface PoseChange {
@@ -103,10 +123,32 @@ export function matMoved(change: PoseChange, moveMm = MOVE_MM, moveDeg = MOVE_DE
   return change.shiftMm > moveMm || change.angleDeg > moveDeg;
 }
 
+/** Base yaw in degrees. Home at X0 Y180 is 0, matching the arm model. */
+export function baseYawDeg(x: number, y: number): number {
+  return (Math.atan2(x, y) * 180) / Math.PI;
+}
+
+export function cameraOrientationDeg(pose: { x: number; y: number; wristDeg?: number }): number {
+  return baseYawDeg(pose.x, pose.y) + (pose.wristDeg ?? 0);
+}
+
+export function captureZUsable(captureZ: number, poseZ: number, toleranceMm = CAPTURE_Z_TOLERANCE_MM): boolean {
+  return Math.abs(poseZ - captureZ) <= toleranceMm;
+}
+
+export function normalizeCameraModel(model: CameraModel | null): CameraModel | null {
+  if (!model || !Array.isArray(model.homography?.h)) return null;
+  return {
+    ...model,
+    captureYawDeg: Number.isFinite(model.captureYawDeg) ? model.captureYawDeg : baseYawDeg(model.captureX, model.captureY),
+    captureWristDeg: Number.isFinite(model.captureWristDeg) ? model.captureWristDeg : 0,
+  };
+}
+
 export function cameraModelFromCorners(
   cornersPx: readonly Point2[],
   pose: MatPose,
-  capture: { x: number; y: number; z: number },
+  capture: CapturePose,
 ): CameraModel | null {
   if (cornersPx.length < 4) return null;
   const pairs = RULER_CORNERS.map((corner, index) => ({
@@ -115,40 +157,111 @@ export function cameraModelFromCorners(
   }));
   const homography = fitHomography(pairs);
   if (!homography) return null;
-  return { captureX: capture.x, captureY: capture.y, captureZ: capture.z, homography };
+  return {
+    captureX: capture.x,
+    captureY: capture.y,
+    captureZ: capture.z,
+    captureYawDeg: baseYawDeg(capture.x, capture.y),
+    captureWristDeg: capture.wristDeg ?? 0,
+    homography,
+  };
 }
 
-/** Map detected ruler corners into arm coordinates at the current camera pose. */
+function rotateOffset(dx: number, dy: number, deltaDeg: number): Point2 {
+  const rad = (deltaDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return { x: cos * dx - sin * dy, y: sin * dx + cos * dy };
+}
+
+/** Map detected ruler corners into arm coordinates at the pose where the picture was taken. */
 export function cornersAtPose(
   cornersPx: readonly Point2[],
   model: CameraModel,
-  pose: { x: number; y: number },
+  pose: CapturePose,
 ): MatTeachPoint[] | null {
   if (cornersPx.length < 4) return null;
-  const dx = pose.x - model.captureX;
-  const dy = pose.y - model.captureY;
+  if (!captureZUsable(model.captureZ, pose.z)) return null;
+  const delta = cameraOrientationDeg(pose) - (model.captureYawDeg + model.captureWristDeg);
   const points: MatTeachPoint[] = [];
   for (let index = 0; index < RULER_CORNERS.length; index++) {
-    const arm = applyHomography(model.homography, cornersPx[index]!);
-    if (!arm) return null;
+    const mapped = applyHomography(model.homography, cornersPx[index]!);
+    if (!mapped) return null;
+    const offset = rotateOffset(mapped.x - model.captureX, mapped.y - model.captureY, delta);
     const corner = RULER_CORNERS[index]!;
     points.push({
       inchX: corner.inchX,
       inchY: corner.inchY,
-      arm: { x: arm.x + dx, y: arm.y + dy },
+      arm: { x: pose.x + offset.x, y: pose.y + offset.y },
     });
   }
   return points;
 }
 
+function sideMm(a: Point2, b: Point2): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function cornerAngleDeg(prev: Point2, corner: Point2, next: Point2): number {
+  const ax = prev.x - corner.x;
+  const ay = prev.y - corner.y;
+  const bx = next.x - corner.x;
+  const by = next.y - corner.y;
+  const denom = Math.hypot(ax, ay) * Math.hypot(bx, by);
+  if (denom < 1e-6) return 0;
+  const cos = Math.min(1, Math.max(-1, (ax * bx + ay * by) / denom));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+/** Reject a camera mat whose size, skew, or corner residual is not the printed frame. */
+export function matLocatePlausible(fit: MatFit, points: readonly MatTeachPoint[]): boolean {
+  if (!fit.ok || points.length < 4) return false;
+  const arms = points.map((point) => point.arm);
+  const width = sideMm(arms[0]!, arms[1]!);
+  const height = sideMm(arms[0]!, arms[3]!);
+  const width2 = sideMm(arms[3]!, arms[2]!);
+  const height2 = sideMm(arms[1]!, arms[2]!);
+  const expectedW = 8 * 25.4;
+  const expectedH = 6 * 25.4;
+  if (Math.abs(width - expectedW) > expectedW * 0.04 || Math.abs(width2 - expectedW) > expectedW * 0.04) return false;
+  if (Math.abs(height - expectedH) > expectedH * 0.04 || Math.abs(height2 - expectedH) > expectedH * 0.04) return false;
+  const angles = [
+    cornerAngleDeg(arms[3]!, arms[0]!, arms[1]!),
+    cornerAngleDeg(arms[0]!, arms[1]!, arms[2]!),
+    cornerAngleDeg(arms[1]!, arms[2]!, arms[3]!),
+    cornerAngleDeg(arms[2]!, arms[3]!, arms[0]!),
+  ];
+  if (angles.some((angle) => Math.abs(angle - 90) > SKEW_TOLERANCE_DEG)) return false;
+  return fit.rmsMm <= 2.5;
+}
+
 export function relocateFromCorners(
   cornersPx: readonly Point2[],
   model: CameraModel,
-  pose: { x: number; y: number },
+  pose: CapturePose,
 ): MatFit | null {
   const points = cornersAtPose(cornersPx, model, pose);
   if (!points) return null;
-  return fitMatPose(points);
+  const fit = fitMatPose(points);
+  if (!fit || !matLocatePlausible(fit, points)) return null;
+  return fit;
+}
+
+/** One fresh registration belongs to one job in the current session. */
+export function jobRegistrationCurrent(state: JobRegistration): boolean {
+  return !!state.sessionToken
+    && !!state.jobToken
+    && state.registeredSession === state.sessionToken
+    && state.registeredJob === state.jobToken;
+}
+
+/** Read a wrist or tool angle when a joint reply includes one. A pose reply is ignored. */
+export function parseWristDeg(text: string): number | null {
+  if (/\bX\s*[:=]/i.test(text) && /\bY\s*[:=]/i.test(text)) return null;
+  const match = text.match(/\b(?:W|WRIST|T|TOOL)\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
 }
 
 export function burnRegistrationAllowed(gate: BurnGate): boolean {

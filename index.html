@@ -100,8 +100,8 @@
             <ol>
               <li>Connect the arm, or tap Mock arm to try the flow with no hardware.</li>
               <li>On Design, pick the picture, text, shape, or QR you want to burn. This is the design, not the mat photo.</li>
-              <li>On Preview, the mat is located again. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Mount the arm base and the mat on a shared baseboard so they move together.</li>
-              <li>If no camera picture is available, seat the piece on the tape or corner stop, enter the caliper size in mm or inches, and tap the mat map to set the stop.</li>
+              <li>On Preview, the mat is located again for each job. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners once for that job. Mount the arm base and the mat on a shared baseboard so they move together.</li>
+              <li>If no camera picture is available, line the piece up with the printed grid, enter the caliper size in mm or inches, and tap the matching spot on the mat map. Tape or a corner stop can stay as extra references fixed to the mat.</li>
               <li>Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or burning. Wear laser goggles.</li>
               <li>Calibrate on one device, then use Move setup to another device. Scan the code with the other phone or computer. Importing does not move the arm. Trace the frame before the next burn.</li>
             </ol>
@@ -200,7 +200,7 @@
         <div class="card hidden" id="preview-card">
           <div class="title-row">
             <h2>Placement</h2>
-            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. The mat is located again each session and before each burn. With a camera picture, that happens automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Mount the arm base and the mat on a shared baseboard so they move together. Then confirm the placement." aria-label="About placement">?</button>
+            <button class="help-btn" type="button" data-help="The map is the mat flattened onto the inch grid. Locate the mat once for each job. A camera picture does this automatically. Without a picture, jog the pointer to the bottom-left and bottom-right ruler corners. Line the piece up with the printed grid and place it at the matching spot on the map. Tape or a corner stop can stay as extra references fixed to the mat. Mount the arm base and the mat on a shared baseboard so they move together. The pointer frame is the final check before the burn." aria-label="About placement">?</button>
           </div>
           <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
           <div id="need-user" class="next-card hidden">
@@ -260,7 +260,7 @@
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
           </div>
-          <p id="no-camera-picture" class="note">No camera picture. Seat the piece on the tape or corner stop, then place it on the mat map.</p>
+          <p id="no-camera-picture" class="note">No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map.</p>
           <p id="mat-locate-note" class="note" aria-live="polite"></p>
           <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
           <p id="work-measure" class="note"></p>
@@ -274,7 +274,7 @@
           </div>
           <div id="manual-panel" class="next-card hidden">
             <h2>Place on the mat</h2>
-            <p class="note">Seat the piece on the tape or corner stop. The base lies along the tape, and the lower-left corner sits on the stop. Tap or drag the map to move the stop. The mat stays in inches.</p>
+            <p class="note">Line the piece up with the printed grid. The lower-left corner sits on a grid point. Tap or drag the map to the matching spot. Tape or a corner stop can stay as extra references. The mat stays in inches.</p>
             <div class="seg" id="manual-kind-seg" role="group" aria-label="Workpiece shape">
               <button type="button" data-kind="triangle">Triangle</button>
               <button type="button" data-kind="square" class="active">Square</button>
@@ -300,10 +300,10 @@
             <div class="grid2">
               <label><span id="manual-w-label">Width inches</span> <input id="manual-w" type="text" inputmode="decimal" autocomplete="off" value="3" /></label>
               <label id="manual-h-wrap"><span id="manual-h-label">Height inches</span> <input id="manual-h" type="text" inputmode="decimal" autocomplete="off" value="3" /></label>
-              <label>Stop X inches <input id="manual-x" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
-              <label>Stop Y inches <input id="manual-y" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
+              <label>Grid X inches <input id="manual-x" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
+              <label>Grid Y inches <input id="manual-y" type="text" inputmode="decimal" autocomplete="off" value="1" /></label>
             </div>
-            <p id="manual-orient" class="note">Square: lower-left corner on the stop, sides along the grid.</p>
+            <p id="manual-orient" class="note">Square: lower-left corner on the grid point, sides along the grid.</p>
             <p id="manual-error" class="warn hidden" role="alert"></p>
             <div class="row">
               <button id="manual-show" class="primary" type="button">Show on the mat map</button>
@@ -313,7 +313,7 @@
           <div id="camera-next" class="next-card hidden">
             <h2>Place without a camera picture</h2>
             <p id="camera-next-reason" class="note"></p>
-            <p class="note">Seat the piece on the tape or corner stop, enter the caliper size, and show it on the mat map.</p>
+            <p class="note">Line the piece up with the printed grid, enter the caliper size, and show it on the mat map.</p>
             <button id="camera-next-manual" class="primary" type="button">Place on the mat</button>
             <div class="hidden">
               <button id="use-phone-camera" type="button">Use phone camera instead</button>
@@ -361,7 +361,7 @@
         
         <div class="card hidden" id="auto-card" data-tools-page="mat">
           <h2>Mat setup</h2>
-          <p class="note">The mat is located again each session and before each burn. A saved registration may be stale if the arm or the mat moved. Mount the arm base and the mat on a shared baseboard so they move together.</p>
+          <p class="note">The mat is located again for each job. A saved registration may be stale if the arm or the mat moved, after a reconnect, or after a position-estimate reset. Mount the arm base and the mat on a shared baseboard so they move together.</p>
           <p class="warn">PVC mats can release chlorine if the laser marks them. Burns stay inside the workpiece, with at least a 3 mm margin.</p>
           <ol id="auto-steps" class="steps">
             <li data-step="connect">Connect</li>
@@ -415,7 +415,7 @@
 
         <div class="card hidden" id="lineup-card" data-tools-page="lineup">
           <h2>Line up</h2>
-          <p class="note">A picture is used when one is available. The mat is located again each session. Otherwise jog to the bottom ruler corners, or seat the piece on the corner stop. The preview opens top-down so the reachable sector stays in view.</p>
+          <p class="note">A picture is used when one is available. The mat is located again for each job. Otherwise jog to the bottom ruler corners, then line the piece up with the printed grid. The preview opens top-down so the reachable sector stays in view.</p>
           <div class="grid3">
             <label>X <input id="cap-x" type="number" value="0" step="1" /></label>
             <label>Y <input id="cap-y" type="number" value="200" step="1" /></label>
@@ -760,7 +760,7 @@
         <div class="card" id="help-card">
           <h2>Help</h2>
           <p class="note">Connect, choose a design, check the mat map, confirm, then burn. The map is the camera photo flattened onto the 8×6 inch grid. Red shading is outside the reachable sector.</p>
-          <p class="note">No camera: locate the mat from the bottom-left and bottom-right ruler corners, then seat the piece on the tape and tap the map. Mount the arm base and the mat on a shared baseboard so they move together.</p>
+          <p class="note">No camera: locate the mat once for the job from the bottom-left and bottom-right ruler corners, then line the piece up with the printed grid and tap the matching spot on the map. Tape or a corner stop can stay as extra references. Mount the arm base and the mat on a shared baseboard so they move together.</p>
           <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
           <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
           <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. If a jog stops at the reach limit, move inward or reset the position estimate.</p>

@@ -31,7 +31,7 @@ describe("manual mat placement", () => {
     expect(parseManualDraft({ ...base, width: "" }).error).toMatch(/width/i);
     expect(parseManualDraft({ ...base, width: "0" }).ok).toBe(false);
     expect(parseManualDraft({ ...base, width: "-1" }).ok).toBe(false);
-    expect(parseManualDraft({ ...base, stopX: "" }).error).toMatch(/stop/i);
+    expect(parseManualDraft({ ...base, stopX: "" }).error).toMatch(/grid/i);
     expect(parseManualDraft({ ...base, width: "9" }).error).toMatch(/does not fit/i);
     expect(parseManualDraft({ ...base, kind: "rectangle", height: "" }).ok).toBe(false);
     const ok = parseManualDraft(base);

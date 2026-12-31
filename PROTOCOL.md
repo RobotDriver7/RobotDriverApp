@@ -56,7 +56,7 @@ The default camera path does not install anything. Stock firmware facts are in `
 
 The official Android app does not talk to the camera. LAB talks to the camera on the camera’s own USB port. Stock `robot.py` sends arm commands from the camera and waits for `ok`. Stock `main.py` streams JPEG on the camera USB port at 1,500,000 baud. Neither script returns color, shape, blob, rotation, or mat-corner results through the arm.
 
-When a stock frame is available, this app finds the mat and the workpiece in that picture. Mock mode uses a rendered mat photo for the same path. If no frame is available, the app registers the four ruler corners with the pointer, or places the piece on the corner stop. The stock camera does not provide rotation or mat corners over the arm, so registration supplies the mat pose and the pointer trace checks the frame.
+When a stock frame is available, this app finds the mat and the workpiece in that picture. Mock mode uses a rendered mat photo for the same path. If no frame is available, the app locates the mat from two ruler corners, then places the piece on the printed grid. The stock camera does not provide rotation or mat corners over the arm, so registration supplies the mat pose and the pointer trace checks the frame.
 
 ## Camera bridge
 
@@ -164,7 +164,7 @@ The mat surface Z comes from the registered corner heights. The plane fit flags 
 
 Laser-dot triangulation is contactless. Calibrate once on the bare mat at two Z heights, then compare the dot position on the workpiece with the bare-mat sample. It needs a visible pointer dot and a camera snapshot. It is not a substitute for the focus helper.
 
-No-camera placement is repeatable without detection. The user seats the workpiece against a corner stop, tape edge or the printable L-square, at a chosen grid point. The default stop is the (1, 1) inch intersection. The lower-left corner of the piece sits on that point. The same mat map shows the entered size and shape.
+No-camera placement is repeatable without detection. The user lines the workpiece up with the printed grid and places the lower-left corner on a chosen grid point. The default point is the (1, 1) inch intersection. Tape or a corner stop can stay as extra references fixed to the mat. The same mat map shows the entered size and shape.
 
 ## Pointer, PVC, and StallGuard
 
