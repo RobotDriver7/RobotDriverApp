@@ -99,6 +99,7 @@ export class Tutorial {
   private backgroundLocked = false;
   private miniTour = false;
   private mainSteps: TourStep[] | null = null;
+  private tipDock: "top" | "bottom" | null = null;
 
   constructor(
     private steps: TourStep[],
@@ -121,6 +122,14 @@ export class Tutorial {
   setCopy(steps: TourStep[], tips: Record<string, TipSpec>): void {
     this.steps = steps;
     this.tips = tips;
+  }
+
+  mainTourActive(): boolean {
+    return this.mode === "tour" && !this.miniTour;
+  }
+
+  tourActive(): boolean {
+    return this.mode === "tour";
   }
 
   startTour(): void {
@@ -148,6 +157,7 @@ export class Tutorial {
     if (!tip) return;
     this.mode = "tip";
     this.tipTarget = tip.target || "";
+    this.tipDock = null;
     this.lastFocus = document.activeElement as HTMLElement | null;
     $("tip-title").textContent = tip.title;
     $("tip-body").textContent = tip.body;
@@ -155,12 +165,18 @@ export class Tutorial {
     card.classList.remove("hidden");
     markTipSeen(id);
     const target = this.tipTarget ? visibleTarget(this.tipTarget) : null;
-    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-    this.schedulePlace();
-    $("tip-close").focus();
+    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+    this.placeTip();
+    this.tipDock = card.dataset.dock === "top" ? "top" : "bottom";
+    this.lockBackground();
+    $("tip-close").focus({ preventScroll: true });
   }
 
   private showStep(): void {
+    if (this.miniTour && !this.seekMiniTarget(1)) {
+      this.close(true);
+      return;
+    }
     const step = this.steps[this.index]!;
     this.clearHot();
     this.hideSpot();
@@ -190,7 +206,7 @@ export class Tutorial {
 
   /** Short coach tour that reuses the docked card, spotlight, and scroll lock. */
   startMiniTour(steps: TourStep[]): void {
-    if (!steps.length) return;
+    if (!steps.length || this.mainTourActive()) return;
     if (!this.mainSteps) this.mainSteps = this.steps;
     this.miniTour = true;
     this.steps = steps;
@@ -248,9 +264,9 @@ export class Tutorial {
   }
 
   private blockBackgroundScroll(event: Event): void {
-    if (this.mode !== "tour") return;
+    if (this.mode !== "tour" && this.mode !== "tip") return;
     const node = event.target as HTMLElement | null;
-    if (node?.closest(".tour-card")) return;
+    if (node?.closest(".tour-card, .tip-card")) return;
     event.preventDefault();
   }
 
@@ -279,6 +295,10 @@ export class Tutorial {
         this.place();
         this.lockBackground();
         this.refreshSpot();
+        return;
+      }
+      if (this.mode === "tip") {
+        this.placeTip();
         return;
       }
       this.place();
@@ -323,7 +343,15 @@ export class Tutorial {
     }
     this.settle(card, target);
     rect = target.getBoundingClientRect();
-    const spot = this.spotlight(rect, card);
+    let spot = this.spotlight(rect, card);
+    if (!spot) {
+      const other = card.dataset.dock === "top" ? "bottom" : "top";
+      this.dockCard(card, boxOf(target), other);
+      this.reserve(card);
+      this.scrollClear(target, card);
+      rect = target.getBoundingClientRect();
+      spot = this.spotlight(rect, card) ?? this.fallbackSpot(rect);
+    }
     if (!spot) {
       this.hideSpot();
       return;
@@ -331,11 +359,44 @@ export class Tutorial {
     this.drawSpot(spot);
   }
 
+  /** Keep a visible highlight when the docked card would otherwise erase the clip. */
+  private fallbackSpot(rect: DOMRect): SpotBox | null {
+    const margin = 8;
+    const spot: SpotBox = {
+      left: Math.max(margin, rect.left - 6),
+      top: Math.max(margin, rect.top - 6),
+      right: Math.min(window.innerWidth - margin, rect.right + 6),
+      bottom: Math.min(window.innerHeight - margin, rect.bottom + 6),
+    };
+    if (spot.right - spot.left < 12 || spot.bottom - spot.top < 12) return null;
+    return spot;
+  }
+
+  /** Move a mini tour onto the next step whose target is actually on screen. */
+  private seekMiniTarget(direction: 1 | -1): boolean {
+    while (this.index >= 0 && this.index < this.steps.length) {
+      const step = this.steps[this.index]!;
+      step.prepare?.();
+      if (visibleTarget(step.target)) return true;
+      this.index += direction;
+    }
+    if (direction < 0) {
+      this.index = 0;
+      return this.seekMiniTarget(1);
+    }
+    return false;
+  }
+
   private placeTip(): void {
     const card = $("tip-card");
     const target = this.tipTarget ? visibleTarget(this.tipTarget) : null;
     if (!target) {
-      this.dockCard(card, null);
+      this.dockCard(card, null, this.tipDock ?? undefined);
+      this.reserve(card);
+      return;
+    }
+    if (this.tipDock) {
+      this.dockCard(card, boxOf(target), this.tipDock);
       this.reserve(card);
       return;
     }
@@ -352,6 +413,7 @@ export class Tutorial {
       if (home && this.tipTarget.includes("jog-pad")) this.scrollIntoFreeBand(home, card);
     }
     if (boxesOverlap(boxOf(target), boxOf(card), 6)) this.scrollTargetClear(target, card);
+    this.tipDock = card.dataset.dock === "top" ? "top" : "bottom";
   }
 
   private scrollTargetClear(target: HTMLElement, card: HTMLElement): void {
@@ -583,6 +645,10 @@ export class Tutorial {
   private back(): void {
     if (this.index === 0) return;
     this.index -= 1;
+    if (this.miniTour && !this.seekMiniTarget(-1)) {
+      this.close(true);
+      return;
+    }
     this.showStep();
   }
 
@@ -604,18 +670,20 @@ export class Tutorial {
         this.steps = this.mainSteps;
         this.mainSteps = null;
       }
+      if (this.lastFocus && !this.lastFocus.closest(".hidden")) this.lastFocus.focus({ preventScroll: true });
     } else {
       this.onFinish?.();
     }
-    this.lastFocus?.focus();
   }
 
   private closeTip(): void {
     this.mode = null;
     this.placeGen += 1;
+    this.tipDock = null;
     $("tip-card").classList.add("hidden");
     this.reserve(null);
-    this.lastFocus?.focus();
+    this.unlockBackground();
+    this.lastFocus?.focus({ preventScroll: true });
   }
 
   private onKey(event: KeyboardEvent): void {

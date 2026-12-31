@@ -184,7 +184,7 @@
           </div>
           <div class="source-row">
             <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
-            <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
+            <label class="filebtn" id="photo-gallery-label">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
             <label class="filebtn">File <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.dxf,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" /></label>
           </div>
           <div class="row">
@@ -772,7 +772,7 @@
           <h2>Corner stop</h2>
           <p class="note">Print the L at 100% scale, or cut the SVG. The inner corner sits on the grid point you choose, default (1, 1). Arms are 60 mm long and 12 mm wide. The STL is 4 mm thick.</p>
           <div class="row">
-            <a class="filebtn" href="/corner-stop.svg" download>Download SVG</a>
+            <a class="filebtn" id="corner-stop-svg" href="/corner-stop.svg" download>Download SVG</a>
             <a class="filebtn" href="/corner-stop.stl" download>Download STL</a>
           </div>
         </div>
@@ -1130,7 +1130,7 @@
       </section>
 
       <section id="tab-jobs" class="tab hidden">
-        <div class="card">
+        <div class="card" id="jobs-card">
           <h2>Job history</h2>
           <button id="save-job" type="button">Save current job</button>
           <div id="job-list" class="jobs"></div>

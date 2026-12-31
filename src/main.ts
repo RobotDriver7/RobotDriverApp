@@ -3,6 +3,7 @@ import {
   BluetoothSerialPort,
   NO_REPLY_HINT,
   bleDiagnosticLog,
+  logBle,
   bluetoothPermissionReport,
   bluetoothSupported,
   classifyArmFailure,
@@ -279,6 +280,7 @@ import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
 import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, requestNativeUsbAccess } from "./lib/native-link";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
+import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
 import { cameraPixelToArm } from "./lib/mat-locate";
 import {
@@ -294,9 +296,9 @@ import {
   GUIDED_PROJECTS,
   markToolTourSeen,
   rememberTool,
-  toolById,
   toolTourSeen,
 } from "./lib/tools-catalog";
+import { guidedTourDefs, toolTourDefs, type ToolTourDef } from "./lib/tool-tours";
 import {
   deleteTeachSample,
   listTeachSamples,
@@ -3486,7 +3488,6 @@ function showToolsPage(page: string): void {
   if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
   tutorial?.dismissTip();
   if (!page) renderToolsHome();
-  else maybeToolTour(page);
 }
 
 function showRoot(root: typeof navRoot): void {
@@ -3623,7 +3624,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [d
 }
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-tools]")) {
-  button.addEventListener("click", () => showToolsPage(button.dataset.tools ?? ""));
+  button.addEventListener("click", () => openTool(button.dataset.tools ?? ""));
 }
 
 $("nav-back").addEventListener("click", () => {
@@ -4338,7 +4339,7 @@ function cameraHostLabel(): string {
   return "Browser without camera USB";
 }
 
-function pushUsbRow(rows: UsbInfoRow[], device: { vendorId: number; productId: number; serialNumber?: string; manufacturerName?: string; productName?: string }, source: "usb" | "serial"): void {
+function pushUsbRow(rows: UsbInfoRow[], device: { vendorId: number; productId: number; serialNumber?: string; manufacturerName?: string; productName?: string; permitted?: boolean }, source: "usb" | "serial"): void {
   rows.push({
     vendorId: device.vendorId,
     productId: device.productId,
@@ -4346,67 +4347,110 @@ function pushUsbRow(rows: UsbInfoRow[], device: { vendorId: number; productId: n
     product: device.productName || "",
     serial: device.serialNumber || "",
     source,
+    permitted: device.permitted,
   });
 }
 
-async function collectUsbRows(askPermission: boolean): Promise<UsbInfoRow[]> {
+function noteAppError(where: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error || "Unknown error");
+  try {
+    logBle(`! ${where}: ${message}`);
+  } catch {
+    // The diagnostics log must never take the screen down.
+  }
+}
+
+async function collectUsbRows(askPermission: boolean): Promise<{ rows: UsbInfoRow[]; denied: boolean }> {
   const rows: UsbInfoRow[] = [];
+  let denied = false;
   if (lastLink === "mock") {
     rows.push({ vendorId: 0x0403, productId: 0x6001, manufacturer: "Mock", product: "HUENIT camera", serial: "HUECAM", source: "usb" });
-    return rows;
+    return { rows, denied };
   }
   if (nativeLinkActive()) {
     let devices = await listNativeUsb();
-    if (askPermission && devices.some((device) => !device.serialNumber)) {
+    if (askPermission && devices.some((device) => device.permitted === false)) {
       try {
         await requestNativeUsbAccess();
         devices = await listNativeUsb();
-      } catch {
-        // The list still shows VID and PID when permission is declined.
-      }
-    }
-    for (const device of devices) pushUsbRow(rows, device, "usb");
-  } else if (navigator.usb) {
-    let devices = await navigator.usb.getDevices();
-    if (askPermission && !devices.length) {
-      try {
-        await navigator.usb.requestDevice({ acceptAllDevices: true });
-        devices = await navigator.usb.getDevices();
-      } catch {
-        // Chrome only lists a device after USB is allowed.
+      } catch (error) {
+        denied = true;
+        noteAppError("USB permission", error);
       }
     }
     for (const device of devices) {
-      pushUsbRow(rows, device as { vendorId: number; productId: number; serialNumber?: string; manufacturerName?: string; productName?: string }, "usb");
+      if (device.permitted === false) denied = true;
+      pushUsbRow(rows, device, "usb");
+    }
+    return { rows, denied };
+  }
+  if (navigator.usb) {
+    try {
+      let devices = await navigator.usb.getDevices();
+      if (askPermission && !devices.length) {
+        try {
+          await navigator.usb.requestDevice({ acceptAllDevices: true });
+          devices = await navigator.usb.getDevices();
+        } catch (error) {
+          denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
+          if (!denied && !(error instanceof DOMException && error.name === "NotFoundError")) noteAppError("WebUSB", error);
+          if (error instanceof DOMException && error.name === "NotFoundError") denied = false;
+        }
+      }
+      for (const device of devices) {
+        try {
+          pushUsbRow(rows, device, "usb");
+        } catch (error) {
+          noteAppError("WebUSB device", error);
+        }
+      }
+    } catch (error) {
+      noteAppError("WebUSB list", error);
+      denied = true;
     }
   }
   if (navigator.serial) {
-    for (const port of await navigator.serial.getPorts()) {
-      const info = port.getInfo();
-      rows.push({
-        vendorId: info.usbVendorId ?? 0,
-        productId: info.usbProductId ?? 0,
-        manufacturer: "",
-        product: "",
-        serial: "",
-        source: "serial",
-      });
+    try {
+      for (const port of await navigator.serial.getPorts()) {
+        const info = port.getInfo();
+        rows.push({
+          vendorId: info.usbVendorId ?? 0,
+          productId: info.usbProductId ?? 0,
+          manufacturer: "",
+          product: "",
+          serial: "",
+          source: "serial",
+        });
+      }
+    } catch (error) {
+      noteAppError("Serial list", error);
     }
   }
-  return rows;
+  return { rows, denied };
 }
 
 async function readUsbInfo(askPermission = false): Promise<void> {
   const started = Date.now();
-  const host = { installerApi: cameraInstallSupported(), liveApi: webUsbSupported() || serialSupported() || nativeLinkActive() || lastLink === "mock" };
-  const rows = await collectUsbRows(askPermission);
-  usbInfoText = formatUsbInfo(rows.map((row) => describeUsbDevice(row, host)));
-  if (!nativeLinkActive() && lastLink !== "mock") {
-    usbInfoText += "\n\nChrome lists a USB device after this page is allowed to use it. The Android app lists every plugged-in device.";
+  try {
+    const host = { installerApi: cameraInstallSupported(), liveApi: webUsbSupported() || serialSupported() || nativeLinkActive() || lastLink === "mock" };
+    const { rows, denied } = await collectUsbRows(askPermission);
+    const access = usbAccessMessage(rows.map((row) => ({ serialNumber: row.serial, permitted: row.permitted })), denied);
+    if (!rows.length) usbInfoText = denied ? USB_ALLOW : USB_NONE;
+    else {
+      usbInfoText = formatUsbInfo(rows.map((row) => describeUsbDevice(row, host)));
+      if (access) usbInfoText = `${access}\n\n${usbInfoText}`;
+    }
+    if (!nativeLinkActive() && lastLink !== "mock") {
+      usbInfoText += "\n\nChrome lists a USB device after this page is allowed to use it. The Android app lists every plugged-in device.";
+    }
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "USB list");
+    cameraReportTimings.push({ name: "USB list", ms: Date.now() - started });
+    $("usb-info-out").textContent = usbInfoText;
+  } catch (error) {
+    noteAppError("USB info", error);
+    usbInfoText = usbFailureMessage(error);
+    $("usb-info-out").textContent = usbInfoText;
   }
-  cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "USB list");
-  cameraReportTimings.push({ name: "USB list", ms: Date.now() - started });
-  $("usb-info-out").textContent = usbInfoText;
 }
 
 function refreshCameraConsole(): void {
@@ -4488,7 +4532,8 @@ async function shareCameraReport(): Promise<void> {
 
 $("usb-info-refresh")?.addEventListener("click", () => {
   void readUsbInfo(true).catch((error: unknown) => {
-    $("usb-info-out").textContent = error instanceof Error ? error.message : "USB info could not be read.";
+    noteAppError("USB info", error);
+    $("usb-info-out").textContent = usbFailureMessage(error);
   });
 });
 $("usb-info-copy")?.addEventListener("click", () => {
@@ -4511,7 +4556,8 @@ $("cam-console-open")?.addEventListener("click", () => {
     cameraConsoleTimer = window.setInterval(refreshCameraConsole, 250);
     refreshCameraConsole();
   })().catch((error: unknown) => {
-    $("cam-report-status").textContent = error instanceof Error ? error.message : "Could not open the camera console.";
+    noteAppError("Camera console", error);
+    $("cam-report-status").textContent = usbFailureMessage(error);
   });
 });
 $("cam-console-send")?.addEventListener("click", () => {
@@ -4572,9 +4618,20 @@ $("cam-frame-test")?.addEventListener("click", () => {
 });
 $("cam-report-share")?.addEventListener("click", () => {
   void shareCameraReport().catch((error: unknown) => {
-    $("cam-report-status").textContent = error instanceof Error ? error.message : "Camera report failed.";
+    noteAppError("Camera report", error);
+    $("cam-report-status").textContent = usbFailureMessage(error);
   });
 });
+
+function guardCameraScreen(): void {
+  window.addEventListener("error", (event) => {
+    noteAppError("Screen", event.error || event.message);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    noteAppError("Screen", event.reason);
+  });
+}
+guardCameraScreen();
 
 $("move-capture").addEventListener("click", () => {
   void (async () => {
@@ -4791,11 +4848,11 @@ function runRestore(): void {
 }
 
 $("install-bridge").addEventListener("click", () => runInstall());
-$("install-bridge-card").addEventListener("click", () => showToolsPage("camera"));
+$("install-bridge-card").addEventListener("click", () => openTool("camera"));
 $("restore-bridge").addEventListener("click", () => runRestore());
 $("restore-bridge-advanced").addEventListener("click", () => runRestore());
-$("camera-open-tools").addEventListener("click", () => showToolsPage("camera"));
-$("camera-open-diag").addEventListener("click", () => showToolsPage("camera"));
+$("camera-open-tools").addEventListener("click", () => openTool("camera"));
+$("camera-open-diag").addEventListener("click", () => openTool("camera"));
 $("camera-mock").addEventListener("click", () => {
   cameraInstallMock = true;
   void connectCameraInstall(setInstallStatus, true).then((info) => {
@@ -5626,8 +5683,8 @@ if (document.getElementById("layout-canvas")) {
 refreshProjectList();
 
 $("focus-prepare").addEventListener("click", () => prepareFocusStrip());
-$("focus-test-link").addEventListener("click", () => showToolsPage("focus"));
-$("snow-focus").addEventListener("click", () => showToolsPage("focus"));
+$("focus-test-link").addEventListener("click", () => openTool("focus"));
+$("snow-focus").addEventListener("click", () => openTool("focus"));
 $("tools-snowflake").addEventListener("click", () => {
   openTool("snowflake");
 });
@@ -5639,66 +5696,39 @@ function openDesignHome(): void {
 }
 
 function toolTourSteps(id: string): Array<{ id: string; target: string; title: string; body: string; prepare?: () => void }> {
-  const open = () => openTool(id, false);
-  if (id === "snowflake") {
-    return [
-      { id: "snow-1", target: "#make-snowflake, #snowflake-editor", title: "Make a snowflake", body: "Snowflake builds a six-fold cut. Stay with the arm, because paper can ignite.", prepare: open },
-      { id: "snow-2", target: "#snow-size, #snowflake-editor", title: "Pick a size", body: "Set the size, then preview the cut on the mat map.", prepare: open },
-    ];
-  }
-  if (id === "teach") {
-    return [
-      { id: "teach-1", target: "#teach-live", title: "Use the HUENIT camera", body: "Plug the K210 camera into the phone. Teach does not use the phone camera.", prepare: open },
-      { id: "teach-2", target: "#teach-canvas", title: "Label a frame", body: "Capture a frame, choose a class, and drag a box.", prepare: open },
-      { id: "teach-3", target: "#teach-train", title: "Train on the phone", body: "Train after a few labeled frames. Teach never writes to the camera.", prepare: open },
-    ];
-  }
-  if (id === "live") {
-    return [
-      { id: "live-1", target: "#live-start, #live-camera-panel", title: "Start the HUENIT camera", body: "Plug the K210 into the phone. Live view does not use the phone camera.", prepare: open },
-      { id: "live-2", target: "#live-canvas, #live-camera-panel", title: "Place on the picture", body: "Drag the design. The gold corner scales it and the gold dot rotates it.", prepare: open },
-      { id: "live-3", target: "#live-move, #live-camera-panel", title: "Move to the camera view", body: "Move arm to camera view uses the saved capture pose. Freeze holds the last frame.", prepare: open },
-    ];
-  }
-  if (id === "coin") {
-    return [
-      { id: "coin-1", target: "#coin-kind, #coin-card", title: "Pick the coin", body: "Place a known coin near the workpiece. A quarter is 24.26 mm. This uses the HUENIT camera, not the phone camera.", prepare: open },
-      { id: "coin-2", target: "#coin-detect, #coin-card", title: "Detect the coin", body: "One coin plus the arm pose gives scale. Two coins at a known spacing give position and rotation.", prepare: open },
-      { id: "coin-3", target: "#coin-fallback, #coin-card", title: "No camera", body: "If the camera is unplugged, Quick re-locate jogs the pointer to two touch points.", prepare: open },
-    ];
-  }
-  if (id === "report") {
-    return [
-      { id: "report-1", target: "#usb-info-refresh, #tab-diagnostics", title: "Read the camera USB details", body: "Refresh lists the HUENIT camera chip, serial, and whether live view is available.", prepare: open },
-      { id: "report-2", target: "#cam-report-share, #tab-diagnostics", title: "Share a read-only report", body: "The report can include boot text, a MicroPython probe, and test frames. It does not write camera files.", prepare: open },
-    ];
-  }
-  const card = toolById(id);
-  return [
-    { id: `${id}-1`, target: cardTarget(id), title: card?.title ?? "Tool", body: card?.blurb ?? "Open the tool and follow the controls on the page.", prepare: open },
-    { id: `${id}-2`, target: cardTarget(id), title: "Try the controls", body: "Use the main button on this page. The ? button plays this short guide again.", prepare: open },
-  ];
+  return tourStepsFrom(toolTourDefs(id));
 }
 
-function cardTarget(id: string): string {
-  if (id === "focus") return "#focus-prepare, #focus-strip-card";
-  if (id === "materials") return "#material-cards, #materials-card";
-  if (id === "camera") return "#camera-connect, #camera-card";
-  if (id === "live") return "#live-start, #live-camera-panel";
-  if (id === "coin") return "#coin-detect, #coin-card";
-  if (id === "report") return "#cam-report-share, #tab-diagnostics";
-  if (id === "setup") return "#setup-card";
-  if (id === "photo") return "#photo-gallery, #design-card";
-  if (id === "text") return "#make-text, #design-card";
-  if (id === "array") return "#array-apply, #design-tools";
-  if (id === "design") return "#canvas-panel, #design-card";
-  return "#tools-index";
+function tourStepsFrom(defs: ToolTourDef[]): Array<{ id: string; target: string; title: string; body: string; prepare?: () => void }> {
+  return defs.map((step) => ({
+    id: step.id,
+    target: step.target,
+    title: step.title,
+    body: step.body,
+    prepare: () => openTool(step.page, false),
+  }));
+}
+
+let toolTourTimer = 0;
+
+function cancelToolTour(): void {
+  window.clearTimeout(toolTourTimer);
+  toolTourTimer = 0;
 }
 
 function maybeToolTour(id: string, force = false): void {
+  if (tutorial?.mainTourActive()) return;
+  if (!force && !tourSeen()) return;
   if (!force && toolTourSeen(id)) return;
-  markToolTourSeen(id);
-  window.setTimeout(() => tutorial?.startMiniTour(toolTourSteps(id)), 240);
+  const steps = toolTourSteps(id);
+  if (!steps.length) return;
+  cancelToolTour();
+  toolTourTimer = window.setTimeout(() => {
+    toolTourTimer = 0;
+    if (tutorial?.mainTourActive()) return;
+    if (!force) markToolTourSeen(id);
+    tutorial?.startMiniTour(steps);
+  }, 240);
 }
 
 function openTool(id: string, tour = true): void {
@@ -5734,6 +5764,8 @@ function openTool(id: string, tour = true): void {
   } else if (id === "coin") {
     coinSceneActive = true;
     showToolsPage("coin");
+  } else if (id === "burn") {
+    showTab("run", "burn");
   } else if (id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
     showToolsPage(id);
   }
@@ -5748,8 +5780,9 @@ $("tools-index").addEventListener("click", (event) => {
     const project = GUIDED_PROJECTS.find((item) => item.id === button.dataset.project);
     if (!project) return;
     rememberTool(project.tools[0]!);
-    const steps = project.tools.flatMap((tool) => toolTourSteps(tool));
-    tutorial?.startMiniTour(steps);
+    for (const tool of project.tools) markToolTourSeen(tool);
+    cancelToolTour();
+    tutorial?.startMiniTour(tourStepsFrom(guidedTourDefs(project.tools)));
     return;
   }
   if (button.dataset.toolOpen) openTool(button.dataset.toolOpen);
@@ -8842,6 +8875,7 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
 }
 
 function finishTutorialOnHome(): void {
+  cancelToolTour();
   markTipSeen("connect");
   showTab("connect");
   const settle = () => {
@@ -8858,6 +8892,7 @@ function finishTutorialOnHome(): void {
   };
   settle();
   window.setTimeout(settle, 80);
+  window.setTimeout(settle, 320);
   window.setTimeout(settle, 720);
   const bluetooth = document.getElementById("bluetooth");
   if (bluetooth) {
@@ -8873,8 +8908,12 @@ function wireTutorial(): void {
   applyI18n();
   const copy = tutorialCopy();
   tutorial = new Tutorial(copy.steps, copy.tips, () => finishTutorialOnHome());
-  $("show-tutorial").addEventListener("click", () => tutorial?.startTour());
+  $("show-tutorial").addEventListener("click", () => {
+    cancelToolTour();
+    tutorial?.startTour();
+  });
   $("reset-tutorial").addEventListener("click", () => {
+    cancelToolTour();
     resetTutorialState();
     tutorial?.startTour();
   });

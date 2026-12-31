@@ -467,15 +467,16 @@ dialog { border-radius: 22px; }
 }
 html.tour-lock, body.tour-lock { overflow: hidden; overscroll-behavior: none; touch-action: none; }
 body.tour-lock { position: fixed; width: 100%; }
-.tour { position: fixed; inset: 0; z-index: 20; touch-action: none; overscroll-behavior: none; }
+.tour { position: fixed; inset: 0; z-index: 24; touch-action: none; overscroll-behavior: none; }
 .tour-card { touch-action: manipulation; }
 .tour-dim { position: absolute; inset: 0; background: rgba(8, 10, 12, 0.55); backdrop-filter: blur(10px); }
 .tour-spot { position: fixed; border-radius: 16px; box-shadow: 0 0 0 2px #e25b52; pointer-events: none; opacity: 0; transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease; }
 .tour-spot.off { display: none; box-shadow: none; }
 .tour-card, .tip-card { position: fixed; left: 16px; right: 16px; top: 12px; bottom: auto; max-width: 420px; margin: 0 auto; background: var(--card); color: var(--ink); border-radius: 22px; padding: 16px; box-shadow: var(--shadow); z-index: 22; transition: top 0.28s ease; }
-.tip-card { z-index: 18; }
+.tip-card { z-index: 26; background: #24282e; }
+html[data-theme="light"] .tip-card { background: #fffdf8; }
 body.coach-top, body.coach-bottom { overflow-anchor: none; }
-.tour-hot { position: relative; z-index: 21; transition: transform 0.28s ease, color 0.28s ease; animation: tour-pulse 1.35s ease-in-out infinite; }
+.tour-hot { position: relative; z-index: 1; transition: transform 0.28s ease, color 0.28s ease; animation: tour-pulse 1.35s ease-in-out infinite; }
 .tour-hot-grow { transform: scale(1.18); }
 .tour-hot, .tour-hot span, .tour-hot svg { color: #e25b52; stroke: #e25b52; }
 @keyframes tour-pulse {
