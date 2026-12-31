@@ -1,13 +1,13 @@
 import { parseGcode } from "./gcode";
 import type { Polyline } from "./image-gcode";
-import { traceOutline } from "./trace";
+import { traceOutline, traceSketch } from "./trace";
 
 export const IMAGE_OPEN_ERROR = "That picture could not be opened. Try another photo or file.";
 export const EMPTY_TEXT_PROMPT = "Type the text to engrave.";
 export const EMPTY_QR_PROMPT = "Enter the words or link for the QR code.";
 export const NO_DESIGN_PROMPT = "Choose a photo, text, shape, or QR code.";
 
-export type PhotoStyle = "outline" | "dither" | "grayscale" | "threshold";
+export type PhotoStyle = "outline" | "sketch" | "dither" | "grayscale" | "threshold";
 
 export interface RgbaBuffer {
   data: Uint8ClampedArray;
@@ -29,6 +29,10 @@ export function readyStatus(widthMm: number, heightMm: number, seconds: number):
   const width = mmToInches(Math.max(0, widthMm)).toFixed(1);
   const height = mmToInches(Math.max(0, heightMm)).toFixed(1);
   return `Ready: ${width} × ${height} in, ${formatAboutDuration(seconds)}`;
+}
+
+export function readyStatusWithLines(widthMm: number, heightMm: number, seconds: number, lines: number): string {
+  return `${readyStatus(widthMm, heightMm, seconds)}, ${lines} line${lines === 1 ? "" : "s"}`;
 }
 
 export function emptyDesignPrompt(kind: "text" | "qr"): string {
@@ -65,8 +69,10 @@ export function convertPhotoPreview(
   const gray = new Float32Array(width * height);
   for (let i = 0; i < width * height; i++) gray[i] = grayValue(image.data, i, contrast);
 
-  if (style === "outline") {
-    const lines = traceOutline(image.data, width, height, threshold, contrast);
+  if (style === "outline" || style === "sketch") {
+    const lines = style === "sketch"
+      ? traceSketch(image.data, width, height, threshold, contrast)
+      : traceOutline(image.data, width, height, threshold, contrast);
     for (let i = 0; i < width * height; i++) {
       const o = i * 4;
       data[o] = 255;

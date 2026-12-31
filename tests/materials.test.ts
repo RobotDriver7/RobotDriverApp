@@ -27,6 +27,8 @@ describe("2.5 W material presets", () => {
       expect(preset.powerPercent).toBeLessThanOrEqual(100);
       expect(preset.passes).toBeGreaterThanOrEqual(1);
       expect(preset.lineIntervalMm).toBeGreaterThan(0);
+      expect((preset.goodFor || "").length).toBeGreaterThan(4);
+      expect(preset.safety || "").toMatch(/Ventilat|goggles|ignite|PVC|vinyl|smoke|fumes/i);
     }
   });
 

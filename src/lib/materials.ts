@@ -31,6 +31,10 @@ export interface MaterialPreset {
   /** Highest visible M1601 S that left no mark. */
   pointerS?: number;
   notes: string;
+  goodFor?: string;
+  tips?: string;
+  safety?: string;
+  swatch?: string;
 }
 
 /**
@@ -50,6 +54,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     focusZ: 0,
     zStepMm: 0,
     notes: "Pine, basswood, balsa. Light mark.",
+    goodFor: "Names, drawings, and light photo outlines.",
+    tips: "Start at 70% and 1800 mm/min. One pass is usually enough.",
+    safety: "Wood smoke needs ventilation. Keep a scrap test nearby.",
+    swatch: "#d7b48a",
   },
   {
     id: "hardwood",
@@ -60,6 +68,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.12,
     notes: "Oak, maple, walnut. Hardwoods need more dwell.",
+    goodFor: "Darker marks on dense wood.",
+    tips: "Use 85% and 1200 mm/min. A second pass deepens the mark.",
+    safety: "Hardwood smoke needs ventilation. Do not leave the job unattended.",
+    swatch: "#8d5a32",
   },
   {
     id: "plywood",
@@ -70,6 +82,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.12,
     notes: "Birch or similar face veneer. Glue lines can mark unevenly.",
+    goodFor: "Signs and outlines on thin sheet.",
+    tips: "80% and 1400 mm/min. Test across a glue line.",
+    safety: "Plywood glue can make harsh fumes. Ventilate well.",
+    swatch: "#c8a36a",
   },
   {
     id: "mdf",
@@ -80,6 +96,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.15,
     notes: "Marks readily and can char. Start light.",
+    goodFor: "Fast marks and simple shapes.",
+    tips: "65% and 1600 mm/min. Lower power if the edge chars.",
+    safety: "MDF dust and smoke need ventilation.",
+    swatch: "#b08968",
   },
   {
     id: "leather",
@@ -90,6 +110,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.12,
     notes: "Vegetable-tanned leather. Test a scrap; finishes vary.",
+    goodFor: "Logos and light outlines.",
+    tips: "35% and 1800 mm/min. Test a hidden scrap first.",
+    safety: "Leather fumes need ventilation. Avoid coated or unknown hides.",
+    swatch: "#8a4b32",
   },
   {
     id: "cardboard",
@@ -100,6 +124,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.18,
     notes: "Low power. Paper and cardboard can ignite.",
+    goodFor: "Paper cards and light marks.",
+    tips: "20% and 2200 mm/min. Stop if the edge browns.",
+    safety: "Paper can ignite. Stay with the job and keep water nearby.",
+    swatch: "#d9c7a2",
   },
   {
     id: "cork",
@@ -110,6 +138,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.15,
     notes: "Light surface mark. Cork scorches quickly.",
+    goodFor: "Coasters and light drawings.",
+    tips: "45% and 1600 mm/min. One light pass.",
+    safety: "Cork scorches and smokes. Ventilate and watch the job.",
+    swatch: "#c4a574",
   },
   {
     id: "anodized-aluminum",
@@ -120,6 +152,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.08,
     notes: "Marking only: removes the dye layer. Bare aluminum will not mark.",
+    goodFor: "Tags and labels on dyed metal.",
+    tips: "100% and 800 mm/min. Bare metal will not mark.",
+    safety: "Wear goggles. The beam can reflect from shiny metal.",
+    swatch: "#6d7c8a",
   },
   {
     id: "coated",
@@ -130,6 +166,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.1,
     notes: "Removes paint or coating to show the base. Fumes depend on the coating.",
+    goodFor: "Removing a painted layer.",
+    tips: "55% and 1400 mm/min. Test the coating first.",
+    safety: "Unknown coatings can make toxic fumes. Ventilate. No PVC or vinyl.",
+    swatch: "#4f6f62",
   },
   {
     id: "acrylic-dark",
@@ -140,6 +180,10 @@ export const BUILTIN_PRESETS: readonly MaterialPreset[] = [
     passes: 1,
     lineIntervalMm: 0.1,
     notes: "Dark or opaque acrylic can frost. Clear acrylic will not engrave with this diode laser.",
+    goodFor: "Frosted marks on dark acrylic.",
+    tips: "60% and 1200 mm/min. Clear acrylic will not mark.",
+    safety: "Acrylic fumes need ventilation. No PVC or vinyl.",
+    swatch: "#2c3338",
   },
 ];
 
@@ -162,6 +206,10 @@ export function clampPreset(input: MaterialPreset): MaterialPreset {
     laserThresholdS: Math.round(clamp(input.laserThresholdS ?? 1, 1, 40)),
     pointerS: Math.round(clamp(input.pointerS ?? input.laserThresholdS ?? 1, 1, 40)),
     notes: input.notes.trim(),
+    goodFor: (input.goodFor ?? input.notes).trim(),
+    tips: (input.tips ?? `Start at ${Math.round(input.powerPercent)}% and ${Math.round(input.speedMmMin)} mm/min.`).trim(),
+    safety: (input.safety ?? "Ventilate. Do not engrave PVC or vinyl.").trim(),
+    swatch: input.swatch || "#c8b48a",
   };
 }
 

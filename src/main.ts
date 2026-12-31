@@ -3,8 +3,10 @@ import {
   BluetoothSerialPort,
   NO_REPLY_HINT,
   bleDiagnosticLog,
+  bluetoothPermissionReport,
   bluetoothSupported,
   classifyArmFailure,
+  explainBleError,
   onBleDiagnostics,
   rememberedBleDevice,
   clearBleDiagnostics,
@@ -91,7 +93,17 @@ import {
   cameraJobUploadLines,
   cameraRegLine,
 } from "./lib/camera-job";
-import { installCameraBridge, restoreCameraBridge } from "./lib/camera-install";
+import {
+  backupCameraMain,
+  checkCameraBridgeVersion,
+  connectCameraInstall,
+  downloadBridgeZip,
+  installCameraBridge,
+  restoreCameraBridge,
+} from "./lib/camera-install";
+import { applyI18n, loadLang, setLang, type Lang } from "./lib/i18n";
+import { styleName } from "./lib/style-cards";
+import { resetTutorialState, tourSeen, Tutorial } from "./lib/tutorial";
 import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
 import { fitDesignToCorners } from "./lib/corners";
@@ -106,6 +118,7 @@ import {
   estimatePolylineSeconds,
   gcodeBurnPaths,
   readyStatus,
+  readyStatusWithLines,
   type PhotoStyle,
 } from "./lib/design-preview";
 import { estimateJobSeconds, formatDuration } from "./lib/estimate";
@@ -187,7 +200,23 @@ import { detectWorkpieceShape, mapShape, type CenterMode, type ShapeDetection } 
 import { GcodeStreamer } from "./lib/streamer";
 import { testGridGcode, testGridSizeMm } from "./lib/test-grid";
 import { pointAlong, simulatePath, type SimulatedPath } from "./lib/toolpath";
-import { traceOutline } from "./lib/trace";
+import { traceOutline, traceSketch } from "./lib/trace";
+import {
+  FULL_CROP,
+  canvasToNorm,
+  clampCrop,
+  cropHandleHit,
+  drawPhotoCrop,
+  photoAspect,
+  preparePhoto,
+  rotateRgba,
+  sizeFromHeight,
+  sizeFromWidth,
+  suggestPhotoStyle,
+  type PhotoCrop,
+  type RgbaBuffer,
+} from "./lib/photo-prep";
+import { bindSelectChoices, bindSelectSheet } from "./lib/pickers";
 import { LaserWatchdog } from "./lib/watchdog";
 import {
   BURN_MOTION_COMMANDS,
@@ -345,6 +374,17 @@ let previewPlaying = false;
 let customPresets: MaterialPreset[] = [];
 let selectedPresetId = "softwood";
 let designImage: ImageData | { data: Uint8ClampedArray; width: number; height: number } | null = null;
+let photoSource: RgbaBuffer | null = null;
+let photoRotation = 0;
+let photoCrop: PhotoCrop = { ...FULL_CROP };
+let photoUnit: "mm" | "in" = "mm";
+let previewZoom = 1;
+let suggestedPhotoStyle: PhotoStyle | "" = "";
+let shapeStyle: "outline" | "filled" = "outline";
+let tutorial: Tutorial | null = null;
+let photoCropDrag: { mode: "move" | "nw" | "ne" | "sw" | "se"; start: { x: number; y: number }; crop: PhotoCrop } | null = null;
+let photoPinch = 0;
+let photoCropStart: PhotoCrop | null = null;
 let designLines: { lines: Polyline[]; width: number; height: number } | null = null;
 let designEditor: "none" | "text" | "shape" | "qr" | "photo" | "art" = "none";
 let textStyle: "outline" | "filled" = "outline";
@@ -487,7 +527,7 @@ function haptic(): void {
 
 function updatePill(): void {
   updateAppState();
-  const link = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
+  const linkName = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
   if (linkPhase === "reconnecting") {
     $("pill-link").textContent = "Reconnecting";
     $("pill-arm").textContent = "—";
@@ -502,8 +542,9 @@ function updatePill(): void {
     $("pill-laser").classList.remove("hot");
     return;
   }
-  $("pill-link").textContent = link;
-  $("pill-arm").textContent = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
+  const pose = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
+  $("pill-link").textContent = `${linkName} connected, ${pose}`;
+  $("pill-arm").textContent = pose;
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
   $("pill-laser").classList.toggle("hot", /laser on|guide beam|pointer on/i.test(laserText));
@@ -730,8 +771,91 @@ function markDesignReady(): void {
 
 function photoStyle(): PhotoStyle {
   const value = $<HTMLSelectElement>("raster-mode").value;
-  if (value === "dither" || value === "grayscale" || value === "threshold") return value;
+  if (value === "dither" || value === "grayscale" || value === "threshold" || value === "sketch") return value;
   return "outline";
+}
+
+function setPhotoStyle(style: PhotoStyle): void {
+  $<HTMLSelectElement>("raster-mode").value = style;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
+    button.classList.toggle("active", button.dataset.value === style);
+  }
+  refreshStyleCards();
+}
+
+function photoIsVector(style = photoStyle()): boolean {
+  return style === "outline" || style === "sketch";
+}
+
+function tracePhotoLines(): Polyline[] {
+  if (!designImage) return [];
+  return photoStyle() === "sketch"
+    ? traceSketch(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast())
+    : traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+}
+
+function displaySize(mm: number): string {
+  return photoUnit === "in" ? (mm / 25.4).toFixed(2) : mm.toFixed(0);
+}
+
+function parseDisplaySize(value: string): number {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return 40;
+  return photoUnit === "in" ? amount * 25.4 : amount;
+}
+
+function syncPhotoSizeControls(): void {
+  const place = placementFromInputs();
+  const width = place.widthMm || 40;
+  const height = place.heightMm || 40;
+  const size = document.getElementById("photo-size") as HTMLInputElement | null;
+  if (size) size.value = String(Math.round(width));
+  const out = document.getElementById("photo-size-out");
+  if (out) out.textContent = `${displaySize(width)} ${photoUnit}`;
+  const widthInput = document.getElementById("photo-w") as HTMLInputElement | null;
+  const heightInput = document.getElementById("photo-h") as HTMLInputElement | null;
+  if (widthInput) widthInput.value = displaySize(width);
+  if (heightInput) heightInput.value = displaySize(height);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#photo-unit-seg button")) {
+    button.classList.toggle("active", button.dataset.unit === photoUnit);
+  }
+}
+
+function applyPhotoSize(widthMm: number): void {
+  const aspect = designImage ? photoAspect(designImage) : 1;
+  const size = sizeFromWidth(widthMm, aspect);
+  writePlacement({
+    ...placementFromInputs(),
+    widthMm: size.widthMm,
+    heightMm: size.heightMm,
+  });
+  syncPhotoSizeControls();
+}
+
+function applyPreparedPhoto(): void {
+  if (!photoSource) return;
+  const prepared = preparePhoto(photoSource, { rotationDeg: photoRotation, crop: photoCrop });
+  designImage = prepared;
+  designLines = null;
+  gcodePreview = null;
+  const aspect = photoAspect(prepared);
+  const width = Math.max(8, num("place-w") || 40);
+  writePlacement({
+    ...placementFromInputs(),
+    widthMm: width,
+    heightMm: sizeFromWidth(width, aspect).heightMm,
+  });
+  drawPhotoCropEditor();
+  refreshDesignPreview();
+}
+
+function drawPhotoCropEditor(): void {
+  const canvas = document.getElementById("photo-crop") as HTMLCanvasElement | null;
+  if (!canvas || !photoSource) return;
+  const rotated = rotateRgba(photoSource, photoRotation);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  drawPhotoCrop(ctx, rotated, photoCrop, canvas.width, canvas.height);
 }
 
 function photoThreshold(): number {
@@ -746,7 +870,16 @@ function syncDesignEditors(): void {
   $("text-editor").classList.toggle("hidden", designEditor !== "text");
   $("shape-editor").classList.toggle("hidden", designEditor !== "shape");
   $("qr-editor").classList.toggle("hidden", designEditor !== "qr");
-  $("photo-editor").classList.toggle("hidden", designEditor !== "photo");
+  $("photo-editor").classList.toggle("hidden", designEditor !== "photo" || !photoSource);
+  const ditherNote = document.getElementById("dither-note");
+  if (ditherNote) ditherNote.classList.toggle("hidden", photoStyle() !== "dither");
+  const suggest = document.getElementById("style-suggest");
+  if (suggest) {
+    suggest.textContent = suggestedPhotoStyle
+      ? `Suggested: ${styleName(suggestedPhotoStyle)}.`
+      : "";
+  }
+  syncPhotoSizeControls();
   $("make-text").classList.toggle("primary", designEditor === "text");
   $("make-shape").classList.toggle("primary", designEditor === "shape");
   $("make-qr").classList.toggle("primary", designEditor === "qr");
@@ -766,6 +899,10 @@ function noteDesignEdited(): void {
 
 function clearLoadedDesign(): void {
   designImage = null;
+  photoSource = null;
+  photoRotation = 0;
+  photoCrop = { ...FULL_CROP };
+  suggestedPhotoStyle = "";
   designLines = null;
   gcodePreview = null;
   commands = [];
@@ -789,9 +926,9 @@ function estimateDesignSeconds(): number {
   }
   if (designImage) {
     const style = photoStyle();
-    if (style === "outline") {
-      const traced = traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
-      return estimatePolylineSeconds(traced, designImage.width, designImage.height, size.widthMm, size.heightMm, feed);
+    if (photoIsVector(style)) {
+      const traced = tracePhotoLines();
+      return estimatePolylineSeconds(traced, designImage.width, designImage.height, size.widthMm, size.heightMm, feed) * Math.max(1, num("passes") || 1);
     }
     const preview = convertPhotoPreview(designImage, style, photoThreshold(), photoContrast());
     let ink = 0;
@@ -799,7 +936,7 @@ function estimateDesignSeconds(): number {
     const coverage = ink / Math.max(1, preview.width * preview.height);
     const interval = Math.max(0.05, num("interval") || 0.15);
     const lines = Math.max(1, size.heightMm / interval);
-    return ((lines * size.widthMm * Math.max(0.08, coverage)) / Math.max(1, feed)) * 60;
+    return ((lines * size.widthMm * Math.max(0.08, coverage)) / Math.max(1, feed)) * 60 * Math.max(1, num("passes") || 1);
   }
   if (commands.length) return estimateJobSeconds(commands).seconds;
   return 0;
@@ -834,11 +971,26 @@ function drawPolylinePreview(
   }
 }
 
+function designLineCount(): number {
+  if (designLines) return designLines.lines.length;
+  if (gcodePreview) return gcodePreview.lines.length;
+  if (designImage && photoIsVector()) return tracePhotoLines().length;
+  if (designImage) {
+    const size = designPreviewSize();
+    return Math.max(1, Math.round(size.heightMm / Math.max(0.05, num("interval") || 0.15)));
+  }
+  return 0;
+}
+
 function refreshDesignPreview(): void {
   const canvas = document.getElementById("design-preview") as HTMLCanvasElement | null;
+  const stage = document.getElementById("design-preview-stage");
+  const zoomWrap = document.getElementById("preview-zoom-wrap");
   if (!canvas) return;
   const ready = !!(designImage || designLines || gcodePreview || commands.length);
   canvas.classList.toggle("hidden", !ready);
+  stage?.classList.toggle("hidden", !ready);
+  zoomWrap?.classList.toggle("hidden", !ready);
   syncDesignEditors();
   if (!ready) {
     if (designEditor === "text" && !designTextReady($<HTMLInputElement>("design-text").value)) {
@@ -852,12 +1004,21 @@ function refreshDesignPreview(): void {
   }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
+  const size = designPreviewSize();
+  const pxPerMm = 3.2 * previewZoom;
+  canvas.width = Math.max(240, Math.round(size.widthMm * pxPerMm + 36));
+  canvas.height = Math.max(180, Math.round(size.heightMm * pxPerMm + 36));
+  canvas.style.width = `${canvas.width}px`;
+  canvas.style.height = `${canvas.height}px`;
   ctx.fillStyle = "#f7f1e4";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (designLines) {
     drawPolylinePreview(ctx, designLines.lines, designLines.width, designLines.height, canvas.width, canvas.height);
   } else if (gcodePreview) {
     drawPolylinePreview(ctx, gcodePreview.lines, gcodePreview.width, gcodePreview.height, canvas.width, canvas.height);
+  } else if (designImage && photoIsVector()) {
+    const lines = tracePhotoLines();
+    drawPolylinePreview(ctx, lines, designImage.width, designImage.height, canvas.width, canvas.height);
   } else if (designImage) {
     const preview = convertPhotoPreview(designImage, photoStyle(), photoThreshold(), photoContrast());
     const pad = 18;
@@ -874,8 +1035,135 @@ function refreshDesignPreview(): void {
     ctx.drawImage(buffer, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
     ctx.imageSmoothingEnabled = true;
   }
-  const size = designPreviewSize();
-  $("file-meta").textContent = readyStatus(size.widthMm, size.heightMm, estimateDesignSeconds());
+  ctx.fillStyle = "#5e6872";
+  ctx.font = "12px sans-serif";
+  ctx.fillText(`${size.widthMm.toFixed(0)} × ${size.heightMm.toFixed(0)} mm`, 10, canvas.height - 10);
+  $("file-meta").textContent = readyStatusWithLines(size.widthMm, size.heightMm, estimateDesignSeconds(), designLineCount());
+  refreshStyleCards();
+}
+
+function paintStyleCanvas(canvas: HTMLCanvasElement, image: { data: Uint8ClampedArray; width: number; height: number }): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#f7f1e4";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const buffer = document.createElement("canvas");
+  buffer.width = image.width;
+  buffer.height = image.height;
+  const data = buffer.getContext("2d")!.createImageData(image.width, image.height);
+  data.data.set(image.data);
+  buffer.getContext("2d")!.putImageData(data, 0, 0);
+  const scale = Math.min((canvas.width - 8) / image.width, (canvas.height - 8) / image.height);
+  const w = image.width * scale;
+  const h = image.height * scale;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(buffer, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  ctx.imageSmoothingEnabled = true;
+}
+
+function paintVectorThumb(canvas: HTMLCanvasElement, lines: readonly Polyline[], width: number, height: number): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#f7f1e4";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const pad = 8;
+  const scale = Math.min((canvas.width - pad * 2) / Math.max(1, width), (canvas.height - pad * 2) / Math.max(1, height));
+  const ox = (canvas.width - width * scale) / 2;
+  const oy = (canvas.height - height * scale) / 2;
+  ctx.strokeStyle = "#1b1b1b";
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (const line of lines) {
+    if (line.points.length < 2) continue;
+    ctx.beginPath();
+    line.points.forEach((point, index) => {
+      const x = ox + point.x * scale;
+      const y = oy + (height - point.y) * scale;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+}
+
+function refreshStyleCards(): void {
+  if (designEditor === "photo" && designImage) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#photo-style-cards .style-card")) {
+      const canvas = button.querySelector("canvas");
+      const style = (button.dataset.value || "outline") as PhotoStyle;
+      if (!canvas) continue;
+      if (style === "outline" || style === "sketch") {
+        const lines = style === "sketch"
+          ? traceSketch(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast())
+          : traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+        paintVectorThumb(canvas, lines, designImage.width, designImage.height);
+      } else {
+        paintStyleCanvas(canvas, convertPhotoPreview(designImage, style, photoThreshold(), photoContrast()));
+      }
+    }
+  }
+  if (designEditor === "text") {
+    const text = $<HTMLInputElement>("design-text").value.trim() || "Aa";
+    const outline = textDesign(text, 8);
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#text-style-cards .style-card")) {
+      const canvas = button.querySelector("canvas");
+      if (!canvas) continue;
+      if (button.dataset.value === "filled") {
+        paintStyleCanvas(canvas, renderFilledText(text, "sans", 64));
+      } else {
+        const ctx = canvas.getContext("2d");
+        if (!ctx) continue;
+        ctx.fillStyle = "#f7f1e4";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawPolylinePreview(ctx, outline.lines, outline.width, outline.height, canvas.width, canvas.height);
+      }
+    }
+  }
+  if (designEditor === "shape") {
+    const kind = $<HTMLSelectElement>("quick-shape").value;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#shape-style-cards .style-card")) {
+      const canvas = button.querySelector("canvas");
+      if (!canvas) continue;
+      if (button.dataset.value === "filled") paintStyleCanvas(canvas, filledShapeImage(kind));
+      else {
+        const lines = kind === "circle" ? circleOutline(40) : kind === "triangle" ? triangleOutline(40) : rectangleBorder(40, 28);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) continue;
+        ctx.fillStyle = "#f7f1e4";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawPolylinePreview(ctx, lines, 40, kind === "rect" ? 28 : 40, canvas.width, canvas.height);
+      }
+    }
+  }
+}
+
+function filledShapeImage(kind: string): { data: Uint8ClampedArray; width: number; height: number } {
+  const width = 160;
+  const height = kind === "rect" ? 112 : 160;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#111";
+  if (kind === "circle") {
+    ctx.beginPath();
+    ctx.arc(width / 2, height / 2, 62, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === "triangle") {
+    ctx.beginPath();
+    ctx.moveTo(width / 2, 12);
+    ctx.lineTo(width - 12, height - 12);
+    ctx.lineTo(12, height - 12);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(16, 16, width - 32, height - 32);
+  }
+  const image = ctx.getImageData(0, 0, width, height);
+  return { data: image.data, width, height };
 }
 
 function scheduleDesignRefresh(): void {
@@ -1097,7 +1385,11 @@ function syncCameraRunDefault(): void {
     return;
   }
   if (lastLink === "ble") box.checked = !session.repliesExpected;
-  if (lastLink === "usb" || lastLink === "mock") box.checked = false;
+  if (lastLink === "usb") box.checked = false;
+  if (lastLink === "mock") {
+    wrap?.classList.remove("hidden");
+    box.checked = true;
+  }
 }
 
 async function laserOff(reason: string): Promise<void> {
@@ -1134,6 +1426,7 @@ async function connectPort(
   $("disconnect").removeAttribute("disabled");
   setLink(label);
   hideBusyBanner();
+  refreshBlePermissionUi();
   if (kind !== "ble" && !(port instanceof MockArmPort && !port.replies)) hideTimedChip();
   try {
     if (kind === "ble") {
@@ -1221,6 +1514,43 @@ function refreshBleDiagnostics(): void {
   box.textContent = `${scan}\n\n${bleDiagnosticLog() || "No Bluetooth events yet."}`;
 }
 
+function showAllowBluetooth(show: boolean): void {
+  const button = document.getElementById("allow-ble");
+  if (!button) return;
+  button.classList.toggle("hidden", !show);
+  button.classList.toggle("primary", show);
+}
+
+function refreshBlePermissionUi(): void {
+  const remembered = rememberedBleDevice();
+  const reconnect = document.getElementById("reconnect-ble");
+  if (reconnect) reconnect.textContent = remembered ? `Reconnect to ${remembered.name}` : "Reconnect Bluetooth";
+  if (blePort?.connected) showAllowBluetooth(false);
+}
+
+function noteBleFailure(error: unknown): void {
+  const message = explainBleError(error);
+  setLink(message);
+  showAllowBluetooth(true);
+  logLine(`! ${message}`);
+}
+
+async function connectChosenBluetooth(): Promise<void> {
+  if (!bluetoothSupported()) {
+    setLink("This browser does not support Web Bluetooth. Use Chrome on Android or desktop Chrome/Edge.");
+    return;
+  }
+  try {
+    const port = new BluetoothSerialPort();
+    bindBlePort(port);
+    const name = await port.connect();
+    await connectPort(port, `Bluetooth: ${name}`, "ble");
+    showAllowBluetooth(false);
+  } catch (error) {
+    noteBleFailure(error);
+  }
+}
+
 async function autoReconnect(reason?: string): Promise<void> {
   if (reconnecting || intentionalClose || lastLink === "mock" || !lastLink) return;
   reconnecting = true;
@@ -1234,7 +1564,10 @@ async function autoReconnect(reason?: string): Promise<void> {
         const port = new BluetoothSerialPort();
         bindBlePort(port);
         const name = await port.reconnectRemembered();
-        if (!name) continue;
+        if (!name) {
+          showAllowBluetooth(true);
+          continue;
+        }
         await connectPort(port, `Bluetooth reconnected: ${name}`, "ble");
         await laserOff("reconnect");
         reconnecting = false;
@@ -1267,9 +1600,10 @@ async function autoReconnect(reason?: string): Promise<void> {
   setLaserState(lastLink === "ble" ? "Laser unknown" : "Laser off");
   setLink(
     lastLink === "ble"
-      ? BLUETOOTH_DISCONNECTED_HINT
+      ? `${BLUETOOTH_DISCONNECTED_HINT} If Chrome asks for permission, tap Allow Bluetooth.`
       : "Disconnected. Laser off could not be confirmed after the dropout. Reconnect and check the arm.",
   );
+  if (lastLink === "ble") showAllowBluetooth(true);
   updatePill();
 }
 
@@ -1333,25 +1667,20 @@ $("mock").addEventListener("click", () => {
   const noreply = new URLSearchParams(location.search).get("mockLink") === "ble-noreply";
   void connectPort(new MockArmPort(mode, !noreply), noreply ? "Mock arm connected. Timed mode, no replies." : "Mock arm connected", "mock").then(() => {
     if (noreply) showTimedChip();
+    if (mode === "bridge") {
+      const box = document.getElementById("use-bridge") as HTMLInputElement | null;
+      if (box) box.checked = true;
+      syncCameraRunDefault();
+    }
   });
   if (noreply) showTimedChip();
 });
 
 $("bluetooth").addEventListener("click", () => {
-  void (async () => {
-    if (!bluetoothSupported()) {
-      setLink("This browser does not support Web Bluetooth. Use Chrome on Android or desktop Chrome/Edge.");
-      return;
-    }
-    try {
-      const port = new BluetoothSerialPort();
-      bindBlePort(port);
-      const name = await port.connect();
-      await connectPort(port, `Bluetooth: ${name}`, "ble");
-    } catch (error) {
-      setLink(error instanceof Error ? error.message : "Bluetooth connection failed");
-    }
-  })();
+  void connectChosenBluetooth();
+});
+$("allow-ble").addEventListener("click", () => {
+  void connectChosenBluetooth();
 });
 
 $("reconnect-ble").addEventListener("click", () => {
@@ -1366,16 +1695,18 @@ $("reconnect-ble").addEventListener("click", () => {
       const name = await port.reconnectRemembered();
       if (!name) {
         const remembered = rememberedBleDevice();
+        showAllowBluetooth(true);
         setLink(
           remembered
-            ? `Remembered ${remembered.name}, but the browser has not granted it again. Press Connect Bluetooth.`
-            : "No remembered Bluetooth arm yet. Connect once first.",
+            ? `Remembered ${remembered.name}, but Chrome needs permission again. Tap Allow Bluetooth and choose ${remembered.name}.`
+            : "No remembered Bluetooth arm yet. Tap Allow Bluetooth and choose HUENIT_xxxx.",
         );
         return;
       }
       await connectPort(port, `Bluetooth: ${name}`, "ble");
+      showAllowBluetooth(false);
     } catch (error) {
-      setLink(error instanceof Error ? error.message : "Bluetooth reconnect failed");
+      noteBleFailure(error);
     }
   })();
 });
@@ -1407,6 +1738,12 @@ async function runBleScan(targetId: "ble-scan-out" | "ble-diag-out"): Promise<vo
 $("ble-scan").addEventListener("click", () => void runBleScan("ble-scan-out"));
 $("ble-scan-tools").addEventListener("click", () => void runBleScan("ble-diag-out"));
 $("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
+$("ble-perm-check").addEventListener("click", () => {
+  void bluetoothPermissionReport().then((text) => {
+    $("ble-perm-out").textContent = text;
+  });
+});
+refreshBlePermissionUi();
 $("ble-diag-share").addEventListener("click", () => {
   void (async () => {
     refreshBleDiagnostics();
@@ -1658,12 +1995,24 @@ async function readFile(file: File): Promise<void> {
     }
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 720 / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    setDesignImage(ctx.getImageData(0, 0, canvas.width, canvas.height), name);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    photoSource = { data: image.data, width: image.width, height: image.height };
+    photoRotation = 0;
+    photoCrop = { ...FULL_CROP };
+    suggestedPhotoStyle = suggestPhotoStyle(photoSource);
+    setPhotoStyle(suggestedPhotoStyle);
+    designEditor = "photo";
+    sourceKind = "image";
+    sourceName = name;
+    designLines = null;
+    gcodePreview = null;
+    applyPreparedPhoto();
+    markDesignReady();
   } catch (error) {
     clearLoadedDesign();
     $("file-meta").textContent = error instanceof Error && error.message !== IMAGE_OPEN_ERROR && /drawing|SVG/i.test(error.message)
@@ -1735,6 +2084,11 @@ function applyQrDesign(): void {
 function applyShapeDesign(): void {
   const kind = $<HTMLSelectElement>("quick-shape").value;
   const size = Math.max(10, num("shape-size") || 40);
+  if (shapeStyle === "filled") {
+    setDesignImage(filledShapeImage(kind), `filled-shape:${kind}`);
+    $<HTMLSelectElement>("raster-mode").value = "threshold";
+    return;
+  }
   if (kind === "circle") setDesignLines(circleOutline(size), size, size, "circle");
   else if (kind === "triangle") setDesignLines(triangleOutline(size), size, size, "triangle");
   else setDesignLines(rectangleBorder(size, size * 0.7), size, size * 0.7, "border");
@@ -1789,15 +2143,27 @@ $("shape-size").addEventListener("input", () => {
     applyShapeDesign();
   }
 });
-for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button")) {
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button, #text-style-cards .style-card")) {
   button.addEventListener("click", () => {
     textStyle = button.dataset.value === "filled" ? "filled" : "outline";
-    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button")) {
+    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-seg='text-style'] button, #text-style-cards .style-card")) {
       item.classList.toggle("active", item.dataset.value === textStyle);
     }
     if (designEditor === "text") {
       noteDesignEdited();
       applyTextDesign();
+    }
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>("#shape-style-cards .style-card")) {
+  button.addEventListener("click", () => {
+    shapeStyle = button.dataset.value === "filled" ? "filled" : "outline";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("#shape-style-cards .style-card")) {
+      item.classList.toggle("active", item.dataset.value === shapeStyle);
+    }
+    if (designEditor === "shape") {
+      noteDesignEdited();
+      applyShapeDesign();
     }
   });
 }
@@ -1822,6 +2188,158 @@ for (const id of ["photo-threshold", "photo-contrast"]) {
     }
   });
 }
+
+function wirePhotoEditor(): void {
+  $("photo-rot-left").addEventListener("click", () => {
+    if (!photoSource) return;
+    photoRotation = (photoRotation + 270) % 360;
+    photoCrop = { ...FULL_CROP };
+    noteDesignEdited();
+    applyPreparedPhoto();
+  });
+  $("photo-rot-right").addEventListener("click", () => {
+    if (!photoSource) return;
+    photoRotation = (photoRotation + 90) % 360;
+    photoCrop = { ...FULL_CROP };
+    noteDesignEdited();
+    applyPreparedPhoto();
+  });
+  $("photo-crop-reset").addEventListener("click", () => {
+    photoCrop = { ...FULL_CROP };
+    noteDesignEdited();
+    applyPreparedPhoto();
+  });
+  $("photo-size").addEventListener("input", () => {
+    applyPhotoSize(num("photo-size") || 40);
+    noteDesignEdited();
+    refreshDesignPreview();
+  });
+  $("photo-w").addEventListener("change", () => {
+    applyPhotoSize(parseDisplaySize($<HTMLInputElement>("photo-w").value));
+    noteDesignEdited();
+    refreshDesignPreview();
+  });
+  $("photo-h").addEventListener("change", () => {
+    const aspect = designImage ? photoAspect(designImage) : 1;
+    const size = sizeFromHeight(parseDisplaySize($<HTMLInputElement>("photo-h").value), aspect);
+    applyPhotoSize(size.widthMm);
+    noteDesignEdited();
+    refreshDesignPreview();
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#photo-unit-seg button")) {
+    button.addEventListener("click", () => {
+      photoUnit = button.dataset.unit === "in" ? "in" : "mm";
+      syncPhotoSizeControls();
+    });
+  }
+  $("preview-zoom").addEventListener("input", () => {
+    previewZoom = Math.max(1, Math.min(4, num("preview-zoom") || 1));
+    $("preview-zoom-out").textContent = `${previewZoom}×`;
+    refreshDesignPreview();
+  });
+  const crop = $<HTMLCanvasElement>("photo-crop");
+  const pointers = new Map<number, { x: number; y: number }>();
+  const pointOnCrop = (event: PointerEvent) => {
+    const rect = crop.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) * crop.width) / Math.max(1, rect.width),
+      y: ((event.clientY - rect.top) * crop.height) / Math.max(1, rect.height),
+    };
+  };
+  crop.addEventListener("pointerdown", (event) => {
+    if (!photoSource) return;
+    crop.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2) {
+      const pts = [...pointers.values()];
+      photoPinch = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+      photoCropStart = { ...photoCrop };
+      photoCropDrag = null;
+      return;
+    }
+    const canvasPoint = pointOnCrop(event);
+    const rotated = rotateRgba(photoSource, photoRotation);
+    const imageRect = drawPhotoCrop(crop.getContext("2d")!, rotated, photoCrop, crop.width, crop.height);
+    const norm = canvasToNorm(canvasPoint.x, canvasPoint.y, imageRect);
+    const hit = cropHandleHit(photoCrop, norm);
+    if (!hit) return;
+    photoCropDrag = { mode: hit, start: norm, crop: { ...photoCrop } };
+  });
+  crop.addEventListener("pointermove", (event) => {
+    if (!photoSource || !pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size >= 2 && photoCropStart && photoPinch > 8) {
+      const pts = [...pointers.values()];
+      const span = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+      const scale = photoPinch / Math.max(8, span);
+      const cx = photoCropStart.x + photoCropStart.w / 2;
+      const cy = photoCropStart.y + photoCropStart.h / 2;
+      const w = photoCropStart.w * scale;
+      const h = photoCropStart.h * scale;
+      photoCrop = clampCrop({ x: cx - w / 2, y: cy - h / 2, w, h });
+      drawPhotoCropEditor();
+      return;
+    }
+    if (!photoCropDrag) return;
+    const canvasPoint = pointOnCrop(event);
+    const rotated = rotateRgba(photoSource, photoRotation);
+    const imageRect = drawPhotoCrop(crop.getContext("2d")!, rotated, photoCrop, crop.width, crop.height);
+    const norm = canvasToNorm(canvasPoint.x, canvasPoint.y, imageRect);
+    const dx = norm.x - photoCropDrag.start.x;
+    const dy = norm.y - photoCropDrag.start.y;
+    const start = photoCropDrag.crop;
+    if (photoCropDrag.mode === "move") {
+      photoCrop = clampCrop({ ...start, x: start.x + dx, y: start.y + dy });
+    } else {
+      let { x, y, w, h } = start;
+      if (photoCropDrag.mode.includes("w")) {
+        x = start.x + dx;
+        w = start.w - dx;
+      }
+      if (photoCropDrag.mode.includes("e")) w = start.w + dx;
+      if (photoCropDrag.mode.includes("n")) {
+        y = start.y + dy;
+        h = start.h - dy;
+      }
+      if (photoCropDrag.mode.includes("s")) h = start.h + dy;
+      photoCrop = clampCrop({ x, y, w, h });
+    }
+    drawPhotoCropEditor();
+  });
+  const endCrop = (event: PointerEvent) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) photoPinch = 0;
+    if (!pointers.size && (photoCropDrag || photoCropStart)) {
+      photoCropDrag = null;
+      photoCropStart = null;
+      noteDesignEdited();
+      applyPreparedPhoto();
+    }
+  };
+  crop.addEventListener("pointerup", endCrop);
+  crop.addEventListener("pointercancel", endCrop);
+}
+wirePhotoEditor();
+
+function wirePickers(): void {
+  bindSelectChoices($<HTMLSelectElement>("filled-font"), $("filled-font-seg"));
+  bindSelectChoices($<HTMLSelectElement>("reg-step"), $("reg-step-seg"));
+  bindSelectChoices($<HTMLSelectElement>("center-mode"), $("center-mode-seg"));
+  bindSelectChoices($<HTMLSelectElement>("height-unit"), $("height-unit-seg"));
+  bindSelectChoices($<HTMLSelectElement>("dialect"), $("dialect-seg"));
+  bindSelectChoices($<HTMLSelectElement>("scale"), $("scale-seg"));
+  bindSelectChoices($<HTMLSelectElement>("step"), $("step-seg"));
+  bindSelectChoices($<HTMLSelectElement>("jog-feel"), $("jog-feel-seg"));
+  bindSelectSheet($<HTMLSelectElement>("baud"), $<HTMLButtonElement>("baud-pick"), $("picker-sheet"), $("picker-list"), $("sheet-backdrop"));
+  $("picker-close").addEventListener("click", () => closeSheets());
+  $("passes-minus").addEventListener("click", () => {
+    $<HTMLInputElement>("passes").value = String(Math.max(1, (num("passes") || 1) - 1));
+  });
+  $("passes-plus").addEventListener("click", () => {
+    $<HTMLInputElement>("passes").value = String(Math.min(8, (num("passes") || 1) + 1));
+  });
+}
+wirePickers();
 
 const drop = $("drop");
 drop.addEventListener("dragover", (event) => {
@@ -2430,6 +2948,7 @@ function closeSheets(): void {
   $("more-sheet").classList.add("hidden");
   $("help-sheet").classList.add("hidden");
   $("setup-sheet").classList.add("hidden");
+  document.getElementById("picker-sheet")?.classList.add("hidden");
   $("more-toggle").setAttribute("aria-expanded", "false");
   stopSetupScan();
   if (!$("interrupt-sheet").classList.contains("hidden")) {
@@ -2461,6 +2980,7 @@ function reloadCalibration(): void {
 
 const TOOL_LABELS: Record<string, string> = {
   materials: "Materials",
+  camera: "Camera",
   mat: "Mat setup",
   lineup: "Line up",
   placement: "Placement",
@@ -2546,6 +3066,8 @@ function showToolsPage(page: string): void {
   closeSheets();
   renderNav();
   window.scrollTo({ top: 0, behavior: "smooth" });
+  tutorial?.dismissTip();
+  tutorial?.maybeTip(page ? "tools" : "tools");
 }
 
 function showRoot(root: typeof navRoot): void {
@@ -2605,6 +3127,8 @@ function showTab(name: string, flow = ""): void {
   if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
   if (name === "arm") renderPose();
   window.scrollTo({ top: 0, behavior: "smooth" });
+  tutorial?.dismissTip();
+  tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
 }
 
 function setPreviewView(view: SceneView | "reset"): void {
@@ -3263,27 +3787,68 @@ $("cam-serial").addEventListener("click", () => {
   })();
 });
 
+let cameraInstallMock = false;
+
 function setInstallStatus(text: string): void {
-  $("camera-status").textContent = text;
+  $("camera-install-status").textContent = text;
   $("install-status").textContent = text;
 }
 
 function runInstall(): void {
-  void installCameraBridge(setInstallStatus).catch((error: unknown) => {
+  void installCameraBridge(setInstallStatus, cameraInstallMock).then((result) => {
+    $("camera-version").textContent = `Installed version ${result.version}`;
+    $("camera-port-status").textContent = cameraInstallMock ? "Mock camera HUECAM" : "Camera install finished.";
+  }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera bridge install failed");
   });
 }
 
 function runRestore(): void {
-  void restoreCameraBridge(setInstallStatus).catch((error: unknown) => {
+  void restoreCameraBridge(setInstallStatus, cameraInstallMock).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
   });
 }
 
 $("install-bridge").addEventListener("click", () => runInstall());
-$("install-bridge-card").addEventListener("click", () => runInstall());
+$("install-bridge-card").addEventListener("click", () => showToolsPage("camera"));
 $("restore-bridge").addEventListener("click", () => runRestore());
 $("restore-bridge-advanced").addEventListener("click", () => runRestore());
+$("camera-open-tools").addEventListener("click", () => showToolsPage("camera"));
+$("camera-open-diag").addEventListener("click", () => showToolsPage("camera"));
+$("camera-mock").addEventListener("click", () => {
+  cameraInstallMock = true;
+  void connectCameraInstall(setInstallStatus, true).then((info) => {
+    $("camera-port-status").textContent = `${info.label}. No hardware is used.`;
+  }).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
+  });
+});
+$("camera-connect").addEventListener("click", () => {
+  cameraInstallMock = false;
+  $("camera-port-status").textContent = "Pick the camera port. It is often named HUECAM.";
+  void connectCameraInstall(setInstallStatus, false).then((info) => {
+    $("camera-port-status").textContent = info.label;
+  }).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Could not connect the camera");
+  });
+});
+$("camera-backup").addEventListener("click", () => {
+  void backupCameraMain(setInstallStatus, cameraInstallMock).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Backup failed");
+  });
+});
+$("camera-check").addEventListener("click", () => {
+  void checkCameraBridgeVersion(setInstallStatus, cameraInstallMock).then((version) => {
+    $("camera-version").textContent = `Bridge version ${version}`;
+  }).catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Could not check the bridge version");
+  });
+});
+$("camera-zip").addEventListener("click", () => {
+  void downloadBridgeZip().catch((error: unknown) => {
+    setInstallStatus(error instanceof Error ? error.message : "Could not download the bridge files");
+  });
+});
 $("test-connection").addEventListener("click", () => void testConnection());
 $("test-connection-main").addEventListener("click", () => void testConnection());
 $("test-connection-diag").addEventListener("click", () => void testConnection());
@@ -3453,6 +4018,7 @@ function applyPreset(preset: MaterialPreset): void {
   $<HTMLInputElement>("pointer-threshold").value = String(preset.laserThresholdS ?? 1);
   $<HTMLInputElement>("pointer-s").value = String(preset.pointerS ?? preset.laserThresholdS ?? 1);
   $("preset-note").textContent = `${preset.builtin ? "Starting point. " : "Saved preset. "}${preset.notes}`;
+  renderMaterialCards();
   syncSliderLabels();
   scene?.setEnvelopeZ(num("work-z") || 0);
   updateFocusNote();
@@ -3473,6 +4039,26 @@ function renderPresetSelect(): void {
     select.append(option);
   }
   select.value = selectedPresetId;
+  renderMaterialCards();
+}
+
+function renderMaterialCards(): void {
+  const host = document.getElementById("material-cards");
+  if (!host) return;
+  host.replaceChildren();
+  for (const raw of [...BUILTIN_PRESETS, ...customPresets]) {
+    const preset = clampPreset(raw);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "material-card";
+    card.classList.toggle("active", preset.id === selectedPresetId);
+    card.innerHTML = `<span class="material-swatch" style="background:${preset.swatch || "#c8b48a"}"></span><span><strong>${preset.name}</strong><p>${preset.goodFor || preset.notes}</p><p>${preset.powerPercent}% · ${preset.speedMmMin} mm/min · ${preset.passes} pass${preset.passes === 1 ? "" : "es"}</p><p>${preset.tips || ""}</p><p>${preset.safety || ""}</p></span>`;
+    card.addEventListener("click", () => {
+      $<HTMLSelectElement>("preset").value = preset.id;
+      applyPreset(preset);
+    });
+    host.append(card);
+  }
 }
 
 $("preset").addEventListener("change", () => {
@@ -3565,7 +4151,7 @@ function refreshEnvelope(points: readonly Pose[]): void {
   envelopeBlock = "";
   $("envelope-status").textContent = points.length
     ? "This path stays inside the reachable sector."
-    : "Reachable sector follows the official HUENIT workspace check. Jobs outside it are blocked.";
+    : "Jobs outside the reachable sector are blocked.";
 }
 
 function placementOutside(): string {
@@ -3608,8 +4194,10 @@ function generateDesign(): void {
   }
   if (designImage) {
     const mode = $<HTMLSelectElement>("raster-mode").value;
-    if (mode === "outline") {
-      const traced = traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+    if (mode === "outline" || mode === "sketch") {
+      const traced = mode === "sketch"
+        ? traceSketch(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast())
+        : traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
       if (traced.length) {
         loadGcode(
           polylinesToGcode(traced, place, {
@@ -3638,7 +4226,7 @@ function generateDesign(): void {
         z,
         threshold: photoThreshold(),
         contrast: photoContrast(),
-        mode: mode === "outline" ? "threshold" : (mode as "threshold" | "dither" | "grayscale"),
+        mode: mode === "outline" || mode === "sketch" ? "threshold" : (mode as "threshold" | "dither" | "grayscale"),
         lineIntervalMm: num("interval"),
         passes,
         zStepMm,
@@ -4148,6 +4736,7 @@ function acceptLocatedFit(fit: MatFit): boolean {
     else note = "Mat moved, re-located";
   }
   matFit = next;
+  scene?.setMatPose(next.pose.origin.x, next.pose.origin.y, next.pose.angleDeg);
   matPlane = fitMatPlane(next.pose.points) ?? matPlane;
   saveJson(calKey("mat-fit"), next);
   registrationSession = sessionToken;
@@ -4671,8 +5260,12 @@ async function saveCorner(): Promise<void> {
 }
 
 async function runCameraJob(): Promise<void> {
+  if (!designLines && designImage && photoIsVector()) {
+    const lines = tracePhotoLines();
+    if (lines.length) designLines = { lines, width: designImage.width, height: designImage.height };
+  }
   if (!designLines) {
-    $("progress-text").textContent = "Camera-run job needs a path design.";
+    $("progress-text").textContent = "Camera-run needs a line design. Use Sketch, Line drawing, text, a shape, or a QR code.";
     return;
   }
   const relocated = await autoRelocateMat();
@@ -4721,7 +5314,9 @@ async function runCameraJob(): Promise<void> {
       }
     });
     if (cameraJobRunning) {
-      $("progress-text").textContent = "Camera job uploaded. The camera finds the workpiece and streams the job. Stop turns the laser off on the arm and cancels the camera job.";
+      $("progress-text").textContent = session.repliesExpected
+        ? "Camera job uploaded. The camera finds the workpiece, traces the frame, then burns. Stop turns the laser off on the arm."
+        : "Sent to camera, watch the frame trace. This phone cannot confirm camera progress. Stop still turns the laser off and stops the arm.";
       startNextJob();
     }
   } catch (error) {
@@ -5951,6 +6546,52 @@ function wireJobGuard(): void {
   const saved = loadInterrupt(sessionStorage);
   if (saved) showInterruptSheet(saved);
 }
+
+function wireTutorial(): void {
+  loadLang();
+  applyI18n();
+  tutorial = new Tutorial(
+    [
+      { id: "status", target: "#status-pill", title: "Connection status", body: "This chip stays at the top. It shows the link and the estimated position.", prepare: () => showTab("connect") },
+      { id: "connect", target: "#connect, #bluetooth, #mock", title: "Connect", body: "Connect USB or Bluetooth, or tap Mock arm to try the flow with no hardware.", prepare: () => showTab("connect") },
+      { id: "jog", target: "[data-root='jog']", title: "Jog", body: "Jog moves the head. Hold to keep moving, then release to stop.", prepare: () => showRoot("jog") },
+      { id: "design", target: "#design-card", title: "Choose a design", body: "Pick a photo, text, shape, or QR. Style cards show your picture in each look.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
+      { id: "preview", target: "#preview-stage", title: "Preview on the mat map", body: "Locate or re-locate the mat, then check the design on the map.", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+      { id: "confirm", target: "#confirm-place", title: "Confirm or tweak", body: "Drag or rotate the design, then Confirm when the placement looks right.", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+      { id: "frame", target: "#frame", title: "Frame trace", body: "Frame traces the outline with the pointer so you can check the burn area.", prepare: () => showTab("run", "burn") },
+      { id: "burn", target: "#run", title: "Burn and Stop", body: "Burn starts the job. Stop turns the laser off and stops the arm.", prepare: () => showTab("run", "burn") },
+      { id: "diagnostics", target: "[data-root='diagnostics']", title: "Diagnostics", body: "Diagnostics holds the link test, hardware checks, and the Bluetooth log.", prepare: () => showRoot("diagnostics") },
+      { id: "help", target: "[data-root='help']", title: "Help", body: "Help has the short guide, settings, the tutorial, and credits. Mock arm works without a real arm.", prepare: () => showRoot("help") },
+    ],
+    {
+      connect: { id: "connect", title: "Connect first", body: "Use Mock arm if you want to try the screens with no hardware." },
+      design: { id: "design", title: "Design styles", body: "Line drawing and Solid are the usual starting points for this laser." },
+      preview: { id: "preview", title: "Mat map", body: "Locate the mat for this job, then confirm the placement." },
+      arm: { id: "arm", title: "Jog", body: "Small steps are safer near the workpiece." },
+      run: { id: "run", title: "Burn", body: "Trace the frame before the first burn of a session." },
+      diagnostics: { id: "diagnostics", title: "Diagnostics", body: "These checks do not home the arm." },
+      help: { id: "help", title: "Help", body: "Replay the tutorial from Show tutorial." },
+      tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here." },
+    },
+  );
+  $("show-tutorial").addEventListener("click", () => tutorial?.startTour());
+  $("reset-tutorial").addEventListener("click", () => {
+    resetTutorialState();
+    tutorial?.startTour();
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#lang-seg button")) {
+    button.addEventListener("click", () => {
+      const lang = (button.dataset.lang || "en") as Lang;
+      setLang(lang);
+      refreshBlePermissionUi();
+      for (const item of document.querySelectorAll<HTMLButtonElement>("#lang-seg button")) {
+        item.classList.toggle("active", item.dataset.lang === lang);
+      }
+    });
+  }
+  if (!tourSeen()) window.setTimeout(() => tutorial?.startTour(), 400);
+}
+wireTutorial();
 
 wireJobGuard();
 if ("serviceWorker" in navigator) {

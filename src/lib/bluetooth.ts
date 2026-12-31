@@ -58,6 +58,7 @@ export interface BleDevice extends EventTarget {
   readonly id: string;
   readonly name?: string;
   readonly gatt?: BleServer;
+  watchAdvertisements?(options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 interface Ble {
@@ -67,6 +68,7 @@ interface Ble {
     acceptAllDevices?: boolean;
   }): Promise<BleDevice>;
   getDevices?(): Promise<BleDevice[]>;
+  getAvailability?(): Promise<boolean>;
 }
 
 declare global {
@@ -116,6 +118,168 @@ export function rememberedBleDevice(): { id: string; name: string } | null {
 export async function previouslyGrantedBleDevices(): Promise<BleDevice[]> {
   if (!navigator.bluetooth?.getDevices) return [];
   return navigator.bluetooth.getDevices();
+}
+
+export function bluetoothGetDevicesSupported(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.bluetooth?.getDevices === "function";
+}
+
+export function bluetoothGetAvailabilitySupported(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.bluetooth?.getAvailability === "function";
+}
+
+export function bluetoothWatchAdvertisementsSupported(device?: BleDevice | null): boolean {
+  if (device && typeof device.watchAdvertisements === "function") return true;
+  const ctor = (globalThis as { BluetoothDevice?: { prototype?: { watchAdvertisements?: unknown } } }).BluetoothDevice;
+  return typeof ctor?.prototype?.watchAdvertisements === "function";
+}
+
+export async function bluetoothAdapterAvailable(): Promise<boolean | null> {
+  if (!navigator.bluetooth?.getAvailability) return null;
+  try {
+    return await navigator.bluetooth.getAvailability();
+  } catch {
+    return null;
+  }
+}
+
+/** Chrome requires a tap, click, or key press before the Bluetooth chooser can open. */
+export function bluetoothChooserNeedsGesture(): boolean {
+  const activation = (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation;
+  return !!activation && activation.isActive === false;
+}
+
+export function huenitBleRequestOptions(): {
+  filters: Array<{ namePrefix?: string; services?: string[] }>;
+  optionalServices: string[];
+} {
+  return {
+    filters: [{ namePrefix: BLE_NAME_PREFIX }, { namePrefix: "Huenit" }, { services: [NUS_SERVICE] }],
+    optionalServices: [NUS_SERVICE],
+  };
+}
+
+export function rememberedBleLabel(): string {
+  const remembered = rememberedBleDevice();
+  return remembered?.name || "HUENIT_xxxx";
+}
+
+export const BLE_PERMISSION_HELP =
+  "Bluetooth permission is needed. On Android open Settings > Apps > Chrome > Permissions > Nearby devices, and Location on older Android. Turn Bluetooth on. In Chrome, open robotdriver, tap the lock icon > Permissions > Bluetooth, then tap Allow Bluetooth.";
+
+export const BLE_NO_ARM_HELP =
+  "No arm picked, tap Allow Bluetooth and choose HUENIT_xxxx.";
+
+export const BLE_ADAPTER_OFF_HELP =
+  "Bluetooth is off. Turn Bluetooth on, then tap Allow Bluetooth.";
+
+export const BLE_NOT_ADVERTISING_HELP =
+  "The arm is not advertising. Hold the arm button until it blinks blue, then connect within 60 seconds.";
+
+export const BLE_OTHER_APP_HELP =
+  "Another app may be holding the connection. Close the HUENIT app, then tap Allow Bluetooth.";
+
+export const BLE_FLAG_HELP =
+  "Chrome can remember a chosen arm only when navigator.bluetooth.getDevices is available. Public Chromium docs list getDevices from Chrome 83 and watchAdvertisements from Chrome 85 on Android, both behind flags: chrome://flags/#enable-web-bluetooth-new-permissions-backend for persistent permissions, and chrome://flags/#enable-experimental-web-platform-features for getDevices and watchAdvertisements. Those flags are off by default, and Chrome has removed expired flags from the flags page in some versions. This page checks for the APIs and otherwise asks you to tap Allow Bluetooth.";
+
+export const BLE_PWA_HELP =
+  "Adding robotdriver to the home screen does not keep Bluetooth permission. Chrome still asks you to choose the arm after a reload unless its experimental persistent Bluetooth permission is on.";
+
+export function explainBleError(error: unknown, rememberedName = rememberedBleLabel()): string {
+  const name = error instanceof DOMException || error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const choose = rememberedName && rememberedName !== "HUENIT" ? rememberedName : "HUENIT_xxxx";
+  if (/bluetooth is off|adapter is (off|unavailable)|getAvailability/i.test(message)) return BLE_ADAPTER_OFF_HELP;
+  if (name === "NotFoundError" || /cancel|no device selected|user cancelled|chooser/i.test(message)) {
+    return `No arm picked, tap Allow Bluetooth and choose ${choose}.`;
+  }
+  if (
+    name === "SecurityError" ||
+    name === "NotAllowedError" ||
+    /user gesture|permission|not allowed|access denied/i.test(message)
+  ) {
+    return BLE_PERMISSION_HELP;
+  }
+  if (/held|already connected|in use|another (app|program)|huenit app/i.test(message)) return BLE_OTHER_APP_HELP;
+  if (/advertis|not in range|out of range|asleep|networkerror|gatt.*(fail|disconnect|error)|connection attempt failed/i.test(message)) {
+    return `${BLE_NOT_ADVERTISING_HELP} ${BLE_OTHER_APP_HELP}`;
+  }
+  if (message) return message;
+  return `No arm picked, tap Allow Bluetooth and choose ${choose}.`;
+}
+
+export async function waitForBleAdvertisement(device: BleDevice, timeoutMs = 12000): Promise<boolean> {
+  if (typeof device.watchAdvertisements !== "function") return false;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), Math.max(0, timeoutMs));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        device.removeEventListener("advertisementreceived", onAdvertisement);
+        abort.signal.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onAdvertisement = () => finish();
+      const onAbort = () => finish(new Error("The arm did not advertise in time."));
+      device.addEventListener("advertisementreceived", onAdvertisement);
+      abort.signal.addEventListener("abort", onAbort);
+      void device.watchAdvertisements!({ signal: abort.signal }).catch((error) => finish(error));
+    });
+    logBle(`advertisement heard for ${device.name || device.id}`);
+    return true;
+  } catch (error) {
+    logBle(`watchAdvertisements ended: ${error instanceof Error ? error.message : "unknown"}`);
+    return false;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+
+export async function findGrantedHuenitDevice(): Promise<BleDevice | null> {
+  const remembered = rememberedBleDevice();
+  const devices = await previouslyGrantedBleDevices();
+  if (remembered) {
+    const match = devices.find((item) => item.id === remembered.id);
+    if (match) return match;
+  }
+  return (
+    devices.find((item) => (item.name || "").toUpperCase().startsWith(BLE_NAME_PREFIX)) ??
+    devices.find((item) => (item.name || "").toLowerCase().startsWith("huenit")) ??
+    null
+  );
+}
+
+export async function bluetoothPermissionReport(): Promise<string> {
+  const lines: string[] = [];
+  lines.push(`Web Bluetooth: ${bluetoothSupported() ? "available" : "not available"}`);
+  const adapter = await bluetoothAdapterAvailable();
+  lines.push(
+    adapter === null
+      ? "Bluetooth adapter: getAvailability is not available in this browser"
+      : `Bluetooth adapter: ${adapter ? "available" : "off or unavailable"}`,
+  );
+  lines.push(`getDevices: ${bluetoothGetDevicesSupported() ? "supported" : "not supported"}`);
+  lines.push(`watchAdvertisements: ${bluetoothWatchAdvertisementsSupported() ? "supported" : "not supported"}`);
+  const remembered = rememberedBleDevice();
+  lines.push(remembered ? `Remembered arm: ${remembered.name} (${remembered.id})` : "Remembered arm: none");
+  if (!bluetoothGetDevicesSupported()) {
+    lines.push("Granted devices: Chrome has not exposed getDevices, so a reconnect needs Allow Bluetooth.");
+  } else {
+    try {
+      const devices = await previouslyGrantedBleDevices();
+      if (!devices.length) lines.push("Granted devices: none");
+      for (const device of devices) {
+        lines.push(`Granted device: ${device.name || "unnamed"} (${device.id})`);
+      }
+    } catch (error) {
+      lines.push(`Granted devices: ${explainBleError(error)}`);
+    }
+  }
+  lines.push(BLE_FLAG_HELP);
+  lines.push(BLE_PWA_HELP);
+  return lines.join("\n");
 }
 
 export function propsOf(characteristic: BleCharacteristic): string {
@@ -387,13 +551,29 @@ export class BluetoothSerialPort implements BytePort {
     return device.name || "HUENIT Bluetooth";
   }
 
-  async reconnectRemembered(): Promise<string | null> {
-    const remembered = rememberedBleDevice();
-    if (!remembered) return null;
-    const devices = await previouslyGrantedBleDevices();
-    const device = devices.find((item) => item.id === remembered.id);
-    if (!device) return null;
-    return this.connect({ device });
+  async reconnectRemembered(waitMs = 12000): Promise<string | null> {
+    if (!navigator.bluetooth) throw new Error("Web Bluetooth is not available in this browser.");
+    const available = await bluetoothAdapterAvailable();
+    if (available === false) throw new Error(BLE_ADAPTER_OFF_HELP);
+    if (!bluetoothGetDevicesSupported()) {
+      logBle("reconnect skipped requestDevice; getDevices is not available");
+      return null;
+    }
+    const device = await findGrantedHuenitDevice();
+    if (!device) {
+      logBle("reconnect found no previously granted HUENIT device");
+      return null;
+    }
+    logBle(`reconnect using granted device ${device.name || device.id}`);
+    try {
+      return await this.connect({ device });
+    } catch (error) {
+      logBle(`granted connect failed: ${error instanceof Error ? error.message : "unknown"}`);
+      if (!bluetoothWatchAdvertisementsSupported(device)) throw error;
+      const heard = await waitForBleAdvertisement(device, waitMs);
+      if (!heard) throw error;
+      return this.connect({ device });
+    }
   }
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
@@ -495,14 +675,10 @@ export class BluetoothSerialPort implements BytePort {
 
   private async requestDevice(acceptAll: boolean): Promise<BleDevice> {
     if (!navigator.bluetooth) throw new Error("Web Bluetooth is not available in this browser.");
-    return navigator.bluetooth.requestDevice(
-      acceptAll
-        ? { acceptAllDevices: true, optionalServices: [NUS_SERVICE] }
-        : {
-            filters: [{ namePrefix: BLE_NAME_PREFIX }, { namePrefix: "Huenit" }, { services: [NUS_SERVICE] }],
-            optionalServices: [NUS_SERVICE],
-          },
-    );
+    if (bluetoothChooserNeedsGesture()) {
+      throw new DOMException("Bluetooth chooser needs a tap.", "SecurityError");
+    }
+    return navigator.bluetooth.requestDevice(acceptAll ? { acceptAllDevices: true, optionalServices: [NUS_SERVICE] } : huenitBleRequestOptions());
   }
 
   private listenDisconnect(device: BleDevice): void {
@@ -723,6 +899,9 @@ export async function scanBluetoothDevice(live?: BluetoothSerialPort | null): Pr
     throw new Error("Bluetooth is reconnecting. The scan did not touch the link.");
   }
   if (!navigator.bluetooth) throw new Error("Web Bluetooth is not available in this browser.");
+  if (bluetoothChooserNeedsGesture()) {
+    throw new DOMException("Bluetooth chooser needs a tap.", "SecurityError");
+  }
   const device = await navigator.bluetooth.requestDevice({
     acceptAllDevices: true,
     optionalServices: [NUS_SERVICE],

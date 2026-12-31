@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v27";
+const CACHE = "huenit-shell-v31";
 const SHELL = [
   "/",
   "/index.html",
@@ -13,6 +13,11 @@ const SHELL = [
   "/fonts/HuenitMono.ttf",
   "/corner-stop.svg",
   "/corner-stop.stl",
+  "/camera/bridge.py",
+  "/camera/main.py",
+  "/camera/stock-main.py",
+  "/camera/README.md",
+  "/camera/LICENSE-MIT.txt",
 ];
 
 self.addEventListener("install", (event) => {

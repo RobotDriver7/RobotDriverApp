@@ -48,6 +48,13 @@ describe("design screen", () => {
     expect(html).toMatch(/id="photo-contrast"/);
     expect(html).toMatch(/id="photo-camera"/);
     expect(html).toMatch(/id="photo-gallery"/);
+    expect(html).toMatch(/id="photo-crop"/);
+    expect(html).toMatch(/data-value="sketch"/);
+    expect(html).toMatch(/id="preview-zoom"/);
+    expect(html).toMatch(/Shaded dots burn as dots/);
+    expect(html).toMatch(/Line drawing/);
+    expect(html).toMatch(/Soft shading/);
+    expect(html).toMatch(/id="photo-style-cards"/);
   });
 
   it("asks for text or QR content instead of inventing a default", () => {
@@ -70,7 +77,9 @@ describe("design screen", () => {
   it("changes the photo preview when the conversion style changes", () => {
     const photo = samplePhoto();
     const outline = convertPhotoPreview(photo, "outline", 140, 0);
+    const sketch = convertPhotoPreview(photo, "sketch", 140, 0);
     const dither = convertPhotoPreview(photo, "dither", 140, 0);
+    expect(inkCount(sketch)).toBeGreaterThan(0);
     const gray = convertPhotoPreview(photo, "grayscale", 140, 0);
     const threshold = convertPhotoPreview(photo, "threshold", 140, 0);
     expect(inkCount(threshold)).toBeGreaterThan(inkCount(outline));

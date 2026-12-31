@@ -41,6 +41,13 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/id="manual-unit"/);
     expect(html).not.toMatch(/Use phone camera instead[\s\S]*Place without a camera picture/);
     expect(html).toMatch(/id="estop"/);
+    expect(html).toMatch(/<h1>robotdriver<\/h1>/);
+    expect(html).not.toMatch(/<p class="eyebrow">HUENIT<\/p>/);
+    expect(html).toMatch(/id="status-pill"/);
+    expect(html).toMatch(/id="material-cards"/);
+    expect(html).toMatch(/id="allow-ble"/);
+    expect(html).toMatch(/id="ble-perm-check"/);
+    expect(html).toMatch(/Bluetooth permissions/);
   });
 
   it("homes to a reachable raised pose", () => {

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { sampleEnvelope } from "../lib/envelope";
 import { ARM_MODEL, inverseKinematics } from "../lib/kinematics";
+import { MAT_HEIGHT_MM, MAT_WIDTH_MM } from "../lib/mat-synth";
 import type { Pose } from "../lib/protocol";
 import type { SimulatedPath } from "../lib/toolpath";
 
@@ -10,6 +11,40 @@ const MIN_RADIUS = 280;
 const MAX_RADIUS = 920;
 const MIN_PHI = 0.12;
 const MAX_PHI = 1.42;
+
+function matTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 384;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#2f9a55";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = "rgba(232, 245, 228, 0.55)";
+  ctx.lineWidth = 1;
+  const stepX = canvas.width / 8;
+  const stepY = canvas.height / 6;
+  for (let x = 0; x <= 8; x++) {
+    ctx.beginPath();
+    ctx.moveTo(x * stepX, 0);
+    ctx.lineTo(x * stepX, canvas.height);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 6; y++) {
+    ctx.beginPath();
+    ctx.moveTo(0, y * stepY);
+    ctx.lineTo(canvas.width, y * stepY);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.82)";
+  ctx.fillRect(0, canvas.height - 18, canvas.width, 18);
+  ctx.fillStyle = "#1d4d32";
+  ctx.font = "12px sans-serif";
+  for (let inch = 0; inch <= 8; inch++) ctx.fillText(String(inch), inch * stepX + 3, canvas.height - 5);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 2;
+  return texture;
+}
 
 export class ArmScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -22,6 +57,7 @@ export class ArmScene {
   private readonly pathGroup = new THREE.Group();
   private readonly burnGroup = new THREE.Group();
   private readonly envelopeGroup = new THREE.Group();
+  private readonly matGroup = new THREE.Group();
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private theta = 0;
   private phi = 0.18;
@@ -33,61 +69,99 @@ export class ArmScene {
   private dark = true;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const phone = Math.min(window.innerWidth, window.innerHeight) < 520;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !phone, alpha: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.5 : 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(42, 1, 1, 4000);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6d675f, 1.15));
-    const key = new THREE.DirectionalLight(0xffffff, 0.85);
-    key.position.set(180, 260, 140);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6d675f, 1.05));
+    const key = new THREE.DirectionalLight(0xffffff, 0.95);
+    key.position.set(180, 280, 140);
+    key.castShadow = true;
+    key.shadow.mapSize.set(phone ? 512 : 1024, phone ? 512 : 1024);
+    key.shadow.camera.near = 20;
+    key.shadow.camera.far = 900;
+    key.shadow.camera.left = -280;
+    key.shadow.camera.right = 280;
+    key.shadow.camera.top = 280;
+    key.shadow.camera.bottom = -280;
+    key.shadow.radius = 4;
     this.scene.add(key);
     this.applyTheme(true);
 
-    const table = new THREE.Mesh(
-      new THREE.CircleGeometry(460, 64),
-      new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.92 }),
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(480, 48),
+      new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.94 }),
     );
-    table.rotation.x = -Math.PI / 2;
-    table.position.y = -0.4;
-    this.scene.add(table);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.6;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
 
-    const white = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: 0.45 });
-    const joint = new THREE.MeshStandardMaterial({ color: 0xd9d4cc, roughness: 0.4 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf3f1ec, roughness: 0.78, metalness: 0.02 });
+    const joint = new THREE.MeshStandardMaterial({ color: 0xe4dfd6, roughness: 0.7, metalness: 0.04 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.62 });
+    const lens = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.35 });
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(78, 86, 36, 40), white);
-    base.position.y = 18;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(82, 88, 34, 48), white);
+    base.position.y = 17;
+    base.castShadow = true;
+    base.receiveShadow = true;
     this.scene.add(base);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(52, 58, 28, 32), white);
-    collar.position.y = 48;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(54, 60, 26, 40), white);
+    collar.position.y = 46;
+    collar.castShadow = true;
     this.scene.add(collar);
+    const button = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 6, 32), joint);
+    button.position.y = 62;
+    button.castShadow = true;
+    this.scene.add(button);
 
     this.yaw.position.y = 62;
     this.scene.add(this.yaw);
-    const shoulderHousing = new THREE.Mesh(new THREE.SphereGeometry(28, 24, 16), joint);
+    const shoulderHousing = new THREE.Mesh(new THREE.SphereGeometry(30, 24, 16), joint);
+    shoulderHousing.castShadow = true;
     this.yaw.add(shoulderHousing);
 
     this.shoulder.position.set(0, ARM_MODEL.shoulderHeight - 62, ARM_MODEL.shoulderRadial);
     this.yaw.add(this.shoulder);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(16, ARM_MODEL.upper - 20, 6, 12), white);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(17, ARM_MODEL.upper - 22, 8, 14), white);
     upper.position.y = ARM_MODEL.upper / 2;
+    upper.castShadow = true;
     this.shoulder.add(upper);
 
     this.elbow.position.y = ARM_MODEL.upper;
     this.shoulder.add(this.elbow);
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(18, 20, 14), joint);
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(20, 22, 16), joint);
+    elbowJoint.castShadow = true;
     this.elbow.add(elbowJoint);
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(14, ARM_MODEL.forearm - 18, 6, 12), white);
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(15, ARM_MODEL.forearm - 20, 8, 14), white);
     forearm.position.y = ARM_MODEL.forearm / 2;
+    forearm.castShadow = true;
     this.elbow.add(forearm);
 
     const wrist = new THREE.Group();
     wrist.position.y = ARM_MODEL.forearm;
     this.elbow.add(wrist);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(28, 22, 34), white);
-    head.position.y = -8;
+    const wristHousing = new THREE.Mesh(new THREE.SphereGeometry(16, 20, 14), joint);
+    wristHousing.castShadow = true;
+    wrist.add(wristHousing);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(30, 24, 36), white);
+    head.position.y = -10;
+    head.castShadow = true;
     wrist.add(head);
+    const camera = new THREE.Mesh(new THREE.BoxGeometry(18, 10, 16), dark);
+    camera.position.set(0, 8, 0);
+    camera.castShadow = true;
+    wrist.add(camera);
+    const cameraLens = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 4, 16), lens);
+    cameraLens.rotation.x = Math.PI / 2;
+    cameraLens.position.set(0, 8, 9);
+    wrist.add(cameraLens);
     const laser = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 28, 20), dark);
     laser.position.y = -28;
+    laser.castShadow = true;
     wrist.add(laser);
 
     this.beam = new THREE.Mesh(
@@ -97,6 +171,8 @@ export class ArmScene {
     this.beam.position.y = -ARM_MODEL.toolDrop / 2 - 28;
     wrist.add(this.beam);
 
+    this.scene.add(this.matGroup);
+    this.setMatPose(-80, 160, 0);
     this.scene.add(this.envelopeGroup);
     this.scene.add(this.pathGroup);
     this.scene.add(this.burnGroup);
@@ -105,6 +181,22 @@ export class ArmScene {
     this.resize();
     this.setView("top");
     this.setPose({ x: 0, y: 180, z: 0 }, false, 0);
+  }
+
+  setMatPose(originX: number, originY: number, angleDeg: number): void {
+    this.clearGroup(this.matGroup);
+    const mat = new THREE.Mesh(
+      new THREE.PlaneGeometry(MAT_WIDTH_MM, MAT_HEIGHT_MM),
+      new THREE.MeshStandardMaterial({ map: matTexture(), roughness: 0.88, metalness: 0 }),
+    );
+    mat.rotation.x = Math.PI / 2;
+    mat.receiveShadow = true;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cx = originX + Math.cos(rad) * (MAT_WIDTH_MM / 2) - Math.sin(rad) * (MAT_HEIGHT_MM / 2);
+    const cy = originY + Math.sin(rad) * (MAT_WIDTH_MM / 2) + Math.cos(rad) * (MAT_HEIGHT_MM / 2);
+    this.matGroup.position.set(cx, 0.08, cy);
+    this.matGroup.rotation.y = -rad;
+    this.matGroup.add(mat);
   }
 
   applyTheme(dark: boolean): void {

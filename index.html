@@ -40,17 +40,15 @@
 
     <header class="appbar">
       <div class="appbar-title">
-        <p class="eyebrow">HUENIT</p>
         <h1>robotdriver</h1>
       </div>
       <div id="status-pill" class="status-pill" aria-live="polite">
         <span id="pill-link">Offline</span>
-        <span class="pill-sep" aria-hidden="true"></span>
-        <span id="pill-arm">Idle</span>
+        <span id="pill-arm" class="hidden">Idle</span>
         <span class="pill-sep" aria-hidden="true"></span>
         <span id="pill-laser">Laser off</span>
       </div>
-      <p id="link-quality" class="note">Offline. Connect USB, Bluetooth, or the mock arm.</p>
+      <p id="link-quality" class="note visually-hidden">Offline. Connect USB, Bluetooth, or the mock arm.</p>
     </header>
 
     <nav class="crumbbar" aria-label="Breadcrumb">
@@ -72,26 +70,30 @@
             <h2>Connect</h2>
             <button class="help-btn" type="button" data-help="Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. On a phone, USB (phone) uses a USB-C cable to the arm and can read replies. Desktop USB uses Chrome or Edge. Camera USB reads the camera’s own USB-C port. Mock arm tries the whole flow with no hardware." aria-label="How to connect">?</button>
           </div>
-          <div class="row">
+          <div class="row connect-actions">
             <button id="connect" class="primary" type="button">Connect USB</button>
-            <button id="bluetooth" class="primary" type="button">Connect Bluetooth</button>
+            <button id="bluetooth" class="primary" type="button" data-i18n="connect.ble">Connect Bluetooth</button>
           </div>
-          <div class="row">
+          <div class="row connect-actions">
+            <button id="allow-ble" class="primary hidden" type="button" data-i18n="connect.allowBle">Allow Bluetooth</button>
+          </div>
+          <div class="row connect-actions">
             <button id="connect-usb-phone" class="primary" type="button">USB (phone)</button>
             <button id="connect-camera-usb" type="button">Camera USB</button>
           </div>
-          <p class="note">USB (phone) uses a USB-C cable to the arm and can read replies and position. Camera USB reads the camera’s own USB-C port. Pick the camera, not the arm. If no picture arrives, hold the camera button so it starts streaming.</p>
+          <p class="note">USB (phone) uses a cable and can read position. Camera USB reads the camera port.</p>
           <div class="row">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
+            <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding robotdriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
           </div>
           <div class="row">
             <button id="mock" type="button">Mock arm</button>
             <button id="disconnect" type="button" disabled>Disconnect</button>
             <button id="test-connection-main" type="button">Test connection</button>
           </div>
-          <p id="link-status" class="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
-          <p id="pose" class="pose">X — Y — Z —</p>
+          <p id="link-status" class="status visually-hidden">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
+          <p id="pose" class="pose visually-hidden">X — Y — Z —</p>
           <p id="camera-bridge-status" class="note">Stock camera. No install needed.</p>
           <button id="connect-next" class="primary hidden" type="button">Choose a design</button>
           <button id="setup-open-connect" type="button">Move setup to another device</button>
@@ -109,7 +111,10 @@
           </details>
           <details>
             <summary>Other connections</summary>
-            <label>Baud <select id="baud"></select></label>
+            <label>Baud
+              <select id="baud" class="visually-hidden" aria-hidden="true" tabindex="-1"></select>
+              <button id="baud-pick" class="picker-btn" type="button">115200</button>
+            </label>
             <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
             <p class="note">Wi-Fi cannot run a job from this page. Bluetooth is the wireless path.</p>
             <button id="ble-scan" type="button">Scan Bluetooth services</button>
@@ -137,17 +142,30 @@
           </div>
           <div id="text-editor" class="design-editor hidden">
             <label>Text <input id="design-text" type="text" value="" placeholder="Type the text to engrave" autocomplete="off" /></label>
-            <div class="seg" data-seg="text-style" role="group" aria-label="Text style">
-              <button type="button" data-value="outline" class="active">Outline</button>
+            <div class="style-cards" id="text-style-cards" role="group" aria-label="Text style">
+              <button type="button" class="style-card active" data-value="outline">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.outlineLine">Outline line</strong>
+                <span>Best for logos and clean edges.</span>
+              </button>
+              <button type="button" class="style-card" data-value="filled">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.filled">Filled</strong>
+                <span>Solid letters for a darker mark.</span>
+              </button>
+            </div>
+            <div class="seg hidden" data-seg="text-style" role="group" aria-label="Text style">
+              <button type="button" data-value="outline" class="active">Outline line</button>
               <button type="button" data-value="filled">Filled</button>
             </div>
             <div class="grid2">
               <label>Font
-                <select id="filled-font">
+                <select id="filled-font" class="visually-hidden" aria-hidden="true" tabindex="-1">
                   <option value="sans">Sans</option>
                   <option value="serif">Serif</option>
                   <option value="mono">Mono</option>
                 </select>
+                <div class="seg" id="filled-font-seg" role="group" aria-label="Font"></div>
               </label>
               <label class="slider">Size <output id="text-size-out">8 mm</output>
                 <input id="text-size" type="range" min="3" max="40" value="8" />
@@ -168,22 +186,79 @@
             <label class="slider">Size <output id="shape-size-out">40 mm</output>
               <input id="shape-size" type="range" min="10" max="80" value="40" />
             </label>
+            <div class="style-cards" id="shape-style-cards" role="group" aria-label="Shape style">
+              <button type="button" class="style-card active" data-value="outline">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.outlineLine">Outline line</strong>
+                <span>Best for logos and clean edges.</span>
+              </button>
+              <button type="button" class="style-card" data-value="filled">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.filled">Filled</strong>
+                <span>Solid fill for stamps and bold shapes.</span>
+              </button>
+            </div>
           </div>
           <div id="qr-editor" class="design-editor hidden">
             <label>QR content <input id="qr-text" type="text" value="" placeholder="Words or a link" autocomplete="off" /></label>
           </div>
           <div id="photo-editor" class="design-editor hidden">
             <select id="raster-mode" class="hidden" aria-hidden="true">
-              <option value="outline">Outline</option>
+              <option value="sketch">Sketch</option>
+              <option value="outline" selected>Outline</option>
               <option value="dither">Dithered photo</option>
               <option value="grayscale">Grayscale</option>
               <option value="threshold">Threshold</option>
             </select>
-            <div class="seg" data-seg="raster-mode" role="group" aria-label="Photo style">
-              <button type="button" data-value="outline" class="active">Outline</button>
-              <button type="button" data-value="dither">Dither</button>
-              <button type="button" data-value="grayscale">Gray</button>
-              <button type="button" data-value="threshold">Threshold</button>
+            <div class="title-row">
+              <strong>Photo style</strong>
+              <button class="help-btn" type="button" data-help="On this 2.5 W laser, Line drawing suits logos, text outlines, and leather or wood marks. Sketch suits pencil drawings. Solid suits stamps and high-contrast art. Soft shading suits photos on pale wood at a slower speed. Shaded dots can show photo tone, but only with fine detail and a slow speed. Start with Line drawing or Solid for most pictures." data-i18n-help="style.help" aria-label="Which photo style to use">?</button>
+            </div>
+            <div class="style-cards" id="photo-style-cards" data-seg="raster-mode" role="group" aria-label="Photo style">
+              <button type="button" class="style-card" data-value="sketch">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.sketch">Sketch</strong>
+                <span data-i18n="style.sketchTip">Pencil-like edges for drawings and faces.</span>
+              </button>
+              <button type="button" class="style-card active" data-value="outline">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.line">Line drawing</strong>
+                <span data-i18n="style.lineTip">Best for logos and clean edges.</span>
+              </button>
+              <button type="button" class="style-card" data-value="threshold">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.solid">Solid</strong>
+                <span data-i18n="style.solidTip">Black and white fill for stamps and bold shapes.</span>
+              </button>
+              <button type="button" class="style-card" data-value="grayscale">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.soft">Soft shading</strong>
+                <span data-i18n="style.softTip">Power changes with tone. Best on pale wood.</span>
+              </button>
+              <button type="button" class="style-card" data-value="dither">
+                <canvas width="96" height="64" aria-hidden="true"></canvas>
+                <strong data-i18n="style.dots">Shaded dots</strong>
+                <span data-i18n="style.dotsTip">Dots need fine detail and a slow speed.</span>
+              </button>
+            </div>
+            <p id="dither-note" class="note hidden">Shaded dots burn as dots. They need fine detail and a slow speed.</p>
+            <p id="style-suggest" class="note"></p>
+            <canvas id="photo-crop" class="photo-crop" width="640" height="420" aria-label="Crop and rotate the photo"></canvas>
+            <div class="row">
+              <button id="photo-rot-left" type="button">Rotate left</button>
+              <button id="photo-rot-right" type="button">Rotate right</button>
+              <button id="photo-crop-reset" type="button">Reset crop</button>
+            </div>
+            <div class="seg" id="photo-unit-seg" role="group" aria-label="Size units">
+              <button type="button" data-unit="mm" class="active">mm</button>
+              <button type="button" data-unit="in">in</button>
+            </div>
+            <label class="slider">Size <output id="photo-size-out">40 mm</output>
+              <input id="photo-size" type="range" min="8" max="120" step="1" value="40" />
+            </label>
+            <div class="grid2">
+              <label>Width <input id="photo-w" type="text" inputmode="decimal" autocomplete="off" value="40" /></label>
+              <label>Height <input id="photo-h" type="text" inputmode="decimal" autocomplete="off" value="40" /></label>
             </div>
             <label class="slider" id="photo-threshold-wrap">Threshold <output id="photo-threshold-out">140</output>
               <input id="photo-threshold" type="range" min="20" max="230" value="140" />
@@ -192,7 +267,12 @@
               <input id="photo-contrast" type="range" min="-80" max="80" value="0" />
             </label>
           </div>
-          <canvas id="design-preview" class="design-preview hidden" width="640" height="360" aria-label="Engraving preview"></canvas>
+          <div id="design-preview-stage" class="design-preview-stage hidden">
+            <canvas id="design-preview" class="design-preview" width="640" height="360" aria-label="Engraving preview"></canvas>
+          </div>
+          <label class="slider hidden" id="preview-zoom-wrap">Preview zoom <output id="preview-zoom-out">1×</output>
+            <input id="preview-zoom" type="range" min="1" max="4" step="0.25" value="1" />
+          </label>
           <p id="file-meta" class="note" role="status">Choose a photo, text, shape, or QR code.</p>
           <button id="to-preview" class="primary" type="button" disabled>See placement</button>
         </div>
@@ -213,12 +293,13 @@
               <button id="reg-done" class="hidden" type="button">Use these two corners</button>
               <p id="reg-estimate" class="note hidden">Bluetooth position is estimated. Quick re-locate accuracy depends on that estimate.</p>
               <label>Jog step
-                <select id="reg-step">
+                <select id="reg-step" class="visually-hidden" aria-hidden="true" tabindex="-1">
                   <option value="0.5">0.5 mm</option>
                   <option value="1">1 mm</option>
                   <option value="10" selected>10 mm</option>
                   <option value="50">50 mm</option>
                 </select>
+                <div class="seg" id="reg-step-seg" role="group" aria-label="Jog step"></div>
               </label>
               <div class="jog jog-pad" aria-label="Jog to the ruler corner">
                 <button type="button" data-jog="X-Y+">X− Y+</button>
@@ -317,9 +398,8 @@
             <button id="camera-next-manual" class="primary" type="button">Place on the mat</button>
             <div class="hidden">
               <button id="use-phone-camera" type="button">Use phone camera instead</button>
-              <button id="install-bridge-card" type="button">Advanced camera install</button>
-              <button id="restore-bridge" type="button">Restore stock camera software</button>
-              <p id="install-status" class="note"></p>
+              <button id="install-bridge-card" type="button">Open camera installer</button>
+              <button id="restore-bridge" type="button">Restore original camera software</button>
             </div>
           </div>
         </div>
@@ -331,6 +411,7 @@
           <p class="note">Material, calibration, history, and manual controls. The main job flow does not need these.</p>
           <div class="tools-list">
             <button type="button" data-tools="materials">Materials</button>
+            <button type="button" data-tools="camera">Camera</button>
             <button type="button" data-tools="mat">Mat setup</button>
             <button type="button" data-tools="lineup">Line up</button>
             <button type="button" data-tools="placement">Placement</button>
@@ -341,6 +422,67 @@
             <button type="button" data-tools="stop">Corner stop</button>
             <button type="button" data-tools="setup">Move setup</button>
           </div>
+        </div>
+        <div class="card hidden" id="camera-card" data-tools-page="camera">
+          <div class="title-row">
+            <h2>Camera</h2>
+            <button class="help-btn" type="button" data-help="The camera normally plugs into the arm. To install the bridge, take it off and plug its USB-C into this computer or phone with a data cable. The Dec 29 zip is outdated. Use this installer or the new download." aria-label="About the camera bridge">?</button>
+          </div>
+          <p class="note">Install the camera bridge for wireless placement. The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p>
+          <ol class="wizard-steps">
+            <li>
+              <div class="title-row">
+                <strong>1. Unplug the camera</strong>
+                <button class="help-btn" type="button" data-help="The camera normally sits on the arm’s top USB-C port. Use a data cable, not a charge-only cable." aria-label="About unplugging the camera">?</button>
+              </div>
+              <p class="note">Take the camera off the arm. Plug its USB-C into this device with a data cable.</p>
+              <svg class="wizard-art" viewBox="0 0 320 120" role="img" aria-label="Camera unplugged from the arm and connected to a computer">
+                <rect x="12" y="28" width="70" height="64" rx="16" fill="#f3f1ec"/>
+                <circle cx="47" cy="18" r="8" fill="#e4dfd6"/>
+                <rect x="118" y="36" width="54" height="40" rx="10" fill="#2c3338"/>
+                <circle cx="145" cy="56" r="10" fill="#8fd4a8"/>
+                <rect x="214" y="30" width="90" height="58" rx="8" fill="#d9d4cc"/>
+                <path d="M82 60h36M172 56h42" stroke="#e2c56a" stroke-width="4"/>
+              </svg>
+            </li>
+            <li>
+              <div class="title-row">
+                <strong>2. Connect and install</strong>
+                <button class="help-btn" type="button" data-help="Desktop Chrome or Edge uses the serial picker. Android Chrome uses USB if the camera chip is supported. The camera is often named HUECAM. The installer saves the current camera software first and stops if that backup fails." aria-label="About connecting the camera">?</button>
+              </div>
+              <p class="note">Pick the camera port by name or USB id. It is often named HUECAM. Do not pick the arm.</p>
+              <div class="row">
+                <button id="camera-connect" class="primary" type="button" data-i18n="camera.connect">Connect camera</button>
+                <button id="camera-mock" type="button" data-i18n="camera.mock">Try mock camera</button>
+              </div>
+              <p id="camera-port-status" class="note">No camera connected.</p>
+              <p class="note">The installer saves the current camera software first. It stops if that backup fails.</p>
+              <div class="row">
+                <button id="camera-backup" type="button" data-i18n="camera.backup">Save backup</button>
+                <button id="install-bridge" class="primary" type="button" data-i18n="camera.install">Install camera bridge</button>
+                <button id="camera-check" type="button" data-i18n="camera.check">Check bridge version</button>
+                <button id="restore-bridge-advanced" type="button" data-i18n="camera.restore">Restore original camera software</button>
+              </div>
+              <p id="install-status" class="note">Backup has not been saved yet.</p>
+              <p id="camera-version" class="readout"></p>
+            </li>
+            <li>
+              <div class="title-row">
+                <strong>3. Put the camera back</strong>
+                <button class="help-btn" type="button" data-help="Power the arm with DC before attaching the camera. Amber eyes mean the bridge did not start. Over Bluetooth with no replies, watch the frame trace. Stop still turns the laser off on the arm." aria-label="About putting the camera back">?</button>
+              </div>
+              <p class="note">Unplug the camera. Power the arm with DC first, then attach the camera. Press the camera button at the stock screen. Amber eyes mean the start failed. Then connect Bluetooth on the phone and run camera-run. The camera finds the mat and workpiece, aligns the design, traces the frame, then burns.</p>
+              <svg class="wizard-art" viewBox="0 0 320 120" role="img" aria-label="Camera remounted on the arm after DC power">
+                <rect x="18" y="34" width="78" height="58" rx="16" fill="#f3f1ec"/>
+                <rect x="150" y="28" width="54" height="40" rx="10" fill="#2c3338"/>
+                <circle cx="177" cy="48" r="10" fill="#8fd4a8"/>
+                <rect x="230" y="40" width="70" height="44" rx="8" fill="#2f9a55"/>
+                <path d="M96 62h54" stroke="#e2c56a" stroke-width="4"/>
+              </svg>
+            </li>
+          </ol>
+          <button id="camera-zip" type="button">Download bridge files (.zip)</button>
+          <p id="camera-install-status" class="note"></p>
         </div>
         <div class="card hidden" id="setup-card" data-tools-page="setup">
           <div class="title-row">
@@ -433,10 +575,11 @@
             <input id="margin" type="range" value="3" min="0" max="20" step="0.5" />
           </label>
           <label>Triangle center
-            <select id="center-mode">
+            <select id="center-mode" class="visually-hidden" aria-hidden="true" tabindex="-1">
               <option value="centroid">Centroid</option>
               <option value="incenter">Incenter</option>
             </select>
+            <div class="seg" id="center-mode-seg" role="group" aria-label="Triangle center"></div>
           </label>
           <div class="row">
             <button id="accept-lineup" type="button">Accept lineup</button>
@@ -468,9 +611,8 @@
             <summary>Advanced camera</summary>
             <p class="note">The stock camera needs no install. Its own USB port can send a picture after the camera button starts the stock stream. The optional bridge can find the workpiece through the arm, and it is not required.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
-            <p class="note">Connect DC power to the arm before attaching the camera. The bridge needs both camera files. After every power-up, press the camera button. Amber eye LEDs mean the launcher failed.</p>
-            <button id="install-bridge" type="button">Install camera bridge</button>
-            <button id="restore-bridge-advanced" type="button">Restore stock camera software</button>
+            <p class="note">Connect DC power to the arm before attaching the camera. After every power-up, press the camera button. Amber eyes mean the start failed.</p>
+            <button id="camera-open-tools" type="button">Open camera installer</button>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open stock camera USB</button>
           </details>
@@ -478,27 +620,42 @@
 
         <div class="card hidden" id="materials-card" data-tools-page="materials">
           <h2>Material and focus</h2>
-          <p class="note">2.5 W laser, light surface engraving only. Clear acrylic will not engrave.</p>
-          <label>Preset <select id="preset"></select></label>
-          <p id="preset-note" class="note"></p>
-          <label class="slider">Power <output id="power-out">70%</output>
-            <input id="power" type="range" min="1" max="100" value="70" />
-          </label>
-          <label class="slider">Speed <output id="feed-out">1800 mm/min</output>
-            <input id="feed" type="range" min="60" max="6000" step="20" value="1800" />
-          </label>
+          <p class="note">2.5 W laser. Light marks only. Clear acrylic will not engrave.</p>
+          <select id="preset" class="visually-hidden" aria-hidden="true" tabindex="-1"></select>
+          <div id="material-cards" class="material-cards"></div>
+          <p id="preset-note" class="note visually-hidden"></p>
+          <div class="label-row">
+            <label class="slider">Power <output id="power-out">70%</output>
+              <input id="power" type="range" min="1" max="100" value="70" />
+            </label>
+            <button class="help-btn" type="button" data-help="Percent is laser power from 1 to 100. 70% is a typical wood mark. 20% is a light paper mark. 100% is full power on this 2.5 W module." aria-label="About laser power percent">?</button>
+          </div>
+          <div class="label-row">
+            <label class="slider">Speed <output id="feed-out">1800 mm/min</output>
+              <input id="feed" type="range" min="60" max="6000" step="20" value="1800" />
+            </label>
+            <button class="help-btn" type="button" data-help="Feed rate is how fast the head moves, in mm per minute. 1800 mm/min is a normal wood speed. 1200 mm/min is slower and darker. Dwell is how long the beam stays on one spot. A slower feed rate increases dwell." aria-label="About feed rate and dwell">?</button>
+          </div>
           <div class="grid2">
-            <label>Passes <input id="passes" type="number" min="1" max="8" value="1" /></label>
+            <label>Passes
+              <span class="stepper">
+                <button type="button" id="passes-minus" aria-label="Fewer passes">−</button>
+                <input id="passes" type="number" min="1" max="8" value="1" />
+                <button type="button" id="passes-plus" aria-label="More passes">+</button>
+              </span>
+              <button class="help-btn" type="button" data-help="Passes is how many times the same path is burned. 1 pass is a light mark. 2 passes makes it darker. Example: hardwood often needs 2 passes." aria-label="About passes">?</button>
+            </label>
             <label>Z step per pass <input id="z-step" type="number" min="0" max="2" step="0.05" value="0" /></label>
             <label>Line interval mm <input id="interval" type="number" min="0.05" max="1" step="0.01" value="0.15" /></label>
             <label>Thickness mm <input id="thickness" type="number" min="0" max="40" step="0.1" value="3" /></label>
             <label>Focus Z <input id="work-z" type="number" value="0" step="0.1" /></label>
             <label>Workpiece height <input id="work-height" type="number" min="0" max="80" step="0.1" value="3" /></label>
             <label>Height unit
-              <select id="height-unit">
+              <select id="height-unit" class="visually-hidden" aria-hidden="true" tabindex="-1">
                 <option value="mm" selected>mm</option>
                 <option value="in">inches</option>
               </select>
+              <div class="seg" id="height-unit-seg" role="group" aria-label="Height unit"></div>
             </label>
             <label>Laser focus distance mm <input id="focus-distance" type="number" step="0.1" value="0" /></label>
             <label>Save as <input id="preset-name" type="text" placeholder="My basswood" /></label>
@@ -511,20 +668,26 @@
             <button id="preset-delete" type="button">Delete my preset</button>
           </div>
           <details>
-            <summary>Advanced laser dialect</summary>
+            <summary>Advanced laser</summary>
             <label>Dialect
-              <select id="dialect">
-                <option value="huenit" selected>HUENIT laser</option>
+              <select id="dialect" class="visually-hidden" aria-hidden="true" tabindex="-1">
+                <option value="huenit" selected>Arm laser</option>
                 <option value="marlin">Marlin laser</option>
               </select>
+              <div class="seg" id="dialect-seg" role="group" aria-label="Laser dialect"></div>
             </label>
-            <label>S scale
-              <select id="scale">
-                <option value="s1000" selected>S 0–1000</option>
-                <option value="percent">Percent 0–100</option>
-                <option value="pwm255">PWM 0–255</option>
-              </select>
-            </label>
+            <div class="label-row">
+              <label>S scale
+                <select id="scale" class="visually-hidden" aria-hidden="true" tabindex="-1">
+                  <option value="s1000" selected>S 0–1000</option>
+                  <option value="percent">Percent 0–100</option>
+                  <option value="pwm255">PWM 0–255</option>
+                </select>
+                <div class="seg" id="scale-seg" role="group" aria-label="S scale"></div>
+              </label>
+              <button class="help-btn" type="button" data-help="S is the laser power value the arm receives. On the usual S 0–1000 scale, S400 is 40% and S700 is 70%. Percent 0–100 sends the percent itself. PWM 0–255 is an older scale where 255 is full power." aria-label="About S laser power">?</button>
+            </div>
+            <p class="note">S is the power number. Percent is the same power as 1–100. Feed rate is speed. Passes repeat the path. Dwell is time on one spot.</p>
           </details>
         </div>
 
@@ -544,7 +707,7 @@
             <button id="frame" type="button">Frame job</button>
           </div>
           <label class="check"><input id="frame-power" type="checkbox" /> Frame at minimal laser power</label>
-          <p id="envelope-status" class="note">Reachable sector follows the official HUENIT workspace check. Jobs outside it are blocked.</p>
+          <p id="envelope-status" class="note">Jobs outside the reachable sector are blocked.</p>
           <p id="time-estimate" class="note">Job time appears after the job is prepared.</p>
         </div>
 
@@ -593,7 +756,7 @@
           <p class="note">The screen stays awake during a job or calibration. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off. A browser cannot promise that command arrives if the page is closed or frozen. The arm has no laser timeout this app can rely on. Nothing restarts by itself.</p>
           <div id="camera-run-wrap" class="hidden">
             <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
-            <p id="camera-run-note" class="note">Camera-run needs the optional bridge. The stock camera path does not run the job on the camera.</p>
+            <p id="camera-run-note" class="note">Camera-run finds the mat and workpiece, traces the frame, then burns. If Bluetooth sends no replies, watch the frame trace. Stop still turns the laser off on the arm.</p>
           </div>
           <p id="run-meta" class="note">Confirm a placement first. The job appears here.</p>
           <p class="note">The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
@@ -651,18 +814,20 @@
           <p id="pose-kind" class="note">Position is confirmed when the arm replies.</p>
           <canvas id="reach-map" class="reach-map" width="320" height="280" aria-label="Reach map with the current position"></canvas>
           <label>Step mm
-            <select id="step">
+            <select id="step" class="visually-hidden" aria-hidden="true" tabindex="-1">
               <option>0.1</option>
               <option selected>1</option>
               <option>10</option>
               <option>50</option>
             </select>
+            <div class="seg" id="step-seg" role="group" aria-label="Jog step"></div>
           </label>
           <label>Jog feel
-            <select id="jog-feel">
+            <select id="jog-feel" class="visually-hidden" aria-hidden="true" tabindex="-1">
               <option value="smooth" selected>Smooth</option>
               <option value="normal">Normal</option>
             </select>
+            <div class="seg" id="jog-feel-seg" role="group" aria-label="Jog feel"></div>
           </label>
           <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p>
           <div class="jog jog-pad">
@@ -710,6 +875,7 @@
         <div class="card">
           <h2>Diagnostics</h2>
           <p class="note">Test the link, run hardware checks, and copy the Bluetooth log. These tools do not move the arm unless a check says so.</p>
+          <button id="camera-open-diag" type="button">Camera installer</button>
           <button id="test-connection-diag" class="primary" type="button">Test connection</button>
           <p id="diag-test-status" class="note"></p>
         </div>
@@ -723,6 +889,15 @@
           </div>
           <p id="driver-verdict" class="note">M122 and M914 have not been checked. These ask whether the FYSETC E4 TMC2209 StallGuard is exposed.</p>
           <pre id="check-out" class="code"></pre>
+        </div>
+        <div class="card" id="ble-perm-card">
+          <div class="title-row">
+            <h2>Bluetooth permissions</h2>
+            <button class="help-btn" type="button" data-help="This check does not open the chooser and does not move the arm. It shows whether Bluetooth is available, whether Chrome can list previously allowed devices, and which arm this page remembers." aria-label="About Bluetooth permissions">?</button>
+          </div>
+          <p class="note">Use this when reconnecting shows a permission error. Allow Bluetooth is the tap that opens Chrome’s chooser.</p>
+          <button id="ble-perm-check" class="primary" type="button">Check Bluetooth permissions</button>
+          <pre id="ble-perm-out" class="code">Bluetooth permissions have not been checked yet.</pre>
         </div>
         <div class="card" id="ble-diag-card">
           <div class="title-row">
@@ -769,6 +944,15 @@
         <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
+          <button id="show-tutorial" type="button" data-i18n="help.tutorial">Show tutorial</button>
+          <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
+          <label>Language
+            <div class="seg" id="lang-seg" role="group" aria-label="Language">
+              <button type="button" data-lang="en" class="active">English</button>
+              <button type="button" data-lang="fr">Français</button>
+              <button type="button" data-lang="de">Deutsch</button>
+            </div>
+          </label>
           <p class="note">The page turns yellow while setting up, green when the arm is ready, and red after a stop or error. Laser warnings stay red.</p>
           <h2>Work area</h2>
           <p class="note">The preview draws the reachable sector in front of the arm, not a full circle. Jobs that leave that sector are blocked.</p>
@@ -777,6 +961,19 @@
             <p class="note">The official workspace check leaves a rear dead wedge of about 23°. Inner and outer radius depend on height. At the mat, the arm reaches about 123–377 mm in front of the base.</p>
           </details>
         </div>
+        <div class="card" id="about-card">
+          <h2 data-i18n="help.about">About & credits</h2>
+          <p class="note" data-i18n="about.disclaimer">robotdriver is unofficial. It is not affiliated with HUENIT.</p>
+          <p class="warn" data-i18n="about.safety">Class 4 laser. Wear goggles. Keep the beam path clear.</p>
+          <p class="note">The green mat can release chlorine if the laser marks it. Stop turns the laser off. A closed page cannot promise that command arrives.</p>
+          <ul class="credit-list">
+            <li><a href="https://github.com/ledicarus/huenit-control-center" rel="noreferrer">ledicarus/huenit-control-center</a> — MIT. Camera bridge notes.</li>
+            <li>jpwilhelms camera dump notes — protocol facts only. The dump is not bundled. The public arm repo has no license and includes manufacturer robot.py, which is not in this app.</li>
+            <li><a href="https://github.com/elandivar/huenit_community_sdk" rel="noreferrer">elandivar/huenit_community_sdk</a> — unofficial notes. No license published. No SDK files are bundled.</li>
+            <li>Inter and Liberation fonts — SIL Open Font License. three.js MIT. jsQR Apache-2.0. QRCode MIT.</li>
+          </ul>
+          <p class="note">No official APK or decompiled app code is in this app. Protocol facts stay in the project docs.</p>
+        </div>
       </section>
 
       <section id="tab-checks" class="tab hidden"></section>
@@ -784,11 +981,11 @@
     </main>
 
     <nav class="flow" aria-label="Main">
-      <button type="button" data-root="home" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg>Home</button>
-      <button type="button" data-root="jog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M12 4l-2.5 2.5M12 4l2.5 2.5M12 20l-2.5-2.5M12 20l2.5-2.5M4 12l2.5-2.5M4 12l2.5 2.5M20 12l-2.5-2.5M20 12l-2.5 2.5"/></svg>Jog</button>
-      <button type="button" data-root="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5a3.5 3.5 0 0 0-4.7 4.7L5 16v3h3l4.8-4.8a3.5 3.5 0 0 0 4.7-4.7L15 12l-3-3z"/></svg>Tools</button>
-      <button type="button" data-root="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l2-6 3 10 2-4h6"/></svg>Diagnostics</button>
-      <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg>Help</button>
+      <button type="button" data-root="home" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button type="button" data-root="jog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M12 4l-2.5 2.5M12 4l2.5 2.5M12 20l-2.5-2.5M12 20l2.5-2.5M4 12l2.5-2.5M4 12l2.5 2.5M20 12l-2.5-2.5M20 12l-2.5 2.5"/></svg><span data-i18n="nav.jog">Jog</span></button>
+      <button type="button" data-root="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5a3.5 3.5 0 0 0-4.7 4.7L5 16v3h3l4.8-4.8a3.5 3.5 0 0 0 4.7-4.7L15 12l-3-3z"/></svg><span data-i18n="nav.tools">Tools</span></button>
+      <button type="button" data-root="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l2-6 3 10 2-4h6"/></svg><span data-i18n="nav.diagnostics">Diagnostics</span></button>
+      <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg><span data-i18n="nav.help">Help</span></button>
     </nav>
 
     <button id="estop" class="estop hidden" type="button">Stop</button>
@@ -864,6 +1061,32 @@
         <button id="interrupt-resume" type="button">Resume from safe point</button>
       </div>
       <button id="interrupt-close" type="button">Not now</button>
+    </div>
+
+    <div id="picker-sheet" class="picker-sheet hidden" role="dialog" aria-modal="true" aria-label="Choose">
+      <div id="picker-list" class="picker-list"></div>
+      <button id="picker-close" type="button">Done</button>
+    </div>
+
+    <div id="tour" class="tour hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      <div id="tour-dim" class="tour-dim"></div>
+      <div id="tour-spot" class="tour-spot" aria-hidden="true"></div>
+      <div id="tour-card" class="tour-card">
+        <p id="tour-kicker" class="note"></p>
+        <h2 id="tour-title"></h2>
+        <p id="tour-body"></p>
+        <div id="tour-dots" class="tour-dots" aria-hidden="true"></div>
+        <div class="row">
+          <button id="tour-back" type="button" data-i18n="tour.back">Back</button>
+          <button id="tour-skip" type="button" data-i18n="tour.skip">Skip</button>
+          <button id="tour-next" class="primary" type="button" data-i18n="tour.next">Next</button>
+        </div>
+      </div>
+    </div>
+    <div id="tip-card" class="tip-card hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
+      <h2 id="tip-title"></h2>
+      <p id="tip-body"></p>
+      <button id="tip-close" class="primary" type="button">Got it</button>
     </div>
 
     <div id="help-sheet" class="help-sheet hidden" role="dialog" aria-modal="true" aria-label="Help">

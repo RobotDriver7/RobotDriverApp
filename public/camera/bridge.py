@@ -1,4 +1,5 @@
-# Huenit camera <-> PC bridge v2 (runs ON the camera; started by main.py when the camera's button is held at the stock screen).
+# Huenit camera <-> PC bridge v3 (runs ON the camera; started by main.py when the camera's button is held at the stock screen).
+# Derived from ledicarus/huenit-control-center camera-bridge notes. MIT License, Copyright (c) 2026 Huenit Control Center contributors. See LICENSE-MIT.txt.
 #
 # Proven on hardware (2026-12-20): UART1 pins 6(TX)/7(RX) at 115200 reach the arm's Marlin.
 #   camera -> PC :  "M118 P0 <text>"   (Marlin prints <text> on the arm's USB port, so the PC app sees it)
