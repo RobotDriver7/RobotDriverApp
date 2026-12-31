@@ -325,6 +325,14 @@ import {
 } from "./lib/saved-work";
 import { teachSweepPoses } from "./lib/teach-sweep";
 import { encodeJpeg } from "./lib/jpeg-encode";
+import {
+  coinDiameterMm,
+  coinPixelToArm,
+  ellipseOutline,
+  measureWithCoins,
+  renderCoinScene,
+  type CoinMeasurement,
+} from "./lib/coin-size";
 
 installNativeLink();
 
@@ -517,6 +525,9 @@ let liveBusy = false;
 let liveTimer = 0;
 let liveWristDeg = 0;
 let liveBitmap: ImageBitmap | null = null;
+let coinSceneActive = false;
+let coinMeasurement: CoinMeasurement | null = null;
+let coinFrameImage: RgbaImage | null = null;
 let liveDrag: { mode: "move" | "scale" | "rotate"; startArm: Point2; place: JobPlacement } | null = null;
 let usbInfoText = "USB info has not been read yet.";
 let teachClass = "workpiece";
@@ -3396,6 +3407,7 @@ const TOOL_LABELS: Record<string, string> = {
   stop: "Corner stop",
   setup: "Move setup",
   teach: "Teach",
+  coin: "Size with a coin",
 };
 
 function rootForTab(name: string): typeof navRoot {
@@ -4142,7 +4154,7 @@ async function showMockLiveFrame(): Promise<void> {
     $("live-status").textContent = "The mock camera has no picture.";
     return;
   }
-  const photo = renderPhotoMat();
+  const photo = coinSceneActive ? currentCoinScene() : renderPhotoMat();
   const canvas = document.createElement("canvas");
   canvas.width = photo.width;
   canvas.height = photo.height;
@@ -5648,6 +5660,13 @@ function toolTourSteps(id: string): Array<{ id: string; target: string; title: s
       { id: "live-3", target: "#live-move, #live-camera-panel", title: "Move to the camera view", body: "Move arm to camera view uses the saved capture pose. Freeze holds the last frame.", prepare: open },
     ];
   }
+  if (id === "coin") {
+    return [
+      { id: "coin-1", target: "#coin-kind, #coin-card", title: "Pick the coin", body: "Place a known coin near the workpiece. A quarter is 24.26 mm. This uses the HUENIT camera, not the phone camera.", prepare: open },
+      { id: "coin-2", target: "#coin-detect, #coin-card", title: "Detect the coin", body: "One coin plus the arm pose gives scale. Two coins at a known spacing give position and rotation.", prepare: open },
+      { id: "coin-3", target: "#coin-fallback, #coin-card", title: "No camera", body: "If the camera is unplugged, Quick re-locate jogs the pointer to two touch points.", prepare: open },
+    ];
+  }
   if (id === "report") {
     return [
       { id: "report-1", target: "#usb-info-refresh, #tab-diagnostics", title: "Read the camera USB details", body: "Refresh lists the HUENIT camera chip, serial, and whether live view is available.", prepare: open },
@@ -5666,6 +5685,7 @@ function cardTarget(id: string): string {
   if (id === "materials") return "#material-cards, #materials-card";
   if (id === "camera") return "#camera-connect, #camera-card";
   if (id === "live") return "#live-start, #live-camera-panel";
+  if (id === "coin") return "#coin-detect, #coin-card";
   if (id === "report") return "#cam-report-share, #tab-diagnostics";
   if (id === "setup") return "#setup-card";
   if (id === "photo") return "#photo-gallery, #design-card";
@@ -5711,6 +5731,9 @@ function openTool(id: string, tour = true): void {
   } else if (id === "report" || id === "diagnostics") {
     showRoot("diagnostics");
     if (id === "report") document.getElementById("cam-report-share")?.scrollIntoView({ block: "center" });
+  } else if (id === "coin") {
+    coinSceneActive = true;
+    showToolsPage("coin");
   } else if (id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
     showToolsPage(id);
   }
@@ -5766,7 +5789,7 @@ async function resizeJpeg(jpeg: ArrayBuffer, width: number, height: number): Pro
 
 async function currentHuenitJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: TeachSample["source"] }> {
   if (lastLink === "mock") {
-    const photo = renderPhotoMat();
+    const photo = coinSceneActive ? currentCoinScene() : renderPhotoMat();
     return { bytes: encodeJpeg(photo, 78), width: photo.width, height: photo.height, source: "mock" };
   }
   const frame = cameraLink?.latestFrame();
@@ -6086,6 +6109,165 @@ $("teach-model-import")?.addEventListener("change", (event) => {
   if (!file) return;
   void importTeachModel(file, "teach-status").catch((error: unknown) => {
     $("teach-status").textContent = error instanceof Error ? error.message : "Model import failed.";
+  });
+});
+
+function currentCoinScene(): RgbaImage {
+  const kind = $<HTMLSelectElement>("coin-kind").value;
+  const diameter = coinDiameterMm(kind, Number($<HTMLInputElement>("coin-custom").value));
+  const spacing = Number($<HTMLInputElement>("coin-spacing").value);
+  return renderCoinScene({
+    diameterMm: diameter,
+    coins: spacing > 5 ? 2 : 1,
+    spacingMm: spacing > 5 ? spacing : 48,
+    mmPerPx: 0.28,
+  });
+}
+
+async function rgbaFromJpegBytes(bytes: Uint8Array): Promise<RgbaImage> {
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not read the HUENIT camera frame.");
+  ctx.drawImage(bitmap, 0, 0);
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return { width: image.width, height: image.height, data: image.data };
+}
+
+function drawCoinCanvas(image: RgbaImage, measurement: CoinMeasurement | null): void {
+  const canvas = $<HTMLCanvasElement>("coin-canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const pixels = ctx.createImageData(image.width, image.height);
+  pixels.data.set(image.data);
+  ctx.putImageData(pixels, 0, 0);
+  if (!measurement) return;
+  ctx.lineWidth = 3;
+  for (const coin of measurement.coins) {
+    const outline = ellipseOutline(coin.ellipse);
+    ctx.strokeStyle = "#e2c56a";
+    ctx.beginPath();
+    ctx.moveTo(outline[0]!.x, outline[0]!.y);
+    for (const point of outline.slice(1)) ctx.lineTo(point.x, point.y);
+    ctx.closePath();
+    ctx.stroke();
+  }
+  if (measurement.workpiece) {
+    ctx.strokeStyle = "#7dd3fc";
+    ctx.beginPath();
+    const outline = measurement.workpiece.outlinePx;
+    ctx.moveTo(outline[0]!.x, outline[0]!.y);
+    for (const point of outline.slice(1)) ctx.lineTo(point.x, point.y);
+    ctx.closePath();
+    ctx.stroke();
+  }
+}
+
+async function readCoinFrame(): Promise<RgbaImage> {
+  coinSceneActive = true;
+  if (lastLink === "mock") return currentCoinScene();
+  const frame = cameraLink?.latestFrame();
+  if (frame) return rgbaFromJpegBytes(frame);
+  if (bridgeEnabled() && session.isOpen) return rgbaFromJpegBytes(await snapArmCamera());
+  throw new Error("Plug the HUENIT camera into USB-C, or use Quick re-locate. Coin sizing does not use the phone camera.");
+}
+
+$("coin-detect")?.addEventListener("click", () => {
+  void (async () => {
+    $("coin-status").textContent = "Looking for coins on the HUENIT camera…";
+    const image = await readCoinFrame();
+    const diameter = coinDiameterMm($<HTMLSelectElement>("coin-kind").value, Number($<HTMLInputElement>("coin-custom").value));
+    const spacing = Number($<HTMLInputElement>("coin-spacing").value);
+    const measured = measureWithCoins(image, diameter, spacing > 5 ? spacing : undefined);
+    coinFrameImage = image;
+    coinMeasurement = measured;
+    drawCoinCanvas(image, measured);
+    $("coin-status").textContent = measured
+      ? measured.message
+      : "No coin found. Place a known coin near the workpiece and try again.";
+  })().catch((error: unknown) => {
+    $("coin-status").textContent = error instanceof Error ? error.message : "Coin detection failed.";
+  });
+});
+
+$("coin-apply")?.addEventListener("click", () => {
+  if (!coinMeasurement?.workpiece || !coinFrameImage) {
+    $("coin-status").textContent = "Detect the coin before measuring the workpiece.";
+    return;
+  }
+  const piece = coinMeasurement.workpiece;
+  const arm = coinPixelToArm(piece.centerPx, coinFrameImage, currentPose, coinMeasurement.scale, coinMeasurement.baselineDeg);
+  const design = designLines ? designSize() : null;
+  const fit = design
+    ? Math.min(1, (piece.widthMm * 0.82) / Math.max(1, design.width), (piece.heightMm * 0.82) / Math.max(1, design.height))
+    : 1;
+  writePlacement({
+    centerX: arm.x,
+    centerY: arm.y,
+    widthMm: design ? design.width * fit : piece.widthMm * 0.82,
+    heightMm: design ? design.height * fit : piece.heightMm * 0.82,
+    rotationDeg: piece.angleDeg + (coinMeasurement.baselineDeg ?? 0),
+  });
+  $("coin-status").textContent = `${coinMeasurement.message} Design placed on the measured workpiece.`;
+});
+
+$("coin-fallback")?.addEventListener("click", () => {
+  if (!session.isOpen) {
+    $("coin-status").textContent = "Connect the arm before Quick re-locate.";
+    return;
+  }
+  startQuickRelocate();
+  $("coin-status").textContent = "Quick re-locate: jog the pointer to two touch points, then save each one.";
+});
+
+$("teach-coin-examples")?.addEventListener("click", () => {
+  void (async () => {
+    const specs = [
+      { id: "usd-quarter", coins: 1 as const, tilt: 0 },
+      { id: "usd-penny", coins: 1 as const, tilt: 18 },
+      { id: "eur-2", coins: 2 as const, tilt: 8 },
+      { id: "cad-1", coins: 1 as const, tilt: 12 },
+    ];
+    $("teach-status").textContent = "Drawing coin starter frames…";
+    let saved = 0;
+    for (const spec of specs) {
+      const diameter = coinDiameterMm(spec.id, 25);
+      const image = renderCoinScene({ diameterMm: diameter, coins: spec.coins, tiltDeg: spec.tilt, spacingMm: 48 });
+      const found = measureWithCoins(image, diameter);
+      const boxes = (found?.coins ?? []).map((coin) => ({
+        className: "coin",
+        x: coin.ellipse.cx - coin.ellipse.majorPx / 2,
+        y: coin.ellipse.cy - coin.ellipse.minorPx / 2,
+        w: coin.ellipse.majorPx,
+        h: coin.ellipse.minorPx,
+      }));
+      if (!boxes.length) continue;
+      const jpeg = encodeJpeg(image, 78);
+      const copy = new Uint8Array(jpeg.byteLength);
+      copy.set(jpeg);
+      await saveTeachSample({
+        id: `coin-${spec.id}-${Date.now()}-${saved}`,
+        createdAt: Date.now(),
+        width: image.width,
+        height: image.height,
+        jpeg: copy.buffer,
+        boxes,
+        pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
+        wristDeg: 0,
+        lighting: "starter",
+        source: "mock",
+      });
+      saved += 1;
+    }
+    await refreshTeachBrowser();
+    $("teach-status").textContent = `Loaded ${saved} coin starter frames. Capture real HUENIT frames before training for the arm.`;
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not load coin examples.";
   });
 });
 $("teach-suggest")?.addEventListener("click", () => {

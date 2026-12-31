@@ -17,6 +17,7 @@ function icon(name: string): string {
     return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="6" height="28" rx="2" fill="#8fd4a8"/><rect class="focus-burn" x="17" y="10" width="6" height="28" rx="2" fill="#e2c56a"/><rect x="26" y="10" width="6" height="28" rx="2" fill="#e7a39c"/><rect x="35" y="10" width="6" height="28" rx="2" fill="#f4f1ea"/></svg>`;
   }
   if (name === "live") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="6" ${stroke}/><circle cx="24" cy="24" r="6" ${stroke}/></svg>`;
+  if (name === "coin") return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="20" cy="26" r="11" ${stroke}/><circle cx="31" cy="20" r="9" ${stroke}/></svg>`;
   if (name === "teach") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="12" width="28" height="22" rx="4" ${stroke}/><path ${stroke} d="M16 28l6-8 5 5 5-7"/></svg>`;
   if (name === "photo") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="5" ${stroke}/><circle cx="18" cy="21" r="3" fill="#e2c56a"/><path ${stroke} d="M12 32l8-8 6 6 4-4 6 6"/></svg>`;
   if (name === "text") return `<svg viewBox="0 0 48 48" aria-hidden="true"><path ${stroke} d="M12 34V14h10M12 24h8M28 34V18h8"/></svg>`;

@@ -313,7 +313,7 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .teach-browser { display: grid; gap: 8px; }
 .teach-browser button { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: center; min-height: 44px; text-align: left; }
 .teach-browser img { width: 72px; height: 54px; object-fit: cover; border-radius: 10px; }
-#teach-canvas { width: 100%; height: auto; border-radius: 16px; background: #0c0e12; touch-action: none; }
+#teach-canvas, #coin-canvas { width: 100%; height: auto; border-radius: 16px; background: #0c0e12; touch-action: none; }
 .flake-draw { stroke-dasharray: 80; stroke-dashoffset: 80; animation: flake-draw 2.4s ease infinite; }
 .focus-burn { animation: focus-burn 2.2s ease infinite; }
 @keyframes flake-draw { 50% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; opacity: 0.35; } }

@@ -23,6 +23,7 @@ export const TOOL_CARDS: ToolCard[] = [
   { id: "focus", section: "Dial in", title: "Focus test strip", blurb: "Burn a strip and pick the sharpest height.", chip: "Careful · 8 min", icon: "focus" },
   { id: "materials", section: "Dial in", title: "Material library", blurb: "Start from a saved power and speed.", chip: "Easy · 2 min", icon: "materials" },
   { id: "live", section: "Camera", title: "Live view", blurb: "Watch the HUENIT camera and place the design on it.", chip: "Easy · 3 min", icon: "live" },
+  { id: "coin", section: "Camera", title: "Size with a coin", blurb: "Measure the workpiece from a known coin when there is no mat.", chip: "Easy · 4 min", icon: "coin" },
   { id: "teach", section: "Camera", title: "Teach (AI)", blurb: "Capture labeled camera frames and train a small model.", chip: "New · 10 min", icon: "teach" },
   { id: "camera", section: "Camera", title: "Camera installer", blurb: "Back up the camera, then install the bridge.", chip: "Careful · 6 min", icon: "installer" },
   { id: "report", section: "Camera", title: "Camera report", blurb: "Share USB details, boot text, and test frames.", chip: "Easy · 4 min", icon: "report" },
@@ -45,6 +46,7 @@ export const GUIDED_PROJECTS: GuidedProject[] = [
   { id: "ai-setup", title: "Set up the AI camera", blurb: "Check the HUENIT camera on USB-C, then open live view.", tools: ["report", "camera", "live"] },
   { id: "ai-place", title: "Place with live view", blurb: "Watch the HUENIT camera and drag the design onto the workpiece.", tools: ["live", "placement"] },
   { id: "ai-teach", title: "Teach the camera your workpiece", blurb: "Capture HUENIT frames, label the workpiece, then train on this phone.", tools: ["teach", "live"] },
+  { id: "coin-size", title: "Size it with a coin", blurb: "Place a known coin by the workpiece, measure it, then place the design.", tools: ["coin", "live", "placement"] },
 ];
 
 const RECENT_KEY = "robotdriver-tools-recent";

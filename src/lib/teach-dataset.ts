@@ -1,6 +1,6 @@
 import { zipRead, zipStore } from "./zip-store";
 
-export const TEACH_CLASSES = ["workpiece", "mat corner", "burned mark", "custom"] as const;
+export const TEACH_CLASSES = ["workpiece", "mat corner", "burned mark", "coin", "custom"] as const;
 export type TeachClass = (typeof TEACH_CLASSES)[number] | string;
 
 export interface TeachBox {

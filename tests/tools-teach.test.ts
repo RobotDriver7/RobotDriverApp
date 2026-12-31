@@ -50,6 +50,7 @@ describe("tools home and teach", () => {
       "Set up the AI camera",
       "Place with live view",
       "Teach the camera your workpiece",
+      "Size it with a coin",
     ]);
   });
 
