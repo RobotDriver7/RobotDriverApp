@@ -326,6 +326,7 @@ import {
   type CameraReportData,
 } from "./lib/camera-report";
 import { renderToolsHome } from "./lib/tools-ui";
+import { mountSimTools, openSimBurn, syncSimTools } from "./lib/sim-tools-ui";
 import {
   GUIDED_PROJECTS,
   markToolTourSeen,
@@ -3701,6 +3702,8 @@ const TOOL_LABELS: Record<string, string> = {
   setup: "Move setup",
   teach: "Teach",
   coin: "Size with a coin",
+  "sim-burn": "Sim Burn",
+  make3d: "Make 3D",
 };
 
 function rootForTab(name: string): typeof navRoot {
@@ -3779,6 +3782,7 @@ function showToolsPage(page: string): void {
   if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
   tutorial?.dismissTip();
   if (!page) renderToolsHome();
+  syncSimTools(page);
 }
 
 function showRoot(root: typeof navRoot): void {
@@ -3842,6 +3846,7 @@ function showTab(name: string, flow = ""): void {
     scene?.render();
   }
   if (name === "jobs") void renderJobs();
+  if (name !== "tools") syncSimTools("");
   if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
   if (name === "arm") renderPose();
   if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
@@ -6476,12 +6481,26 @@ function openTool(id: string, tour = true): void {
     showTab("run", "burn");
   } else if (id === "assistant") {
     openSetupAssistant();
-  } else if (id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
+  } else if (id === "sim-burn" || id === "make3d" || id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
     showToolsPage(id);
   }
   if (tour) maybeToolTour(id);
 }
 
+mountSimTools({
+  design: () => ({
+    commands,
+    layoutDoc,
+    designImage,
+    designLines,
+    gcodePreview,
+    power: num("power") || 70,
+    speed: num("feed") || 1800,
+    scale: currentScale(),
+    start: currentPose,
+  }),
+  burnForReal: () => showTab("run", "burn"),
+});
 renderToolsHome();
 $("tools-index").addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-open], [data-project]");
@@ -9787,6 +9806,8 @@ function mockTutorialSteps(): ConstructorParameters<typeof Tutorial>[0] {
     { id: "mock-design", target: "#design-card", title: "Choose a design", body: "**Pick Hello, a shape, or a photo.** This is what you will place.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
     { id: "mock-camera", target: "#place-controls, #preview-card", title: "Place it on the mat", body: "**Drag with one finger.** Pinch to turn and resize. *The phone camera is not used.*", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
     { id: "mock-burn", target: "#burn-sim, #run", title: "Watch the burn", body: "**The arm picture follows the job.** Mock simulates the move.", prepare: () => showTab("run", "burn") },
+    { id: "mock-sim", target: "#sim-burn-stage", title: "Try Sim Burn", body: "**Watch the design burn on this phone.** Change power and speed to see a darker or lighter mark. *No laser and no arm.*", prepare: () => { openTool("sim-burn", false); openSimBurn(true); } },
+    { id: "mock-make3d", target: "#make3d-stage", title: "Make 3D", body: "**Turn the same design into a printable STL.** Raised, engraved, lithophane, cookie cutter, stamp, or keychain.", prepare: () => { openTool("make3d", false); } },
   ];
 }
 

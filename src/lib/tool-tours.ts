@@ -99,6 +99,16 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "assistant-1", page: "assistant", target: "#plug-title", title: "Setup starts when you plug in", body: "**Plug in the camera or the arm.** The assistant shows each step." },
     { id: "assistant-2", page: "assistant", target: "#plug-steps", title: "Watch the checks", body: "**A checkmark means that step finished.** Camera writing waits for Install update. The arm moves only after Confirm Z self-test." },
   ],
+  "sim-burn": [
+    { id: "sim-burn-1", page: "sim-burn", target: "#sim-burn-stage", title: "Watch the practice burn", body: "**Your design burns into the block.** *This stays on the phone. No laser and no arm.*" },
+    { id: "sim-burn-2", page: "sim-burn", target: "#sim-burn-power", title: "Learn power and speed", body: "**Raise power or slow the speed.** The mark gets darker and deeper." },
+    { id: "sim-burn-3", page: "sim-burn", target: "#sim-burn-play", title: "Play the burn", body: "**Play, pause, or change the play speed.** Drag the block to look around." },
+  ],
+  make3d: [
+    { id: "make3d-1", page: "make3d", target: "#make3d-modes", title: "Pick a print", body: "**Choose raised, engraved, lithophane, cookie cutter, stamp, or keychain.**" },
+    { id: "make3d-2", page: "make3d", target: "#make3d-stage", title: "Check the preview", body: "**Drag to turn the model.** Size, thickness, relief, and border are in millimeters." },
+    { id: "make3d-3", page: "make3d", target: "#make3d-export", title: "Share the STL", body: "**Share or download the STL.** It is ready for a slicer." },
+  ],
   stop: [
     { id: "stop-1", page: "stop", target: "#corner-stop-svg", title: "Download the corner stop", body: "**Download SVG or STL.** Print the L at 100% scale." },
     { id: "stop-2", page: "stop", target: "#stop-card", title: "Set it on the grid", body: "**Set the inner corner** on the grid point. The default is (1, 1)." },

@@ -15,6 +15,8 @@ export interface GuidedProject {
 }
 
 export const TOOL_CARDS: ToolCard[] = [
+  { id: "sim-burn", section: "Create", title: "Sim Burn", blurb: "Watch your design burn into wood, stone, leather, or paper.", chip: "New · 3 min", icon: "sim-burn" },
+  { id: "make3d", section: "Create", title: "Make 3D", blurb: "Turn the design into a printable STL.", chip: "New · 3 min", icon: "make3d" },
   { id: "design", section: "Create", title: "Design editor", blurb: "Arrange drawings, text, and shapes on one canvas.", chip: "Easy · 3 min", icon: "design" },
   { id: "photo", section: "Create", title: "Photo to laser", blurb: "Turn a photo into a burn with tone and trace.", chip: "Easy · 4 min", icon: "photo" },
   { id: "text", section: "Create", title: "Text", blurb: "Outline or filled letters, including arc text.", chip: "Easy · 2 min", icon: "text" },
@@ -49,6 +51,7 @@ export const GUIDED_PROJECTS: GuidedProject[] = [
   { id: "ai-teach", title: "Teach the camera your workpiece", blurb: "Capture HUENIT frames, label the workpiece, then train on this phone.", tools: ["teach", "live"] },
   { id: "coin-size", title: "Size it with a coin", blurb: "Place a known coin by the workpiece, measure it, then place the design.", tools: ["coin", "live", "placement"] },
   { id: "plug-and-go", title: "Plug and go", blurb: "Plug in the camera or the arm. The assistant sets it up and stops before any camera write until you tap Install update.", tools: ["assistant"] },
+  { id: "practice-burn", title: "Practice a burn", blurb: "Watch Sim Burn on this phone, then make a printable STL.", tools: ["sim-burn", "make3d"] },
 ];
 
 const RECENT_KEY = "robotdriver-tools-recent";
@@ -86,7 +89,7 @@ export function readTriedTools(storage: Pick<Storage, "getItem"> = localStorage)
 }
 
 /** Suggest a tool the person has not opened yet. */
-export function nextToolSuggestion(tried: readonly string[], featured = ["snowflake", "focus", "photo", "live", "teach", "materials"]): ToolCard {
+export function nextToolSuggestion(tried: readonly string[], featured = ["sim-burn", "make3d", "snowflake", "focus", "photo", "live", "teach", "materials"]): ToolCard {
   const id = featured.find((item) => !tried.includes(item)) ?? featured[tried.length % featured.length]!;
   return toolById(id) ?? TOOL_CARDS[0]!;
 }

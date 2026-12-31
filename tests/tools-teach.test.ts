@@ -52,6 +52,7 @@ describe("tools home and teach", () => {
       "Teach the camera your workpiece",
       "Size it with a coin",
       "Plug and go",
+      "Practice a burn",
     ]);
   });
 
@@ -61,11 +62,11 @@ describe("tools home and teach", () => {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => { store.set(key, value); },
     };
-    expect(nextToolSuggestion([]).id).toBe("snowflake");
+    expect(nextToolSuggestion([]).id).toBe("sim-burn");
     rememberTool("snowflake", storage);
     rememberTool("focus", storage);
     expect(readRecentTools(storage)[0]).toBe("focus");
-    expect(nextToolSuggestion(["snowflake", "focus"]).id).toBe("photo");
+    expect(nextToolSuggestion(["sim-burn", "make3d", "snowflake", "focus"]).id).toBe("photo");
   });
 
   it("exports and reimports a Teach dataset zip without a community share", async () => {

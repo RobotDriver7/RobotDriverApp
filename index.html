@@ -1190,6 +1190,81 @@
           </div>
           <button id="grid-generate" type="button">Generate test grid</button>
         </div>
+
+        <div class="card hidden" id="sim-burn-card" data-tools-page="sim-burn">
+          <div class="title-row">
+            <h2>Sim Burn</h2>
+            <button class="help-btn" type="button" data-tool-tour="sim-burn" aria-label="Replay the Sim Burn tutorial">?</button>
+          </div>
+          <div class="guide">
+            <p class="guide-lead"><strong>Watch your design burn on this phone.</strong> <em>No arm and no laser. Higher power and slower speed burn darker and deeper.</em></p>
+          </div>
+          <div class="seg sim-materials" id="sim-burn-materials" role="group" aria-label="Material"></div>
+          <canvas id="sim-burn-stage" class="sim-burn-stage" aria-label="Simulated burn"></canvas>
+          <div class="sim-burn-finish hidden" id="sim-burn-finish">
+            <strong>Perfect!</strong>
+            <p class="note">The practice burn is finished.</p>
+            <div class="row">
+              <button id="sim-burn-share" class="primary" type="button">Share image</button>
+              <button id="sim-burn-again" type="button">Redo</button>
+              <button id="sim-burn-real" type="button">Burn it for real</button>
+            </div>
+          </div>
+          <div class="sim-burn-progress-row">
+            <progress id="sim-burn-progress" max="1" value="0"></progress>
+            <output id="sim-burn-progress-label">0%</output>
+          </div>
+          <div class="row">
+            <button id="sim-burn-play" class="primary" type="button">Play</button>
+            <button id="sim-burn-pause" type="button">Pause</button>
+            <button id="sim-burn-redo" type="button">Redo</button>
+          </div>
+          <label class="slider">Play speed <output id="sim-burn-speed-out">2.0×</output>
+            <input id="sim-burn-speed" type="range" min="0.5" max="8" step="0.5" value="2" />
+          </label>
+          <label class="slider">Power <output id="sim-burn-power-out">70%</output>
+            <input id="sim-burn-power" type="range" min="1" max="100" value="70" />
+          </label>
+          <label class="slider">Speed <output id="sim-burn-feed-out">1800 mm/min</output>
+            <input id="sim-burn-feed" type="range" min="60" max="6000" step="20" value="1800" />
+          </label>
+          <label class="check"><input id="sim-burn-follow" type="checkbox" checked /> Follow the job power and speed</label>
+          <label class="check"><input id="sim-burn-sound" type="checkbox" /> Soft laser sound</label>
+          <p id="sim-burn-source" class="note">Sample design. Choose a drawing to burn your own.</p>
+        </div>
+
+        <div class="card hidden" id="make3d-card" data-tools-page="make3d">
+          <div class="title-row">
+            <h2>Make 3D</h2>
+            <button class="help-btn" type="button" data-tool-tour="make3d" aria-label="Replay the Make 3D tutorial">?</button>
+          </div>
+          <div class="guide">
+            <p class="guide-lead"><strong>Turn this design into a printable STL.</strong> <em>Raised, engraved, lithophane, cookie cutter, stamp, or keychain. Lithophane looks best with a photo.</em></p>
+          </div>
+          <div class="seg sim-materials" id="make3d-modes" role="group" aria-label="Make 3D mode">
+            <button type="button" data-make-mode="raised" class="active">Raised</button>
+            <button type="button" data-make-mode="engraved">Engraved</button>
+            <button type="button" data-make-mode="lithophane">Lithophane</button>
+            <button type="button" data-make-mode="cutter">Cookie cutter</button>
+            <button type="button" data-make-mode="stamp">Stamp</button>
+            <button type="button" data-make-mode="keychain">Keychain</button>
+          </div>
+          <canvas id="make3d-stage" class="sim-burn-stage" aria-label="3D preview"></canvas>
+          <label class="slider">Size <output id="make3d-size-out">60 mm</output>
+            <input id="make3d-size" type="range" min="30" max="140" step="1" value="60" />
+          </label>
+          <label class="slider">Base thickness <output id="make3d-base-out">2.0 mm</output>
+            <input id="make3d-base" type="range" min="1" max="6" step="0.1" value="2" />
+          </label>
+          <label class="slider">Relief height <output id="make3d-relief-out">1.4 mm</output>
+            <input id="make3d-relief" type="range" min="0.4" max="4" step="0.1" value="1.4" />
+          </label>
+          <label class="slider">Border <output id="make3d-border-out">3.0 mm</output>
+            <input id="make3d-border" type="range" min="0" max="12" step="0.5" value="3" />
+          </label>
+          <button id="make3d-export" class="primary" type="button">Share or download STL</button>
+          <p id="make3d-status" class="note">The STL stays on this phone until you share it.</p>
+        </div>
       </section>
 
       <section id="tab-preview" class="tab hidden">

@@ -23,6 +23,8 @@ function icon(name: string): string {
   if (name === "text") return `<svg viewBox="0 0 48 48" aria-hidden="true"><path ${stroke} d="M12 34V14h10M12 24h8M28 34V18h8"/></svg>`;
   if (name === "array") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" ${stroke}/><rect x="28" y="8" width="12" height="12" rx="2" ${stroke}/><rect x="8" y="28" width="12" height="12" rx="2" ${stroke}/><rect x="28" y="28" width="12" height="12" rx="2" ${stroke}/></svg>`;
   if (name === "design") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="32" height="28" rx="6" ${stroke}/><path ${stroke} d="M16 30l8-12 8 12"/></svg>`;
+  if (name === "sim-burn") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="18" width="32" height="18" rx="3" ${stroke}/><path ${stroke} d="M24 8v10"/><circle cx="24" cy="20" r="2.4" fill="#e2c56a"/></svg>`;
+  if (name === "make3d") return `<svg viewBox="0 0 48 48" aria-hidden="true"><path ${stroke} d="M10 30l14-8 14 8-14 8z"/><path ${stroke} d="M10 30v-8l14-8 14 8v8"/><path ${stroke} d="M24 22v16"/></svg>`;
   return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="12" ${stroke}/><path ${stroke} d="M24 16v8l6 3"/></svg>`;
 }
 
