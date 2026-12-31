@@ -25,7 +25,7 @@ describe("camera bridge installer", () => {
     expect(html).toMatch(/id="camera-backup"/);
     expect(html).toMatch(/id="ble-scan-connect"/);
     expect(html).toMatch(/Connect now/);
-    expect(html).toMatch(/Scan only lists characteristics/);
+    expect(html).toMatch(/Scan looks for the arm/);
     expect(html).toMatch(/id="install-bridge"/);
     expect(html).toMatch(/id="camera-check"/);
     expect(html).toMatch(/Restore original camera software/);
@@ -42,8 +42,11 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 3/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 4/);
     expect(main).toMatch(/bridge\.py/);
+    expect(html).toMatch(/id="plug-retry"/);
+    expect(html).toMatch(/id="plug-restore"/);
+    expect(html).toMatch(/id="teach-projects"/);
   });
 
   it("backs up, writes, and verifies files on the mock camera", async () => {

@@ -1,5 +1,7 @@
-# Huenit software launcher: runs when the camera's button is pressed at the stock screen (stock behaviour for /flash/main.py).
-# It runs /flash/bridge.py (the PC<->camera bridge). To run the older link diagnostic instead, change the file name to relay.py.
+# RobotDriver camera launcher.
+# The factory screen starts first. This script runs after the camera button is pressed,
+# or after the phone stops that screen and starts the script.
+# It runs bridge.py, which draws the English camera screen and answers the phone and the arm.
 try:
     f = open('/flash/bridge.py')
     src = f.read()

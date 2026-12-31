@@ -301,7 +301,7 @@ export async function captureCameraFrames(preferMock: boolean, count = 2): Promi
   while (frames.length < count && Date.now() < deadline) await sleep(40);
   await opened.port.close();
   const notes = frames.map((frame, index) => `Frame ${index + 1}: ${frame.bytes.length} bytes, ${frame.width}x${frame.height}`);
-  if (!frames.length) notes.push("No JPEG frame arrived. Hold the camera button if the stock screen is showing.");
+  if (!frames.length) notes.push("No picture arrived. The camera may still be on its menu. Try again.");
   else if (frames.length < count) notes.push(`Only ${frames.length} frame arrived before the wait ended.`);
   if (firstFrameMs != null) notes.push(`First frame after ${firstFrameMs} ms at ${CAMERA_STREAM_BAUD} baud.`);
   return { frames, notes, ms: Date.now() - started, firstFrameMs };

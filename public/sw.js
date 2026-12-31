@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v52";
+const CACHE = "huenit-shell-v53";
 const SHELL = [
   "/",
   "/index.html",
@@ -20,6 +20,7 @@ const SHELL = [
   "/corner-stop.svg",
   "/corner-stop.stl",
   "/camera/bridge.py",
+  "/camera/menu.py",
   "/camera/main.py",
   "/camera/stock-main.py",
   "/camera/README.md",

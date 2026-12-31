@@ -645,6 +645,13 @@ body.tour-preview #preview-stage { background: #f7f1e4; }
 .setup-step.fail { color: #b42318; }
 .setup-step.active { font-weight: 600; }
 .plug-frame { display: block; width: min(320px, 100%); margin: 8px auto; border-radius: 16px; background: #111; }
+.plug-button-help { margin: 10px 0; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.plug-button-help ol { margin: 8px 0 0 18px; padding: 0; }
+.plug-button-help li { margin: 4px 0; }
+.teach-projects { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.teach-projects button { text-align: left; min-height: 64px; }
+.teach-progress { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; margin: 8px 0; }
+.teach-progress > span { display: block; height: 100%; width: 0; background: var(--accent); }
 #interrupt-sheet .row { flex-wrap: wrap; }
 #interrupt-sheet .row button { flex: 1 1 140px; }
 #setup-open-connect { width: 100%; margin-top: 8px; }

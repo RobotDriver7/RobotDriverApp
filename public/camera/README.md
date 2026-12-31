@@ -4,9 +4,10 @@ These files are the current camera bridge for RobotDriver. The zip emailed on De
 
 ## Files
 
-- `bridge.py` — camera bridge v3, derived from the MIT-licensed ledicarus/huenit-control-center notes. It answers CAMPING with CAMPONG and the version, finds the mat and workpiece with CAMFIND, stores the mat pose with CAMREG, and runs a camera-run job that traces the pointer frame before the burn.
+- `bridge.py` — camera bridge v4, derived from the MIT-licensed ledicarus/huenit-control-center notes. It answers CAMPING with CAMPONG and the version, finds the mat and workpiece with CAMFIND, stores the mat pose with CAMREG, and runs a camera-run job that traces the pointer frame before the burn. It also draws the English camera screen.
+- `menu.py` — English 320x240 camera screen. Robot Control, AI Models, Examples, Robot Data, Trained AI Models, and Language stay on the same tiles.
 - `LICENSE-MIT.txt` — MIT notice for the community bridge notes.
-- `main.py` — launcher. Press the camera button at the stock screen to start the bridge. Amber eyes mean the launcher failed.
+- `main.py` — launcher. Press the camera button, or let the phone start the script, to open the camera screen. Amber eyes mean the launcher failed.
 - `stock-main.py` — fallback stock stream script used only if no backup of the original `main.py` is available.
 
 ## Manual install

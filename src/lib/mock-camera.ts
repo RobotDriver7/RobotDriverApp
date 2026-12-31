@@ -1,5 +1,6 @@
 import type { BytePort } from "./bytes";
 import { fnv1a } from "./camera-repl";
+import { mockCameraJpeg } from "./mock-jpeg";
 
 /** In-memory camera REPL used by mock QA. It never talks to hardware. */
 export class MockCameraPort implements BytePort {
@@ -245,6 +246,19 @@ export class MockCameraPort implements BytePort {
         return { stdout: `${version}\n`, stderr: "" };
       }
       if (/machine\.reset|soft.?reset/i.test(code)) {
+        return { stdout: "", stderr: "" };
+      }
+      if (/sensor\.snapshot/.test(code) && /b2a_base64/.test(code)) {
+        const jpeg = mockCameraJpeg();
+        let binary = "";
+        for (const value of jpeg) binary += String.fromCharCode(value);
+        const encoded = btoa(binary);
+        const lines = [`SNAP ${jpeg.length}`];
+        for (let offset = 0; offset < encoded.length; offset += 76) lines.push(encoded.slice(offset, offset + 76));
+        lines.push("END");
+        return { stdout: `${lines.join("\n")}\n`, stderr: "" };
+      }
+      if (/exec\(open\(/.test(code) && /main\.py/.test(code)) {
         return { stdout: "", stderr: "" };
       }
       return { stdout: "", stderr: "" };

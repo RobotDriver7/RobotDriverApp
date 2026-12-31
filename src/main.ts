@@ -82,6 +82,8 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
+import { detectFace, trackColor } from "./lib/builtin-vision";
+import { TEACH_PROJECTS, teachProject, type TeachProject } from "./lib/teach-projects";
 import { DEFAULT_TOUCH_LIMITS, judgeTouchSample, paperStepZ } from "./lib/touchoff";
 import { detectLaserDot, workpieceHeightFromDot, type HeightCalibration } from "./lib/triangulate";
 import {
@@ -102,8 +104,12 @@ import {
 } from "./lib/camera-job";
 import {
   backupCameraMain,
+  cameraBackupCount,
   cameraBackupListing,
   cameraBackupReady,
+  captureCameraTestPicture,
+  startCameraSoftware,
+  writeCameraModelFile,
   checkCameraBridgeVersion,
   connectCameraInstall,
   downloadBridgeZip,
@@ -425,7 +431,7 @@ const session = new GcodeSession({
     $("disconnect").setAttribute("disabled", "true");
     lastHeartbeat = 0;
     linkPhase = "disconnected";
-    $("camera-bridge-status").textContent = "Stock camera. No install needed.";
+    $("camera-bridge-status").textContent = "Camera ready. No update needed.";
     if (bleDrop) {
       setLink(BLUETOOTH_DISCONNECTED_HINT);
       showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
@@ -4845,7 +4851,7 @@ async function pumpLiveView(): Promise<void> {
       $("live-status").textContent = `Bridge frame. The next picture arrives after this snapshot.${liveAlignNote()}`;
       return;
     }
-    $("live-status").textContent = "Waiting for a HUENIT camera frame. Hold the camera button if the stock screen is showing.";
+    $("live-status").textContent = "Waiting for a camera picture. If the camera menu is showing, press the side button once.";
   } catch (error) {
     $("live-status").textContent = error instanceof Error ? error.message : "Live view stopped.";
   } finally {
@@ -6610,6 +6616,136 @@ function teachPoint(event: PointerEvent): { x: number; y: number } {
   };
 }
 
+let teachProjectId = "";
+let teachProjectLabel = 0;
+const teachProjectCounts = new Map<string, number>();
+let teachBuiltin: "color" | "face" | "" = "";
+
+function paintTeachProjects(): void {
+  const host = document.getElementById("teach-projects");
+  if (!host || host.childElementCount) return;
+  for (const project of TEACH_PROJECTS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.project = project.id;
+    button.innerHTML = `<strong>${project.title}</strong><br><span>${project.blurb}</span>`;
+    button.addEventListener("click", () => openTeachProject(project));
+    host.append(button);
+  }
+}
+
+function openTeachProject(project: TeachProject): void {
+  teachProjectId = project.id;
+  teachProjectLabel = 0;
+  teachProjectCounts.clear();
+  $("teach-project-guide").classList.remove("hidden");
+  $("teach-project-lead").innerHTML = `<strong>${project.title}.</strong> <em>${project.blurb}</em>`;
+  $("teach-project-steps").innerHTML = project.steps.map((step) => `<li>${step}</li>`).join("");
+  $("teach-builtin").classList.toggle("hidden", !project.builtin);
+  refreshTeachProjectProgress();
+  $("teach-status").textContent = `${project.title}: capture ${project.examplesPerLabel} pictures of ${project.labels[0]}.`;
+}
+
+function refreshTeachProjectProgress(): void {
+  const project = teachProject(teachProjectId);
+  if (!project) return;
+  const done = project.labels.reduce((sum, label) => sum + (teachProjectCounts.get(label) ?? 0), 0);
+  const need = project.labels.length * project.examplesPerLabel;
+  $("teach-project-progress").textContent = `${done} of ${need} examples. Now showing ${project.labels[teachProjectLabel]}.`;
+  ($("teach-project-bar") as HTMLElement).style.width = `${Math.round((done / need) * 100)}%`;
+}
+
+async function frameImageData(bytes: Uint8Array): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const bitmap = await createImageBitmap(new Blob([jpegBuffer(bytes)], { type: "image/jpeg" }));
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not read the camera picture.");
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return { data: image.data, width: image.width, height: image.height };
+}
+
+paintTeachProjects();
+
+$("teach-project-capture")?.addEventListener("click", () => {
+  void (async () => {
+    const project = teachProject(teachProjectId);
+    if (!project) throw new Error("Choose a project first.");
+    const frame = await currentHuenitJpeg();
+    const label = project.labels[teachProjectLabel] ?? project.labels[0]!;
+    const copy = new Uint8Array(frame.bytes.byteLength);
+    copy.set(frame.bytes);
+    await saveTeachSample({
+      id: `${Date.now()}`,
+      createdAt: Date.now(),
+      width: frame.width,
+      height: frame.height,
+      jpeg: copy.buffer,
+      boxes: [{ className: label, x: 0, y: 0, w: frame.width, h: frame.height }],
+      pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
+      wristDeg: liveWristDeg,
+      lighting: $<HTMLInputElement>("teach-lighting").value || "room",
+      source: lastLink === "mock" ? "mock" : "huenit-usb",
+    });
+    teachProjectCounts.set(label, (teachProjectCounts.get(label) ?? 0) + 1);
+    if ((teachProjectCounts.get(label) ?? 0) >= project.examplesPerLabel && teachProjectLabel < project.labels.length - 1) {
+      teachProjectLabel += 1;
+    }
+    teachJpeg = frame.bytes;
+    teachSize = { width: frame.width, height: frame.height };
+    teachBoxes = [{ className: label, x: 8, y: 8, w: Math.max(8, frame.width - 16), h: Math.max(8, frame.height - 16) }];
+    drawTeachCanvas();
+    await refreshTeachBrowser();
+    refreshTeachProjectProgress();
+    $("teach-status").textContent = `Saved ${label}.`;
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not capture from the HUENIT camera.";
+  });
+});
+
+$("teach-builtin")?.addEventListener("click", () => {
+  const project = teachProject(teachProjectId);
+  teachBuiltin = project?.builtin ?? "";
+  $("teach-status").textContent = teachBuiltin === "face" ? "Face detection is on." : "Color tracking is on.";
+  void runTeachBuiltin();
+});
+
+async function runTeachBuiltin(): Promise<void> {
+  if (!teachBuiltin) return;
+  try {
+    const frame = await currentHuenitJpeg();
+    const image = await frameImageData(frame.bytes);
+    const hit = teachBuiltin === "face" ? detectFace(image.data, image.width, image.height) : trackColor(image.data, image.width, image.height);
+    teachJpeg = frame.bytes;
+    teachBoxes = hit ? [{ className: `${hit.label} ${(hit.confidence * 100).toFixed(0)}%`, x: hit.x, y: hit.y, w: hit.w, h: hit.h }] : [];
+    drawTeachCanvas();
+    $("teach-train-status").textContent = hit
+      ? `${hit.label} ${(hit.confidence * 100).toFixed(0)}%`
+      : teachBuiltin === "face" ? "No face in this picture." : "No strong color in this picture.";
+  } catch (error) {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Detector stopped.";
+    teachBuiltin = "";
+    return;
+  }
+  if (teachBuiltin) window.setTimeout(() => { void runTeachBuiltin(); }, 700);
+}
+
+$("teach-send-camera")?.addEventListener("click", () => {
+  void (async () => {
+    const saved = await loadTeachModelRecord();
+    if (!saved) throw new Error("Train and save a model first.");
+    if (!cameraBackupReady()) throw new Error("Save a camera backup in the camera installer first.");
+    await connectCameraInstall(setInstallStatus, lastLink === "mock");
+    await writeCameraModelFile(JSON.stringify({ classes: saved.classes, accuracy: saved.accuracy, trainedAt: saved.trainedAt }), setInstallStatus, lastLink === "mock");
+    $("teach-status").textContent = "Model saved on the camera.";
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not send the model.";
+  });
+});
+
 $("teach-live")?.addEventListener("click", () => {
   void (async () => {
     await ensureLiveSource();
@@ -6638,7 +6774,10 @@ $("teach-capture")?.addEventListener("click", () => {
 });
 $("teach-sweep")?.addEventListener("click", () => {
   void (async () => {
-    if (!session.isOpen) throw new Error("Connect the arm before an auto-capture sweep.");
+    if (!session.isOpen) {
+      showCaution("Connect the arm before an auto-capture sweep.", "caution");
+      throw new Error("Connect the arm before an auto-capture sweep.");
+    }
     const poses = teachSweepPoses(matFit?.pose ?? null, num("cap-z") || 60);
     if (!poses.length) throw new Error("No reachable sweep pose over the mat.");
     let saved = 0;
@@ -7244,7 +7383,7 @@ $("run-checks").addEventListener("click", () => {
       const stop = session.onLine((line) => ingestCameraLine(state, line));
       await session.command(CAMERA_PING_COMMAND, 8000);
       stop();
-      add(state.pong ? `Camera bridge: CAMPONG ${state.pong}` : "Stock camera: no bridge reply. Register the mat, or enable the optional bridge under Advanced.");
+      add(state.pong ? `Camera update answered: ${state.pong}` : "The camera did not answer. Register the mat, or turn on the camera update under Advanced.");
     } catch (error) {
       add(`Camera ping failed: ${error instanceof Error ? error.message : "error"}`);
     }
@@ -9065,7 +9204,7 @@ function wireHelp(): void {
   });
   $("use-bridge").addEventListener("change", () => {
     syncCameraRunDefault();
-    if (!bridgeEnabled()) $("camera-bridge-status").textContent = "Stock camera. No install needed.";
+    if (!bridgeEnabled()) $("camera-bridge-status").textContent = "Camera ready. No update needed.";
   });
 }
 
@@ -9356,7 +9495,7 @@ session.onLine((line) => {
 window.setInterval(() => {
   if (!session.isOpen) return;
   if (!bridgeEnabled()) {
-    $("camera-bridge-status").textContent = "Stock camera. No install needed.";
+    $("camera-bridge-status").textContent = "Camera ready. No update needed.";
     return;
   }
   if (lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS) return;
@@ -9795,7 +9934,10 @@ function openSetupAssistant(message = "Plug in the camera or the arm."): void {
   $("plug-sheet").classList.remove("hidden");
   $("plug-summary").classList.add("hidden");
   $("plug-frame").classList.add("hidden");
-  for (const id of ["plug-allow", "plug-install", "plug-selftest", "plug-export", "plug-ble", "plug-mat", "plug-coin"]) showPlugButton(id, false);
+  $("plug-backup-details").classList.add("hidden");
+  $("plug-button-help").classList.add("hidden");
+  for (const id of ["plug-allow", "plug-install", "plug-retry", "plug-restore", "plug-selftest", "plug-export", "plug-ble", "plug-mat", "plug-coin"]) showPlugButton(id, false);
+  $("plug-button-help").classList.add("hidden");
   if (!plugBusy) plugStatus(message);
 }
 
@@ -9820,17 +9962,37 @@ function offerCalibrationIfBothReady(): void {
   logBle("setup: both camera and arm are connected");
 }
 
+function showCameraButtonHelp(show: boolean): void {
+  $("plug-button-help").classList.toggle("hidden", !show);
+  showPlugButton("plug-retry", show);
+  showPlugButton("plug-restore", show);
+}
+
 async function finishCameraFrame(mock: boolean): Promise<void> {
   setPlugStep("frame", "active");
-  await disconnectCameraInstall();
-  const captured = await captureCameraFrames(mock, 1);
-  const frame = captured.frames[0];
-  if (!frame) throw new Error(captured.notes.join(" ") || "No test picture arrived. Hold the camera button and try again.");
+  showCameraButtonHelp(false);
+  let bytes: Uint8Array | null = null;
+  try {
+    bytes = await captureCameraTestPicture(plugStatus, mock);
+  } catch (error) {
+    logBle(`setup: camera snapshot failed: ${error instanceof Error ? error.message : "snapshot"}`);
+    const captured = await captureCameraFrames(mock, 1);
+    bytes = captured.frames[0]?.bytes ?? null;
+  }
+  if (!bytes) {
+    showCameraButtonHelp(true);
+    throw new Error("The test picture did not arrive. Press the side button once, then tap Retry.");
+  }
+  try {
+    await startCameraSoftware(plugStatus, mock);
+  } catch (error) {
+    logBle(`setup: camera screen start skipped: ${error instanceof Error ? error.message : "start"}`);
+  }
   const image = $("plug-frame") as HTMLImageElement;
-  image.src = URL.createObjectURL(new Blob([jpegBuffer(frame.bytes)], { type: "image/jpeg" }));
+  image.src = URL.createObjectURL(new Blob([jpegBuffer(bytes)], { type: "image/jpeg" }));
   image.classList.remove("hidden");
   setPlugStep("frame", "done");
-  logBle(`setup: test frame ${frame.width}x${frame.height}, ${frame.bytes.length} bytes`);
+  logBle(`setup: test frame ${bytes.length} bytes`);
 }
 
 async function runCameraSetup(mock: boolean): Promise<void> {
@@ -9858,10 +10020,12 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     } else {
       setPlugStep("backup", "active");
       await backupCameraMain(plugStatus, mock);
-      const backed = cameraBackupListing().replace(/[^A-Za-z0-9._/, -]/g, "");
+      const backed = cameraBackupCount();
       plugSteps = plugSteps.map((step) => (
-        step.id === "backup" ? { ...step, label: backed ? `Back up the camera software: ${backed}` : step.label } : step
+        step.id === "backup" ? { ...step, label: backed ? `Backed up ${backed} file${backed === 1 ? "" : "s"}` : step.label } : step
       ));
+      $("plug-backup-paths").textContent = cameraBackupListing();
+      $("plug-backup-details").classList.toggle("hidden", !backed);
       setPlugStep("backup", "done");
       showPlugButton("plug-export", true);
       plugStatus("Backup is saved on this phone. Tap Install update to write the camera.");
@@ -9893,6 +10057,11 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     const active = plugSteps.find((step) => step.state === "active");
     if (active) setPlugStep(active.id, "fail");
     plugStatus(message);
+    if (plugSteps.some((step) => step.id === "frame" && step.state === "fail") || /test picture/i.test(message)) {
+      showCameraButtonHelp(true);
+    } else if (cameraBackupReady()) {
+      showPlugButton("plug-restore", true);
+    }
     logBle(`setup camera failed: ${message}`);
   } finally {
     plugBusy = false;
@@ -10027,6 +10196,41 @@ $("plug-mat").addEventListener("click", () => {
 $("plug-coin").addEventListener("click", () => {
   closeSetupAssistant();
   openTool("coin");
+});
+$("plug-retry").addEventListener("click", () => {
+  void (async () => {
+    if (plugBusy) return;
+    plugBusy = true;
+    showCameraButtonHelp(false);
+    try {
+      await finishCameraFrame(plugMock);
+      setPlugStep("done", "done");
+      plugStatus("Camera is ready.");
+    } catch (error) {
+      setPlugStep("frame", "fail");
+      showCameraButtonHelp(true);
+      plugStatus(error instanceof Error ? error.message : "The test picture did not arrive.");
+    } finally {
+      plugBusy = false;
+    }
+  })();
+});
+$("plug-restore").addEventListener("click", () => {
+  void (async () => {
+    if (plugBusy) return;
+    plugBusy = true;
+    try {
+      plugStatus("Restoring the original camera software…");
+      await connectCameraInstall(plugStatus, plugMock, !plugMock);
+      await restoreCameraBridge(plugStatus, plugMock);
+      showCameraButtonHelp(false);
+      plugStatus("Original camera software restored.");
+    } catch (error) {
+      plugStatus(error instanceof Error ? error.message : "Restore failed.");
+    } finally {
+      plugBusy = false;
+    }
+  })();
 });
 $("plug-mock-camera").addEventListener("click", () => { void runCameraSetup(true); });
 $("plug-mock-arm").addEventListener("click", () => { void runArmSetup(true); });

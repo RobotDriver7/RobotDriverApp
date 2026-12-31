@@ -300,7 +300,7 @@ export function bleScanStatusText(result: { rows: BleScanRow[]; stayedConnected:
   if (result.stayedConnected) {
     return `Scan listed ${count} ${noun} on the open connection. The arm link stayed connected.`;
   }
-  return `Scan only lists characteristics and then disconnects. ${count} ${noun} listed. The arm is still Offline. Tap Connect now to connect.`;
+  return `Scan found the arm and did not connect. ${count} ${noun} listed. Tap Connect now to connect.`;
 }
 
 export function propsOf(characteristic: BleCharacteristic): string {

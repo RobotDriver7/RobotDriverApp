@@ -1,4 +1,4 @@
-# Huenit camera <-> PC bridge v3 (runs ON the camera; started by main.py when the camera's button is held at the stock screen).
+# Huenit camera <-> PC bridge v4 (runs ON the camera; started by main.py when the camera's button is held, or from the REPL).
 # Derived from ledicarus/huenit-control-center camera-bridge notes. MIT License, Copyright (c) 2026 Huenit Control Center contributors. See LICENSE-MIT.txt.
 #
 # Proven on hardware (2026-12-20): UART1 pins 6(TX)/7(RX) at 115200 reach the arm's Marlin.
@@ -7,7 +7,7 @@
 # Plain "M118 <text>" only goes back to whoever sent it, so the camera always uses the P0 form.
 #
 # Commands the camera understands (lines arriving from the arm):
-#   CAMPING <x>   -> replies  CAMPONG <x> v3
+#   CAMPING <x>   -> replies  CAMPONG <x> v4
 #   CAMEYES <blue|green|orange>  -> sets eye colour, replies CAMACK eyes <name>
 #   CAMFIND  -> CAMFOUND {json} with mat corners and the workpiece, or CAMERR <why>
 #   CAMCAL   -> sample the green mat once and store LAB limits on /flash
@@ -15,7 +15,7 @@
 #   CAMJOB BEGIN / CAMJOB P ... / CAMJOB D <base64> / CAMJOB END <sum16> / CAMJOB RUN / CAMJOB STOP
 #   CAMSNAP <quality 1-100> [half]  -> CAMIMG <bytes> <chunks> <sum16> / CAMD <i> <base64> ... / CAMEND  (or CAMERR <why>)
 #   CAMREC <0|1>  -> recording look (steady eyes + blinking red centre dots), replies CAMACK rec <n>
-# The camera sends   CAMREADY v3 once, then  CAMALIVE <n>  every 3 s.
+# The camera sends   CAMREADY v4 once, then  CAMALIVE <n>  every 3 s.
 # CAMFIND keeps the picture on the camera and returns pixel coordinates only.
 # CAMJOB RUN finds the workpiece, fits the uploaded design, and writes G-code to the arm UART.
 # That camera-to-arm motion path matches stock robot.py. Bluetooth delivery of CAMJOB is unverified.
@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 3
+BRIDGE_VERSION = 4
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -51,6 +51,11 @@ fm.register(6, fm.fpioa.UART1_TX, force=True)
 fm.register(7, fm.fpioa.UART1_RX, force=True)
 u = UART(UART.UART1, 115200, 8, 1, 0, timeout=20, read_buf_len=2048)
 led.init()
+try:
+    import menu
+    menu.boot(u)
+except Exception:
+    menu = None
 
 
 def send(text):
@@ -746,6 +751,9 @@ while True:
         if want != lit:
             draw(col, want[1], rec, want[3])
             lit = want
+        if menu:
+            menu.set_status(model="Bridge" if rec else "")
+            menu.tick()
     except Exception:
         time.sleep(0.2)
     time.sleep_ms(20)
