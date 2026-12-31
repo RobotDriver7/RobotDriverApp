@@ -315,6 +315,10 @@ export class CameraUsbLink {
     return this.latest;
   }
 
+  isOpen(): boolean {
+    return this.port != null;
+  }
+
   async close(): Promise<void> {
     await this.port?.close();
     this.port = null;

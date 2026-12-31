@@ -186,8 +186,9 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .preview-toggle { margin-bottom: 8px; }
 .preview-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .card, .jog-pad, #reach-caption, #tab-arm label { scroll-margin-bottom: 120px; }
-#tab-tools, #tab-place, #tab-diagnostics { padding-bottom: 72px; }
-#tab-arm { padding-bottom: 88px; }
+#tab-tools, #tab-place, #tab-diagnostics, #tab-connect, #tab-arm { padding-bottom: 36px; }
+.card, .note, .status, button { overflow-wrap: anywhere; }
+button { white-space: normal; }
 #tab-arm label { padding-right: 108px; }
 .estop {
   background: var(--stop);
@@ -369,8 +370,16 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 #manual-error { margin: 6px 0; }
 .stage, .sim { width: 100%; background: #0c0e12; border-radius: 18px; }
 #view { width: auto; max-width: 100%; max-height: min(34vh, 380px); height: auto; display: block; margin: 0 auto; border-radius: 18px; touch-action: none; }
-#live-canvas { width: 100%; height: auto; display: block; margin: 8px 0; border-radius: 16px; background: #0c0e12; touch-action: none; }
+#live-canvas { width: 100%; height: auto; display: block; margin: 0; border-radius: 16px; background: #d7c4a4; touch-action: none; }
+.live-stage { position: relative; margin: 8px 0; border-radius: 16px; overflow: hidden; background: #d7c4a4; }
+.live-stage img { display: block; width: 100%; height: auto; }
+.live-placeholder-copy { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 12px 12px; background: linear-gradient(transparent, rgba(18, 16, 12, 0.86)); color: #fff; }
+.live-placeholder-copy p { margin: 0 0 8px; font-size: 0.92rem; line-height: 1.3; }
+.live-placeholder-copy button { width: 100%; }
 .live-camera-panel { margin: 12px 0; }
+.jog-z { margin-top: 0; }
+.jog-z button { flex: 1; min-height: 48px; }
+.jog-spacer { visibility: hidden; pointer-events: none; }
 .live-camera-panel .row button { min-height: 44px; }
 .sim { height: min(62vh, 420px); display: block; touch-action: none; }
 .hero-card { padding: 10px; }

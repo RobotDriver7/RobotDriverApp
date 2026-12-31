@@ -528,8 +528,15 @@
               <strong>Live camera</strong>
               <button class="help-btn" type="button" data-help="Plug the HUENIT K210 camera into the phone with USB-C. This is not the phone camera. Start live view, then move the arm to the camera view. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame." data-tool-tour="live" aria-label="Replay the Live view tutorial">?</button>
             </div>
-            <canvas id="live-canvas" width="320" height="240" aria-label="Live camera with the design overlay"></canvas>
-            <p id="live-empty" class="note">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera.</p>
+            <div class="live-stage" id="live-stage">
+              <img id="live-placeholder" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the green grid mat" />
+              <canvas id="live-canvas" class="hidden" width="320" height="240" aria-label="Live camera with the design overlay"></canvas>
+              <div id="live-placeholder-copy" class="live-placeholder-copy">
+                <p id="live-placeholder-caption">Camera not connected, connect to see the live view</p>
+                <button id="live-connect-camera" class="primary" type="button">Connect camera</button>
+              </div>
+            </div>
+            <p id="live-empty" class="note hidden">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera.</p>
             <div class="row">
               <button id="live-start" class="primary" type="button">Start live view</button>
               <button id="live-move" type="button">Move arm to camera view</button>
@@ -1191,12 +1198,15 @@
             <button type="button" data-jog="Y+">Y+</button>
             <button type="button" data-jog="X+Y+">X+ Y+</button>
             <button type="button" data-jog="X-">X−</button>
-            <button type="button" data-jog="Z+">Z+</button>
+            <span class="jog-spacer" aria-hidden="true"></span>
             <button type="button" data-jog="X+">X+</button>
             <button type="button" data-jog="X-Y-">X− Y−</button>
             <button type="button" data-jog="Y-">Y−</button>
             <button type="button" data-jog="X+Y-">X+ Y−</button>
+          </div>
+          <div class="row jog-z">
             <button type="button" data-jog="Z-">Z−</button>
+            <button type="button" data-jog="Z+">Z+</button>
           </div>
           <div class="row">
             <button id="home" type="button">Home</button>
@@ -1478,6 +1488,17 @@
         <button id="interrupt-resume" type="button">Resume from safe point</button>
       </div>
       <button id="interrupt-close" type="button">Not now</button>
+    </div>
+
+    <div id="burn-safety" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="burn-safety-title">
+      <h2 id="burn-safety-title">Before the burn</h2>
+      <p class="note">Stay with the arm. Paper and wood can catch fire. Keep a clear space around the mat and watch the job until it finishes.</p>
+      <p class="warn">This is a 2.5 W diode laser. Wear goggles rated for that laser, and keep the beam path clear.</p>
+      <label class="check"><input id="burn-safety-hide" type="checkbox" /> Don’t show again this session</label>
+      <div class="row">
+        <button id="burn-safety-go" class="primary" type="button">Continue</button>
+        <button id="burn-safety-cancel" type="button">Not now</button>
+      </div>
     </div>
 
     <div id="plug-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">

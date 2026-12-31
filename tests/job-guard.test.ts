@@ -77,6 +77,7 @@ describe("job guard", () => {
     expect(loadInterrupt(store)?.percent).toBe(15);
     expect(interruptSummary(record)).toMatch(/12 of 80 lines, 15%/);
     expect(interruptSummary(record)).toMatch(/Nothing will move/);
+    expect(interruptSummary({ ...record, reason: "bluetooth" })).toMatch(/Bluetooth dropped/);
     saveInterruptCommands(store, ["G90", "M1601 S0"]);
     expect(loadInterruptCommands(store)).toEqual(["G90", "M1601 S0"]);
     clearInterrupt(store);

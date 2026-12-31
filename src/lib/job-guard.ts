@@ -7,7 +7,7 @@ const MAX_SAVED_COMMAND_CHARS = 1_500_000;
 export const MAX_LASER_MOVE_MM = 4;
 
 export type InterruptKind = "burn" | "frame" | "jog" | "pointer" | "camera" | "calibration";
-export type InterruptReason = "hidden" | "freeze" | "pagehide" | "reload";
+export type InterruptReason = "hidden" | "freeze" | "pagehide" | "reload" | "bluetooth";
 
 export interface InterruptRecord {
   kind: InterruptKind;
@@ -123,10 +123,11 @@ export function interruptSummary(record: InterruptRecord): string {
     : "calibration";
   const lines = record.total > 0 ? ` ${record.sent} of ${record.total} lines, ${record.percent}%.` : "";
   const pose = ` Last position X${record.pose.x.toFixed(2)} Y${record.pose.y.toFixed(2)} Z${record.pose.z.toFixed(2)}.`;
+  const drop = record.reason === "bluetooth" ? " Bluetooth dropped." : "";
   const stop = record.laserOffSent && record.stopSent
     ? " The laser was commanded off and the arm was commanded to stop."
     : " The page tried to turn the laser off and stop the arm.";
-  return `The ${what} was interrupted.${lines}${pose}${stop} Nothing will move until you choose the next step.`;
+  return `The ${what} was interrupted.${drop}${lines}${pose}${stop} Nothing will move until you choose the next step.`;
 }
 
 export function saveInterrupt(storage: Pick<Storage, "setItem">, record: InterruptRecord): void {

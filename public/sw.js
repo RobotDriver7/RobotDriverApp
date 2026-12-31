@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v49";
+const CACHE = "huenit-shell-v50";
 const SHELL = [
   "/",
   "/index.html",
@@ -57,6 +57,6 @@ self.addEventListener("fetch", (event) => {
         caches.open(CACHE).then((cache) => cache.put(event.request, copy));
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/"))),
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/index.html") || caches.match("/"))),
   );
 });

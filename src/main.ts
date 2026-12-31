@@ -306,6 +306,7 @@ import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, 
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
 import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
+import { liveCameraPaused } from "./lib/live-view";
 import { cameraPixelToArm } from "./lib/mat-locate";
 import {
   CameraConsole,
@@ -411,6 +412,7 @@ const session = new GcodeSession({
   },
   onClosed: (reason) => {
     haltMotion("link closed");
+    if (lastLink === "ble" || /bluetooth|gatt/i.test(reason ?? "")) noteBluetoothDrop();
     reloadCalibration();
     watchdog.stop();
     laser = emptyLaser();
@@ -541,7 +543,8 @@ let pendingPixel: Point2 | null = null;
 let capturePose: Pose | null = null;
 let placement: JobPlacement = { centerX: 0, centerY: 200, widthMm: 40, heightMm: 40, rotationDeg: 0 };
 let cameraJobRunning = false;
-let cameraLink: { latestFrame(): Uint8Array | null; close(): Promise<void> } | null = null;
+let cameraLink: { latestFrame(): Uint8Array | null; isOpen(): boolean; close(): Promise<void> } | null = null;
+let lastLiveFrameRef: Uint8Array | null = null;
 let liveRunning = false;
 let liveFrozen = false;
 let liveStatusHoldUntil = 0;
@@ -849,6 +852,15 @@ function updateStopButton(): void {
 
 const motion = new MotionQueue();
 let motionToken = 0;
+
+function noteBluetoothDrop(): void {
+  if (!streamedCommands.length || streamSent <= 0 || streamSent >= streamTotal) return;
+  const record = interruptRecord("bluetooth");
+  saveInterrupt(sessionStorage, record);
+  saveInterruptCommands(sessionStorage, streamedCommands.map((item) => item.command));
+  $("progress-text").textContent = "Bluetooth dropped. Laser should be off. Reconnect, then resume from the last confirmed line.";
+  showInterruptSheet(record);
+}
 
 function haltMotion(reason: string): void {
   jogEpoch += 1;
@@ -1750,6 +1762,7 @@ function bindBlePort(port: BluetoothSerialPort): void {
     if (state === "reconnecting") {
       linkPhase = "reconnecting";
       haltMotion(reason || "Bluetooth disconnected");
+      noteBluetoothDrop();
       setLaserState("Laser unknown");
       setLink("Bluetooth reconnecting…");
       showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
@@ -2974,16 +2987,7 @@ $("run").addEventListener("click", () => {
       return;
     }
     if (!(await ensureReference())) return;
-    if (!sessionBurnConfirmed) {
-      const laserJob = fileUsesLaser(commands);
-      const ok = await confirmAction(
-        laserJob
-          ? "First burn of this session. This job turns the laser on. Wear appropriate eye protection and keep the beam path clear. Continue?"
-          : "First run of this session. Confirm the arm path is clear. Continue?",
-      );
-      if (!ok) return;
-      sessionBurnConfirmed = true;
-    }
+    if (fileUsesLaser(commands) && !(await confirmBurnSafety())) return;
     await withMotion(() => restoreBurnMotion());
     const runCommands = runnableCommands();
     jobStartedAt = Date.now();
@@ -4298,24 +4302,50 @@ function liveAlignNote(): string {
   return "";
 }
 
+let lastLiveFrameAt = 0;
+let livePlaceholderPaused = false;
+
+function showLivePlaceholder(paused: boolean): void {
+  livePlaceholderPaused = paused;
+  document.getElementById("live-placeholder")?.classList.remove("hidden");
+  document.getElementById("live-placeholder-copy")?.classList.remove("hidden");
+  document.getElementById("live-canvas")?.classList.add("hidden");
+  const caption = document.getElementById("live-placeholder-caption");
+  if (caption) {
+    caption.textContent = paused
+      ? "Camera paused"
+      : "Camera not connected, connect to see the live view";
+  }
+  document.getElementById("live-connect-camera")?.classList.remove("hidden");
+  document.getElementById("live-stage")?.setAttribute("data-live-state", paused ? "paused" : "placeholder");
+}
+
+function showLivePicture(): void {
+  document.getElementById("live-placeholder")?.classList.add("hidden");
+  document.getElementById("live-placeholder-copy")?.classList.add("hidden");
+  document.getElementById("live-canvas")?.classList.remove("hidden");
+  document.getElementById("live-empty")?.classList.add("hidden");
+  document.getElementById("no-camera-picture")?.classList.add("hidden");
+  document.getElementById("live-stage")?.setAttribute("data-live-state", "live");
+}
+
 function drawLiveCanvas(): void {
   const canvas = document.getElementById("live-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  if (liveBitmap) {
+  const stalled = liveCameraPaused({ running: liveRunning, frozen: liveFrozen, lastFrameAt: lastLiveFrameAt, now: Date.now() });
+  if (liveBitmap && !stalled) {
     if (canvas.width !== liveBitmap.width || canvas.height !== liveBitmap.height) {
       canvas.width = liveBitmap.width;
       canvas.height = liveBitmap.height;
     }
     ctx.drawImage(liveBitmap, 0, 0);
-    document.getElementById("live-empty")?.classList.add("hidden");
-    document.getElementById("no-camera-picture")?.classList.add("hidden");
-  } else {
-    ctx.fillStyle = "#0c0e12";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    showLivePicture();
+    drawLiveOverlay(ctx, liveOverlayInput());
+    return;
   }
-  drawLiveOverlay(ctx, liveOverlayInput());
+  showLivePlaceholder(stalled);
 }
 
 async function showLiveFrame(frame: Uint8Array): Promise<void> {
@@ -4326,6 +4356,8 @@ async function showLiveFrame(frame: Uint8Array): Promise<void> {
   const copy = new Uint8Array(frame.byteLength);
   copy.set(frame);
   liveBitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
+  lastLiveFrameAt = Date.now();
+  livePlaceholderPaused = false;
   drawLiveCanvas();
 }
 
@@ -4348,6 +4380,8 @@ async function showMockLiveFrame(): Promise<void> {
   image.data.set(photo.data);
   ctx.putImageData(image, 0, 0);
   liveBitmap = await createImageBitmap(canvas);
+  lastLiveFrameAt = Date.now();
+  livePlaceholderPaused = false;
   drawLiveCanvas();
 }
 
@@ -4379,6 +4413,10 @@ function stopLiveView(): void {
   liveBusy = false;
   if (liveTimer) window.clearInterval(liveTimer);
   liveTimer = 0;
+  liveBitmap = null;
+  lastLiveFrameAt = 0;
+  lastLiveFrameRef = null;
+  showLivePlaceholder(false);
   $("live-status").textContent = "Live view is off.";
 }
 
@@ -4401,12 +4439,19 @@ async function pumpLiveView(): Promise<void> {
       refreshLiveStatus(`${liveFrozen ? "Frozen mock frame." : "Mock live view."} Drag the design on the picture.${liveAlignNote()}`);
       return;
     }
+    if (cameraLink && !cameraLink.isOpen()) {
+      stopLiveView();
+      $("live-status").textContent = "Camera disconnected. Connect to see the live view.";
+      return;
+    }
     const frame = cameraLink?.latestFrame();
-    if (frame) {
+    if (frame && frame !== lastLiveFrameRef) {
+      lastLiveFrameRef = frame;
       await showLiveFrame(frame);
       refreshLiveStatus(`${liveFrozen ? "Frozen frame." : "Live HUENIT camera."} Drag the design on the picture.${liveAlignNote()}`);
       return;
     }
+    if (frame) return;
     if (bridgeEnabled() && session.isOpen && !cameraJobRunning) {
       if (lastLink === "ble" && !session.repliesExpected) {
         $("live-status").textContent = "Bridge frames need USB when Bluetooth sends no replies.";
@@ -4425,6 +4470,9 @@ async function pumpLiveView(): Promise<void> {
   }
 }
 
+$("live-connect-camera")?.addEventListener("click", () => {
+  $("live-start")?.click();
+});
 $("live-start")?.addEventListener("click", () => {
   void (async () => {
     try {
@@ -4435,18 +4483,31 @@ $("live-start")?.addEventListener("click", () => {
       $("live-freeze").setAttribute("aria-pressed", "false");
       setLiveStatus(`${label}. Waiting for a picture.`);
       if (liveTimer) window.clearInterval(liveTimer);
-      liveTimer = window.setInterval(() => { void pumpLiveView(); }, lastLink === "mock" ? 200 : 120);
+      liveTimer = window.setInterval(() => {
+        void pumpLiveView();
+        if (liveCameraPaused({ running: liveRunning, frozen: liveFrozen, lastFrameAt: lastLiveFrameAt, now: Date.now() })) {
+          showLivePlaceholder(true);
+          $("live-status").textContent = "Camera paused";
+        }
+      }, lastLink === "mock" ? 200 : 120);
       await pumpLiveView();
     } catch (error) {
-      $("live-status").textContent = error instanceof Error ? error.message : "Could not start live view.";
+      const raw = error instanceof Error ? error.message : "Could not start live view.";
+      $("live-status").textContent = /USB|requestDevice|serial/i.test(raw)
+        ? "Could not open the camera. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera."
+        : raw;
+      showLivePlaceholder(false);
     }
   })();
 });
 $("live-stop")?.addEventListener("click", () => stopLiveView());
 $("live-freeze")?.addEventListener("click", () => {
   liveFrozen = !liveFrozen;
+  if (liveFrozen && liveBitmap) lastLiveFrameAt = Date.now();
   $("live-freeze").setAttribute("aria-pressed", liveFrozen ? "true" : "false");
-  setLiveStatus(liveFrozen ? "Frame frozen." : "Live view resumed.", 2500);
+  if (!liveFrozen) drawLiveCanvas();
+  const paused = document.getElementById("live-stage")?.getAttribute("data-live-state") === "paused";
+  setLiveStatus(liveFrozen ? "Frame frozen." : paused ? "Camera paused" : "Live view resumed.", 2500);
 });
 $("live-move")?.addEventListener("click", () => {
   void (async () => {
@@ -7738,18 +7799,31 @@ async function runCameraJob(): Promise<void> {
   }
 }
 
+async function confirmBurnSafety(): Promise<boolean> {
+  if (sessionBurnConfirmed) return true;
+  const sheet = $("burn-safety");
+  const hide = $<HTMLInputElement>("burn-safety-hide");
+  hide.checked = false;
+  sheet.classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+  const accepted = await new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      sheet.classList.add("hidden");
+      $("sheet-backdrop").classList.add("hidden");
+      resolve(ok);
+    };
+    $("burn-safety-go").onclick = () => finish(true);
+    $("burn-safety-cancel").onclick = () => finish(false);
+  });
+  if (accepted && hide.checked) sessionBurnConfirmed = true;
+  return accepted;
+}
+
 async function runBurn(): Promise<void> {
   if (cameraRunSelected() && (lastLink === "ble" || lastLink === "mock")) {
     if (!session.isOpen) {
       $("progress-text").textContent = "Connect the arm or the mock arm first.";
       return;
-    }
-    if (!sessionBurnConfirmed) {
-      const ok = await confirmAction(
-        "First burn of this session. The camera will turn the laser on. Wear appropriate eye protection and keep the beam path clear. Continue?",
-      );
-      if (!ok) return;
-      sessionBurnConfirmed = true;
     }
     if (lastLink === "ble" && !placementConfirmed) {
       $("progress-text").textContent = "Confirm the camera-run job before burning.";
@@ -7762,6 +7836,7 @@ async function runBurn(): Promise<void> {
       return;
     }
     if (!(await prepareBurnRegistration())) return;
+    if (!(await confirmBurnSafety())) return;
     await withMotion(() => restoreBurnMotion());
     await runCameraJob();
     await applyJogMotion();
@@ -7786,6 +7861,7 @@ async function runBurn(): Promise<void> {
   }
   generateDesign();
   if (!(await prepareBurnRegistration())) return;
+  if (!(await confirmBurnSafety())) return;
   await frameThenBurn();
 }
 
@@ -9077,12 +9153,19 @@ function wireJobGuard(): void {
         await withMotion(async (token) => {
           assertMotionAlive(token);
           await session.command("M1601 S0", 3000);
-          const resume = `G0 X${plan.x.toFixed(2)} Y${plan.y.toFixed(2)} Z${plan.z.toFixed(2)} F1800`;
+          const raiseZ = Math.max(currentPose.z, plan.z, 5) + 5;
+          const raise = `G1 Z${raiseZ.toFixed(2)} F90`;
+          const resume = `G0 X${plan.x.toFixed(2)} Y${plan.y.toFixed(2)} F1800`;
+          const lower = `G1 Z${plan.z.toFixed(2)} F90`;
           guardMotionLine("G90", true);
+          guardMotionLine(raise, true);
           guardMotionLine(resume, true);
+          guardMotionLine(lower, true);
           await session.command("G90", 3000);
+          await session.command(raise, 8000);
           await session.command(resume, 8000);
-          noteMotionLine(resume, true);
+          await session.command(lower, 8000);
+          noteMotionLine(lower, true);
         });
         await runGuardedStream(streamedCommands.slice(plan.startIndex), { waitForMotion: true }, record?.kind === "frame" ? "frame" : "burn");
       } catch (error) {
@@ -9550,3 +9633,4 @@ if ("serviceWorker" in navigator && !nativeLinkActive()) {
     }
   });
 }
+showLivePlaceholder(false);

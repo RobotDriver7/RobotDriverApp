@@ -4,6 +4,7 @@ import { cameraModelFromCorners, cameraPixelToArm, armToCameraPixel } from "../s
 import { fitMatPose, inchToMatMm, matMmToArm, RULER_CORNERS, type MatTeachPoint } from "../src/lib/mat-pose";
 import { describeUsbDevice, formatUsbInfo } from "../src/lib/camera-usb-info";
 import { drawLiveOverlay, liveHandleHit } from "../src/lib/live-overlay";
+import { liveCameraPaused } from "../src/lib/live-view";
 import { placementCorners } from "../src/lib/placement";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -18,6 +19,15 @@ function taught(): MatTeachPoint[] {
 describe("live HUENIT camera", () => {
   it("ships live view, overlay controls, and a shareable camera report", () => {
     expect(html).toMatch(/id="live-canvas"/);
+    expect(html).toMatch(/Camera not connected, connect to see the live view/);
+    expect(html).toMatch(/id="live-connect-camera"/);
+    expect(html).toMatch(/tour-preview-arm-3d\.jpg/);
+    expect(html).toMatch(/2\.5 W diode/);
+    expect(html).toMatch(/Don’t show again this session/);
+    expect(liveCameraPaused({ running: true, frozen: false, lastFrameAt: 1000, now: 4001 })).toBe(true);
+    expect(liveCameraPaused({ running: true, frozen: false, lastFrameAt: 1000, now: 3999 })).toBe(false);
+    expect(liveCameraPaused({ running: true, frozen: true, lastFrameAt: 1000, now: 9000 })).toBe(false);
+    expect(liveCameraPaused({ running: false, frozen: false, lastFrameAt: 1000, now: 9000 })).toBe(false);
     expect(html).toMatch(/Start live view/);
     expect(html).toMatch(/Move arm to camera view/);
     expect(html).toMatch(/Freeze frame/);
