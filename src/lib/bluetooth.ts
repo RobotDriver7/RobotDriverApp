@@ -283,6 +283,26 @@ export async function bluetoothPermissionReport(): Promise<string> {
   return lines.join("\n");
 }
 
+export function formatBleScan(name: string, rows: BleScanRow[]): string {
+  const lines = [name, `Characteristics: ${rows.length}`];
+  rows.forEach((row, index) => {
+    lines.push(`${index + 1}. service ${row.service}`);
+    lines.push(`   characteristic ${row.characteristic}`);
+    lines.push(`   properties ${row.properties || "none"}`);
+  });
+  if (!rows.length) lines.push("No characteristics reported.");
+  return lines.join("\n");
+}
+
+export function bleScanStatusText(result: { rows: BleScanRow[]; stayedConnected: boolean }): string {
+  const count = result.rows.length;
+  const noun = count === 1 ? "characteristic" : "characteristics";
+  if (result.stayedConnected) {
+    return `Scan listed ${count} ${noun} on the open connection. The arm link stayed connected.`;
+  }
+  return `Scan only lists characteristics and then disconnects. ${count} ${noun} listed. The arm is still Offline. Tap Connect now to connect.`;
+}
+
 export function propsOf(characteristic: BleCharacteristic): string {
   const flags = [];
   if (characteristic.properties.read) flags.push("read");

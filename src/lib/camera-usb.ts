@@ -81,7 +81,7 @@ export async function requestCameraUsbDevice(): Promise<UsbDevice> {
   if (!navigator.usb) throw new Error("Camera USB on a phone needs Chrome on Android.");
   // The camera chip id is not confirmed, so the picker shows USB devices and the arm is rejected after the choice.
   const device = await navigator.usb.requestDevice({ acceptAllDevices: true }) as UsbDevice;
-  if (isArmUsbSerial(device) || (isArmUsb(device) && !isCameraUsbSerial(device))) {
+  if (isArmUsb(device) && !isCameraUsbSerial(device)) {
     throw new Error("That USB device is the arm. Use USB (phone) for the arm, and Camera USB for the camera.");
   }
   return device;
@@ -96,7 +96,7 @@ export class CameraUsbPort implements BytePort {
 
   constructor(
     private readonly device: UsbDevice,
-    private readonly baudRate: number,
+    private baudRate: number,
   ) {}
 
   label(): string {
@@ -126,6 +126,13 @@ export class CameraUsbPort implements BytePort {
     if (this.device.vendorId === 0x1a86 && this.device.productId !== 0x55d4) await this.initCh340();
     else if (this.device.vendorId === 0x10c4) await this.initCp210x(data.interfaceNumber);
     else await this.initCdc(data.interfaceNumber);
+  }
+
+  async setBaud(baudRate: number): Promise<void> {
+    this.baudRate = baudRate;
+    if (this.device.vendorId === 0x1a86 && this.device.productId !== 0x55d4) await this.initCh340();
+    else if (this.device.vendorId === 0x10c4) await this.initCp210x(this.claimed[0] ?? 0);
+    else await this.initCdc(this.claimed[0] ?? 0);
   }
 
   async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {

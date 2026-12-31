@@ -1,5 +1,6 @@
 import type { BytePort } from "./bytes";
 import { HUENIT_USB_PRODUCT_ID, HUENIT_USB_VENDOR_ID } from "./protocol";
+import { usbRole } from "./usb-role";
 
 /** FTDI vendor requests used by the FT-X chips, including the arm's FT231X. */
 const SIO_RESET = 0;
@@ -7,14 +8,18 @@ const SIO_MODEM_CTRL = 1;
 const SIO_SET_FLOW_CTRL = 2;
 const SIO_SET_BAUD_RATE = 3;
 const SIO_SET_DATA = 4;
+const SIO_SET_LATENCY_TIMER = 9;
 const SIO_RESET_SIO = 0;
 const SIO_RESET_PURGE_RX = 1;
 const SIO_RESET_PURGE_TX = 2;
+/** 1 ms latency so short REPL replies are not held in the FT-X buffer. */
+export const FTDI_LATENCY_MS = 1;
 
 export interface FtdiUsbDevice {
   readonly vendorId: number;
   readonly productId: number;
   readonly serialNumber?: string;
+  readonly productName?: string;
   readonly opened: boolean;
   readonly configuration: { interfaces: FtdiUsbInterface[] } | null;
   open(): Promise<void>;
@@ -45,6 +50,7 @@ interface FtdiControlSetup {
 interface UsbApi {
   requestDevice(options: { filters?: Array<{ vendorId: number; productId?: number }>; acceptAllDevices?: boolean }): Promise<FtdiUsbDevice>;
   getDevices(): Promise<FtdiUsbDevice[]>;
+  addEventListener?(type: "connect" | "disconnect", listener: (event: { device: FtdiUsbDevice }) => void): void;
 }
 
 declare global {
@@ -81,13 +87,13 @@ export function usbSerial(device: { serialNumber?: string }): string {
   return (device.serialNumber || "").toUpperCase();
 }
 
-/** Community drivers identify the arm by serial HUEARM and the camera by HUECAM. Both can be FTDI. */
-export function isCameraUsbSerial(device: { serialNumber?: string }): boolean {
-  return usbSerial(device).includes("HUECAM");
+/** Product string HUENIT_HUECAM is the camera. HUEARM and any other 0403:6015 device is the arm. */
+export function isCameraUsbSerial(device: { serialNumber?: string; productName?: string }): boolean {
+  return usbRole(device) === "camera";
 }
 
-export function isArmUsbSerial(device: { serialNumber?: string }): boolean {
-  return usbSerial(device).includes("HUEARM");
+export function isArmUsbSerial(device: { serialNumber?: string; productName?: string }): boolean {
+  return usbRole(device) === "arm" && (usbSerial(device).includes("HUEARM") || (device.productName || "").toUpperCase().includes("HUEARM"));
 }
 
 export async function requestArmUsbDevice(): Promise<FtdiUsbDevice> {
@@ -95,7 +101,7 @@ export async function requestArmUsbDevice(): Promise<FtdiUsbDevice> {
   const device = await navigator.usb.requestDevice({
     filters: [{ vendorId: HUENIT_USB_VENDOR_ID, productId: HUENIT_USB_PRODUCT_ID }],
   });
-  if (isCameraUsbSerial(device)) throw new Error("That USB device is the camera. Use Camera USB for the camera, and USB (phone) for the arm.");
+  if (usbRole(device) === "camera") throw new Error("That USB device is the camera. Use Camera USB for the camera, and USB (phone) for the arm.");
   return device;
 }
 
@@ -105,7 +111,7 @@ export async function previouslyGrantedArmUsb(): Promise<FtdiUsbDevice | null> {
   return devices.find((device) =>
     device.vendorId === HUENIT_USB_VENDOR_ID
     && device.productId === HUENIT_USB_PRODUCT_ID
-    && !isCameraUsbSerial(device),
+    && usbRole(device) === "arm",
   ) ?? null;
 }
 
@@ -118,7 +124,7 @@ export class FtdiPort implements BytePort {
 
   constructor(
     private readonly device: FtdiUsbDevice,
-    private readonly baudRate: number,
+    private baudRate: number,
     private readonly modemLines = true,
   ) {}
 
@@ -138,6 +144,18 @@ export class FtdiPort implements BytePort {
     await this.control(SIO_RESET, SIO_RESET_SIO);
     await this.control(SIO_RESET, SIO_RESET_PURGE_RX);
     await this.control(SIO_RESET, SIO_RESET_PURGE_TX);
+    await this.applyLineSettings();
+  }
+
+  async setBaud(baudRate: number): Promise<void> {
+    this.baudRate = baudRate;
+    await this.control(SIO_RESET, SIO_RESET_PURGE_RX);
+    await this.control(SIO_RESET, SIO_RESET_PURGE_TX);
+    await this.applyLineSettings();
+  }
+
+  /** Baud, 8N1, no flow control, 1 ms latency, and the modem lines for this port. */
+  private async applyLineSettings(): Promise<void> {
     const divisor = ftdiBaudDivisor(this.baudRate);
     // FT-X puts the port in the low byte of wIndex and divisor bits 16+ in the high byte.
     // 115200 is divisor 0x001a, so wIndex is the port number, 1 for this single-port chip.
@@ -146,6 +164,7 @@ export class FtdiPort implements BytePort {
     // 8 data bits, no parity, 1 stop bit.
     await this.control(SIO_SET_DATA, 8);
     await this.control(SIO_SET_FLOW_CTRL, 0);
+    await this.control(SIO_SET_LATENCY_TIMER, FTDI_LATENCY_MS);
     // DTR and RTS on for the arm. The camera resets if those lines pulse, so leave them off there.
     // wValue high byte is the mask, low byte is the value.
     await this.control(SIO_MODEM_CTRL, this.modemLines ? 0x0303 : 0x0300);

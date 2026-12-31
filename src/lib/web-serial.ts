@@ -26,10 +26,12 @@ export async function previouslyGrantedPorts(): Promise<SerialPort[]> {
 export class WebSerialPort implements BytePort {
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private closed = false;
+  private onChunk: ((chunk: Uint8Array) => void) | null = null;
+  private onClose: ((reason?: string) => void) | null = null;
 
   constructor(
     private readonly port: SerialPort,
-    private readonly baudRate: number,
+    private baudRate: number,
   ) {}
 
   async open(): Promise<void> {
@@ -47,7 +49,27 @@ export class WebSerialPort implements BytePort {
     await this.port.setSignals(signals);
   }
 
+  async setBaud(baudRate: number): Promise<void> {
+    this.baudRate = baudRate;
+    try {
+      await this.reader?.cancel();
+    } catch {
+      // The reader may already be idle.
+    }
+    this.reader = null;
+    try {
+      await this.port.close();
+    } catch {
+      // Reopen below.
+    }
+    this.closed = false;
+    await this.open();
+    if (this.onChunk) await this.start(this.onChunk, this.onClose ?? (() => undefined));
+  }
+
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
+    this.onChunk = onChunk;
+    this.onClose = onClose;
     const readable = this.port.readable;
     if (!readable) throw new Error("Serial port is not readable.");
     this.reader = readable.getReader();

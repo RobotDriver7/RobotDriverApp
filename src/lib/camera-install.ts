@@ -1,11 +1,14 @@
 import type { BytePort } from "./bytes";
 import { CAMERA_BRIDGE_VERSION } from "./camera-bridge";
+import { logBle } from "./bluetooth";
 import {
   CAMERA_REPL_BAUD,
+  CAMERA_REPL_BAUDS,
   RawRepl,
   downloadText,
   enterRaw,
   execRaw,
+  pulseCameraReset,
   readCameraFile,
   rememberCameraBackup,
   rememberedCameraBackup,
@@ -15,6 +18,7 @@ import {
 } from "./camera-repl";
 import { CameraUsbPort, requestCameraUsbDevice } from "./camera-usb";
 import { FtdiPort, isArmUsbSerial, isCameraUsbSerial, type FtdiUsbDevice } from "./ftdi";
+import { usbRole } from "./usb-role";
 import { MockCameraPort } from "./mock-camera";
 import { serialSupported, WebSerialPort } from "./web-serial";
 import { zipStore } from "./zip-store";
@@ -28,6 +32,7 @@ interface CameraSession {
   port: BytePort;
   repl: RawRepl;
   info: CameraPortInfo;
+  replReady: boolean;
 }
 
 let session: CameraSession | null = null;
@@ -50,14 +55,65 @@ export function cameraInstallConnected(): boolean {
   return !!session;
 }
 
+export function cameraInstallReplReady(): boolean {
+  return !!session?.replReady;
+}
+
+export function cameraInstallStatusText(): string {
+  if (!session) return "No camera connected.";
+  if (!session.replReady) return `Connected to ${session.info.label}. Raw REPL is not ready, so backup stays blocked.`;
+  return session.info.mock ? `${session.info.label}. No hardware is used.` : session.info.label;
+}
+
+async function prepareCameraUart(port: BytePort, baud: number): Promise<void> {
+  if (port.setBaud) await port.setBaud(baud);
+  try {
+    await port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
+  } catch {
+    // Some hosts do not expose modem lines.
+  }
+}
+
+async function enterCameraRepl(active: CameraSession, onStatus: (text: string) => void): Promise<void> {
+  onStatus(`Connected to ${active.info.label}. Interrupting the camera app…`);
+  logBle(`camera USB open ${active.info.label}`);
+  await enterRaw(active.repl, {
+    bauds: CAMERA_REPL_BAUDS,
+    fast: active.info.mock,
+    setBaud: (baud) => prepareCameraUart(active.port, baud),
+    reset: async () => {
+      logBle("camera RTS reset pulse, then DTR and RTS off");
+      await pulseCameraReset(active.port, active.info.mock);
+    },
+    log: logBle,
+  });
+  active.replReady = true;
+}
+
 export function cameraBackupReady(): boolean {
   return backedUp && !!rememberedCameraBackup().trim();
 }
 
-async function openCameraPort(preferMock: boolean): Promise<{ port: BytePort; info: CameraPortInfo }> {
+async function openGrantedCamera(): Promise<{ port: BytePort; info: CameraPortInfo } | null> {
+  if (!navigator.usb) return null;
+  const devices = await navigator.usb.getDevices();
+  const device = devices.find((item) => usbRole(item) === "camera");
+  if (!device) return null;
+  const port = device.vendorId === 0x0403
+    ? new FtdiPort(device as FtdiUsbDevice, CAMERA_REPL_BAUD, false)
+    : new CameraUsbPort(device as ConstructorParameters<typeof CameraUsbPort>[0], CAMERA_REPL_BAUD);
+  await port.open();
+  return { port, info: { label: cameraSerialLabel(device), mock: false } };
+}
+
+async function openCameraPort(preferMock: boolean, preferGranted = false): Promise<{ port: BytePort; info: CameraPortInfo }> {
   if (preferMock) {
     mockCamera ??= new MockCameraPort();
     return { port: mockCamera, info: { label: "Mock camera HUECAM", mock: true } };
+  }
+  if (preferGranted) {
+    const granted = await openGrantedCamera();
+    if (granted) return granted;
   }
   if (serialSupported() && navigator.serial) {
     const serialPort = await navigator.serial.requestPort();
@@ -93,32 +149,38 @@ export async function disconnectCameraInstall(): Promise<void> {
   session = null;
 }
 
-export async function connectCameraInstall(onStatus: (text: string) => void, preferMock = false): Promise<CameraPortInfo> {
+export async function connectCameraInstall(onStatus: (text: string) => void, preferMock = false, preferGranted = false): Promise<CameraPortInfo> {
   await disconnectCameraInstall();
-  const opened = await openCameraPort(preferMock);
+  const opened = await openCameraPort(preferMock, preferGranted);
   const repl = new RawRepl(opened.port);
   await opened.port.start?.((chunk) => repl.feed(chunk), () => undefined);
-  onStatus(`Connected to ${opened.info.label}. Interrupting the camera app…`);
-  if ("setSignals" in opened.port && typeof opened.port.setSignals === "function") {
-    try {
-      await opened.port.setSignals({ dataTerminalReady: false, requestToSend: true });
-      await sleep(200);
-      await opened.port.setSignals({ dataTerminalReady: true, requestToSend: false });
-      await sleep(opened.info.mock ? 20 : 1800);
-    } catch {
-      // Some camera chips do not expose modem signals.
-    }
+  session = { port: opened.port, repl, info: opened.info, replReady: false };
+  try {
+    await enterCameraRepl(session, onStatus);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Camera did not answer raw REPL.";
+    logBle(`camera REPL failed while USB stayed open: ${message}`);
+    onStatus(message);
+    throw error;
   }
-  await enterRaw(repl);
   onStatus(`Camera ready on ${opened.info.label}.`);
-  session = { port: opened.port, repl, info: opened.info };
   return opened.info;
 }
 
 async function requireSession(onStatus: (text: string) => void, preferMock: boolean): Promise<CameraSession> {
-  if (session && session.info.mock === preferMock) return session;
-  await connectCameraInstall(onStatus, preferMock);
+  if (!(session && session.info.mock === preferMock)) {
+    await connectCameraInstall(onStatus, preferMock);
+  }
   if (!session) throw new Error("Connect the camera first.");
+  if (!session.replReady) {
+    try {
+      await enterCameraRepl(session, onStatus);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Camera did not answer raw REPL.";
+      throw new Error(`Backup stopped because the camera did not enter raw REPL.\n${message}`);
+    }
+  }
+  if (!session.replReady) throw new Error("Backup stopped because the camera did not enter raw REPL.");
   return session;
 }
 
@@ -136,17 +198,36 @@ async function readBridgeVersion(repl: RawRepl): Promise<number> {
 
 export async function backupCameraMain(onStatus: (text: string) => void, preferMock = false): Promise<string> {
   const active = await requireSession(onStatus, preferMock);
+  if (!active.replReady) throw new Error("Backup stopped because the camera did not enter raw REPL.");
   onStatus("Reading the camera’s current main.py…");
   const current = await readCameraFile(active.repl, "/flash/main.py");
   if (!current.trim()) {
     backedUp = false;
     throw new Error("Backup failed. The camera main.py was empty or unreadable.");
   }
+  const again = await readCameraFile(active.repl, "/flash/main.py");
+  if (again !== current) {
+    backedUp = false;
+    throw new Error("Backup failed. The camera file changed while it was being read.");
+  }
   downloadText("camera-main-backup.py", current);
   rememberCameraBackup(current);
   backedUp = true;
-  onStatus("Backup saved on this device. Install can continue.");
+  onStatus("Backup saved on this phone and checked against the camera. You can export it.");
   return current;
+}
+
+export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
+  const active = await requireSession(onStatus, preferMock);
+  try {
+    const bridge = await readCameraFile(active.repl, "/flash/bridge.py");
+    const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
+    onStatus(version ? `Installed camera bridge version ${version}.` : "No camera bridge version was found.");
+    return Number.isFinite(version) ? version : 0;
+  } catch {
+    onStatus("This camera has no bridge file yet.");
+    return 0;
+  }
 }
 
 export async function installCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<{ version: number; backup: string }> {

@@ -1,6 +1,7 @@
 import type { BytePort } from "./bytes";
 
 export const CAMERA_REPL_BAUD = 115200;
+export const CAMERA_REPL_BAUDS = [115200, 1_500_000, 921600] as const;
 export const CAMERA_BACKUP_KEY = "huenit-camera-main-backup";
 
 export function sleep(ms: number): Promise<void> {
@@ -38,14 +39,47 @@ function latin1(bytes: Uint8Array): string {
   return out;
 }
 
+export class ReplEnterError extends Error {
+  constructor(message: string, readonly dump: string) {
+    super(message);
+    this.name = "ReplEnterError";
+  }
+}
+
+export function formatReplCapture(bytes: Uint8Array, bauds: readonly number[]): string {
+  const slice = bytes.subarray(0, 2048);
+  const hex = [...slice].map((value) => value.toString(16).padStart(2, "0")).join(" ");
+  let text = "";
+  for (const value of slice) text += value >= 32 && value < 127 ? String.fromCharCode(value) : ".";
+  return [
+    `Baud tried: ${bauds.join(", ") || "none"}`,
+    `Bytes received: ${bytes.length}`,
+    `Hex: ${hex || "(none)"}`,
+    `Text: ${text || "(none)"}`,
+    "The stock camera firmware may not expose a MicroPython REPL. Backup stays blocked until raw REPL answers.",
+  ].join("\n");
+}
+
 export class RawRepl {
   private buffer = "";
+  private raw: number[] = [];
   paste: "unknown" | "yes" | "no" = "unknown";
 
   constructor(private readonly port: BytePort) {}
 
   feed(chunk: Uint8Array): void {
     this.buffer += latin1(chunk);
+    for (const value of chunk) {
+      if (this.raw.length < 8192) this.raw.push(value);
+    }
+  }
+
+  rawBytes(): Uint8Array {
+    return Uint8Array.from(this.raw);
+  }
+
+  clear(): void {
+    this.buffer = "";
   }
 
   async write(text: string): Promise<void> {
@@ -87,14 +121,110 @@ export class RawRepl {
   }
 }
 
-export async function enterRaw(repl: RawRepl): Promise<"paste" | "raw"> {
-  await repl.write("\r\x03\x03");
-  await sleep(180);
-  repl.take();
+async function waitForPromptOrOutput(repl: RawRepl, timeoutMs: number): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const seen = repl.peek();
+    if (seen.includes(">>>") || seen.includes("raw REPL") || seen.trim().length > 0) return;
+    await sleep(20);
+  }
+}
+
+/**
+ * Stock HUECAM UI is slow to interrupt. Control Center waits about 1 s between
+ * Ctrl-C and Ctrl-B, then enters raw REPL with Ctrl-A.
+ */
+async function interruptMain(repl: RawRepl, fast: boolean): Promise<void> {
+  const gaps = fast ? [20, 30] : [1000, 1500];
+  const afterBreak = fast ? 20 : 1000;
+  for (const gap of gaps) {
+    await repl.write("\x03");
+    await sleep(gap);
+    await repl.write("\x02");
+    await sleep(afterBreak);
+  }
+  await repl.write("\x03");
+  await sleep(fast ? 20 : 400);
+}
+
+async function tryRawBanner(repl: RawRepl, fast: boolean, timeoutMs: number): Promise<boolean> {
+  repl.clear();
+  await interruptMain(repl, fast);
+  await waitForPromptOrOutput(repl, fast ? 80 : 1500);
   await repl.write("\x01");
-  await repl.waitFor("raw REPL", 5000);
-  repl.take();
-  return "raw";
+  try {
+    await repl.waitFor("raw REPL", timeoutMs);
+    repl.take();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** RTS pulse used by HUECAM tools. DTR stays off, and both lines are released afterward. */
+export async function pulseCameraReset(port: BytePort, fast = false): Promise<void> {
+  if (!port.setSignals) return;
+  await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+  await sleep(fast ? 20 : 200);
+  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+}
+
+export interface RawEnterOptions {
+  bauds?: readonly number[];
+  setBaud?: (baud: number) => Promise<void>;
+  reset?: () => Promise<void>;
+  log?: (line: string) => void;
+  /** Short delays for the mock camera and unit tests. */
+  fast?: boolean;
+}
+
+/** Interrupt a running K210/MaixPy main.py and enter raw REPL. Backup must not continue without this. */
+export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Promise<"paste" | "raw"> {
+  const bauds = options.bauds ?? CAMERA_REPL_BAUDS;
+  const fast = options.fast === true;
+  const tried: number[] = [];
+  const log = options.log ?? (() => undefined);
+  const bannerWait = fast ? 400 : 3000;
+  for (const baud of bauds) {
+    tried.push(baud);
+    if (options.setBaud) {
+      try {
+        await options.setBaud(baud);
+        log(`camera REPL baud ${baud}, 8N1, latency timer set`);
+      } catch (error) {
+        log(`camera REPL baud ${baud} failed: ${error instanceof Error ? error.message : "set baud failed"}`);
+        continue;
+      }
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      log(`camera REPL interrupt baud ${baud} attempt ${attempt + 1}`);
+      if (await tryRawBanner(repl, fast, bannerWait + attempt * (fast ? 40 : 400))) {
+        log(`camera raw REPL ready at ${baud}`);
+        return "raw";
+      }
+      await sleep((fast ? 30 : 300) * (attempt + 1));
+    }
+    if (options.reset) {
+      log(`camera REPL RTS reset at ${baud}, then DTR and RTS off`);
+      try {
+        await options.reset();
+      } catch (error) {
+        log(`camera reset failed: ${error instanceof Error ? error.message : "reset failed"}`);
+      }
+      await waitForPromptOrOutput(repl, fast ? 40 : 8000);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        log(`camera REPL interrupt after reset baud ${baud} attempt ${attempt + 1}`);
+        if (await tryRawBanner(repl, fast, bannerWait)) {
+          log(`camera raw REPL ready at ${baud} after reset`);
+          return "raw";
+        }
+        await sleep((fast ? 30 : 400) * (attempt + 1));
+      }
+    }
+  }
+  const dump = formatReplCapture(repl.rawBytes(), tried);
+  log(`camera raw REPL failed\n${dump}`);
+  throw new ReplEnterError(`Camera did not answer "raw REPL".\n${dump}`, dump);
 }
 
 async function recoverRaw(repl: RawRepl): Promise<void> {

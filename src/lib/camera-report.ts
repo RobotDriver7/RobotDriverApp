@@ -1,6 +1,7 @@
 import type { BytePort } from "./bytes";
 import { cameraInstallConnected, disconnectCameraInstall } from "./camera-install";
-import { RawRepl, enterRaw, execRaw, readCameraFile, sleep } from "./camera-repl";
+import { CAMERA_REPL_BAUDS, RawRepl, enterRaw, execRaw, pulseCameraReset, readCameraFile, sleep } from "./camera-repl";
+import { logBle } from "./bluetooth";
 import { openCameraUsbPort } from "./camera-usb";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./camera-usb-info";
 import { isArmUsbSerial } from "./ftdi";
@@ -191,11 +192,7 @@ export class CameraConsole {
     if (!this.port) throw new Error("Open the camera console first.");
     this.buffer = "";
     if (this.port.setSignals) {
-      await this.port.setSignals({ dataTerminalReady: false, requestToSend: true });
-      await sleep(180);
-      await this.port.setSignals({ dataTerminalReady: true, requestToSend: false });
-      await sleep(120);
-      await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await pulseCameraReset(this.port, false);
     } else {
       this.buffer += "This port cannot pulse DTR/RTS. Boot output may be missing.\n";
     }
@@ -215,20 +212,27 @@ export async function probeCameraRepl(preferMock: boolean): Promise<{ text: stri
   const repl = new RawRepl(opened.port);
   await opened.port.start((chunk) => repl.feed(chunk), () => undefined);
   const files: Array<{ name: string; text: string }> = [];
-  const lines = [`Port ${opened.label}`, `Baud ${CAMERA_REPL_BAUD}`];
+  const lines = [`Port ${opened.label}`, `Baud ${CAMERA_REPL_BAUD}, then ${CAMERA_REPL_BAUDS.join(", ")}`];
   try {
-    if (!opened.mock && opened.port.setSignals) {
-      try {
-        await opened.port.setSignals({ dataTerminalReady: false, requestToSend: true });
-        await sleep(180);
-        await opened.port.setSignals({ dataTerminalReady: true, requestToSend: false });
-        await sleep(opened.mock ? 20 : 1600);
-        await opened.port.setSignals({ dataTerminalReady: false, requestToSend: false });
-      } catch {
-        lines.push("DTR/RTS reset was not available. Trying the REPL anyway.");
-      }
-    }
-    await enterRaw(repl);
+    await enterRaw(repl, {
+      bauds: CAMERA_REPL_BAUDS,
+      fast: opened.mock,
+      setBaud: async (baud) => {
+        if (opened.port.setBaud) await opened.port.setBaud(baud);
+        try {
+          await opened.port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
+        } catch {
+          // Modem lines may be unavailable.
+        }
+      },
+      reset: async () => {
+        await pulseCameraReset(opened.port, opened.mock);
+      },
+      log: (line) => {
+        logBle(line);
+        lines.push(line);
+      },
+    });
     for (const script of CAMERA_REPORT_READ_SCRIPTS) {
       try {
         const reply = (await execRaw(repl, script, 6000)).trim();
@@ -253,6 +257,10 @@ export async function probeCameraRepl(preferMock: boolean): Promise<{ text: stri
     } catch {
       // Leaving raw mode is best effort.
     }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "REPL probe failed.";
+    lines.push(message);
+    logBle(`camera report REPL failed: ${message}`);
   } finally {
     await opened.port.close();
   }

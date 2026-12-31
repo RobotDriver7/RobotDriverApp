@@ -12,6 +12,7 @@ export class MockCameraPort implements BytePort {
   private pending = "";
   private pasteWindow = 128;
   private pasteGot = 0;
+  private rtsHigh = false;
 
   constructor(
     stockMain = "# stock camera stream\nprint('stock')\n",
@@ -41,13 +42,22 @@ export class MockCameraPort implements BytePort {
     this.onChunk = null;
   }
 
+  async setBaud(_baudRate: number): Promise<void> {
+    // The mock answers at every installer baud.
+  }
+
   async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {
-    if (signals.requestToSend && !signals.dataTerminalReady) {
+    const rts = signals.requestToSend === true;
+    if (rts && !signals.dataTerminalReady) {
       this.emit("[mock reset]\r\n");
     }
-    if (signals.dataTerminalReady && !signals.requestToSend) {
+    if (this.rtsHigh && !rts && !signals.dataTerminalReady) {
       this.emit("MicroPython v1.11 on 2020-01-01; Sipeed_M1 with kendryte-k210\r\n>>> ");
     }
+    if (signals.dataTerminalReady && !rts) {
+      this.emit("MicroPython v1.11 on 2020-01-01; Sipeed_M1 with kendryte-k210\r\n>>> ");
+    }
+    this.rtsHigh = rts;
   }
 
   private emit(text: string): void {

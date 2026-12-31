@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ch341BaudRegisters } from "../src/lib/camera-usb";
 import { readFileSync } from "node:fs";
-import { ftdiBaudDivisor, isArmUsbSerial, isCameraUsbSerial, stripFtdiStatus } from "../src/lib/ftdi";
+import { FTDI_LATENCY_MS, ftdiBaudDivisor, isArmUsbSerial, isCameraUsbSerial, stripFtdiStatus } from "../src/lib/ftdi";
 import { taughtBandAt, upsertTaughtBand } from "../src/lib/teach-limits";
 import { officialReachable, reachable, radiusBandAt, setTaughtBands } from "../src/lib/envelope";
 
@@ -24,6 +24,10 @@ describe("FTDI phone USB", () => {
   it("exposes modem-line control for the camera reset pulse", () => {
     const ftdi = readFileSync(new URL("../src/lib/ftdi.ts", import.meta.url), "utf8");
     const camera = readFileSync(new URL("../src/lib/camera-usb.ts", import.meta.url), "utf8");
+    expect(FTDI_LATENCY_MS).toBe(1);
+    expect(ftdi).toMatch(/SIO_SET_LATENCY_TIMER/);
+    expect(ftdi).toMatch(/SIO_SET_DATA/);
+    expect(ftdi).toMatch(/async setBaud/);
     expect(ftdi).toMatch(/async setSignals/);
     expect(camera).toMatch(/async setSignals/);
     expect(camera).toMatch(/0x10c4/);

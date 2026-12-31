@@ -15,6 +15,9 @@ describe("camera bridge installer", () => {
     expect(html).toMatch(/data-tools="camera"/);
     expect(html).toMatch(/id="camera-connect"/);
     expect(html).toMatch(/id="camera-backup"/);
+    expect(html).toMatch(/id="ble-scan-connect"/);
+    expect(html).toMatch(/Connect now/);
+    expect(html).toMatch(/Scan only lists characteristics/);
     expect(html).toMatch(/id="install-bridge"/);
     expect(html).toMatch(/id="camera-check"/);
     expect(html).toMatch(/Restore original camera software/);
@@ -39,7 +42,7 @@ describe("camera bridge installer", () => {
     const port = new MockCameraPort("print('stock main')\n");
     const repl = new RawRepl(port);
     await port.start((chunk) => repl.feed(chunk));
-    await enterRaw(repl);
+    await enterRaw(repl, { fast: true });
     const backup = await readCameraFile(repl, "/flash/main.py", true);
     expect(backup).toContain("stock main");
     await writeCameraFile(repl, "/flash/bridge.py", bridge, true);

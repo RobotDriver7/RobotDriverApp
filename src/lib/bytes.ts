@@ -4,6 +4,7 @@ export interface BytePort {
   start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void>;
   close(): Promise<void>;
   setSignals?(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void>;
+  setBaud?(baudRate: number): Promise<void>;
 }
 
 export function encodeAscii(text: string): Uint8Array {
