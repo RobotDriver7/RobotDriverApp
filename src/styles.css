@@ -307,6 +307,8 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .tool-card .note, .tools-project .note { margin: 0; font-size: 0.86rem; }
 .tools-hero:active, .tool-card:active, .tools-project:active, .tools-recent button:active { transform: scale(0.98); }
 .tools-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.saved-work button, .saved-work .filebtn, .filebtn { min-height: 44px; }
+.filebtn { display: inline-flex; align-items: center; }
 .teach-browser { display: grid; gap: 8px; }
 .teach-browser button { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: center; min-height: 44px; text-align: left; }
 .teach-browser img { width: 72px; height: 54px; object-fit: cover; border-radius: 10px; }

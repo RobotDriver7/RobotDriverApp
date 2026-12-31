@@ -424,11 +424,11 @@
               <button id="array-apply" type="button">Make array</button>
               <button id="project-save" type="button">Save project</button>
               <button id="project-open" type="button">Open project</button>
-              <button id="project-share" type="button">Share project</button>
+              <button id="project-share" type="button">Export project</button>
               <button id="project-duplicate" type="button">Duplicate project</button>
             </div>
             <label>Saved projects <select id="project-list"></select></label>
-            <label class="filebtn">Open project file <input id="project-file" type="file" accept=".json,application/json" /></label>
+            <label class="filebtn">Import project <input id="project-file" type="file" accept=".robotdriver,.json,application/json" /></label>
             <p id="project-status" class="note"></p>
           </details>
           <p id="file-meta" class="note" role="status">Choose a photo, text, shape, or QR code.</p>
@@ -503,10 +503,10 @@
           <div id="live-camera-panel" class="live-camera-panel">
             <div class="title-row">
               <strong>Live camera</strong>
-              <button class="help-btn" type="button" data-help="Plug the HUENIT K210 camera into the phone with USB-C. This is not the phone camera. Start live view, then move the arm to the camera view. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame." aria-label="About the live camera">?</button>
+              <button class="help-btn" type="button" data-help="Plug the HUENIT K210 camera into the phone with USB-C. This is not the phone camera. Start live view, then move the arm to the camera view. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame." data-tool-tour="live" aria-label="Replay the Live view tutorial">?</button>
             </div>
             <canvas id="live-canvas" width="320" height="240" aria-label="Live camera with the design overlay"></canvas>
-            <p id="live-empty" class="note">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This view does not use the phone camera.</p>
+            <p id="live-empty" class="note">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera.</p>
             <div class="row">
               <button id="live-start" class="primary" type="button">Start live view</button>
               <button id="live-move" type="button">Move arm to camera view</button>
@@ -600,6 +600,17 @@
           </div>
           <h3 class="tools-heading">Guided projects</h3>
           <div class="tools-projects" id="tools-projects"></div>
+          <h3 class="tools-heading">Saved work</h3>
+          <p class="note">Export one file at a time. The share sheet can save it to the phone, USB storage, or another app. Import reads that same file back.</p>
+          <div class="row saved-work" id="saved-work">
+            <button id="work-export-project" type="button">Export project</button>
+            <button id="work-export-presets" type="button">Export presets</button>
+            <button id="work-export-focus" type="button">Export focus results</button>
+            <button id="work-export-dataset" type="button">Export dataset</button>
+            <button id="work-export-model" type="button">Export model</button>
+            <label class="filebtn">Import file <input id="work-import" type="file" accept=".robotdriver,.robotdriver-model,.json,.zip,application/json,application/zip" /></label>
+          </div>
+          <p id="work-status" class="note" role="status">Saved work stays on this device until you export a file.</p>
           <div id="tools-sections"></div>
           <button type="button" id="tools-snowflake" class="hidden">Snowflake</button>
           <button type="button" class="hidden" data-tools="camera">Camera installer</button>
@@ -632,6 +643,7 @@
           <div class="row">
             <button id="teach-save" class="primary" type="button">Save labeled frame</button>
             <button id="teach-export" type="button">Export dataset</button>
+            <label class="filebtn">Import dataset <input id="teach-import" type="file" accept=".zip,application/zip" /></label>
           </div>
           <h3>Dataset</h3>
           <div id="teach-browser" class="teach-browser">
@@ -645,16 +657,17 @@
           <p id="teach-train-status" class="note" role="status">No model trained yet.</p>
           <h3>K210 package</h3>
           <p class="note">Export a conversion package. Putting a model on the camera stays in the camera installer, after a backup. <a href="/k210-model-conversion.md">Conversion notes</a></p>
-          <button id="teach-kmodel" type="button">Export K210 package</button>
-          <label class="check"><input id="teach-share-optin" type="checkbox" /> Share my labeled images with the RobotDriver community model</label>
-          <p class="note">Off by default. Nothing is uploaded. Sharing only opens the share sheet with a zip you choose to send. Leave out frames that show people or private details.</p>
-          <button id="teach-share" type="button">Share labeled images</button>
+          <div class="row">
+            <button id="teach-kmodel" type="button">Export K210 package</button>
+            <button id="teach-model-export" type="button">Export trained model</button>
+            <label class="filebtn">Import trained model <input id="teach-model-import" type="file" accept=".robotdriver-model,.json,application/json" /></label>
+          </div>
           <p id="teach-status" class="note" role="status">Teach is ready.</p>
         </div>
         <div class="card hidden" id="camera-card" data-tools-page="camera">
           <div class="title-row">
             <h2>Camera</h2>
-            <button class="help-btn" type="button" data-help="The camera normally plugs into the arm. To install the bridge, take it off and plug its USB-C into this computer or phone with a data cable. The Dec 29 zip is outdated. Use this installer or the new download." aria-label="About the camera bridge">?</button>
+            <button class="help-btn" type="button" data-tool-tour="camera" aria-label="Replay the Camera installer tutorial">?</button>
           </div>
           <p class="note">Install the camera bridge for wireless placement. The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p>
           <ol class="wizard-steps">
@@ -848,11 +861,14 @@
         </div>
 
         <div class="card hidden" id="materials-card" data-tools-page="materials">
-          <h2>Material and focus</h2>
+          <div class="title-row">
+            <h2>Material and focus</h2>
+            <button class="help-btn" type="button" data-tool-tour="materials" aria-label="Replay the Materials tutorial">?</button>
+          </div>
           <p class="note">2.5 W laser. Light marks only. Clear acrylic will not engrave.</p>
           <select id="preset" class="visually-hidden" aria-hidden="true" tabindex="-1"></select>
           <div id="material-cards" class="material-cards"></div>
-          <p id="preset-note" class="note visually-hidden"></p>
+          <p id="preset-note" class="note"></p>
           <div class="label-row">
             <label class="slider">Power <output id="power-out">70%</output>
               <input id="power" type="range" min="1" max="100" value="70" />
@@ -898,6 +914,8 @@
             <button id="focus-save" type="button">Save focus on preset</button>
             <button id="preset-save" type="button">Save my preset</button>
             <button id="preset-delete" type="button">Delete my preset</button>
+            <button id="preset-export" type="button">Export presets</button>
+            <label class="filebtn">Import presets <input id="preset-import" type="file" accept=".robotdriver,.json,application/json" /></label>
           </div>
           <details>
             <summary>Advanced laser</summary>
@@ -946,7 +964,7 @@
         <div class="card hidden" id="focus-strip-card" data-tools-page="focus">
           <div class="title-row">
             <h2>Focus test</h2>
-            <button class="help-btn" type="button" data-help="A row of 1 inch squares along the short side of the sheet. Each square changes one thing: Z, power, or speed. After the strip, tap the best square to save it on the current material." aria-label="About the focus test">?</button>
+            <button class="help-btn" type="button" data-tool-tour="focus" aria-label="Replay the Focus test tutorial">?</button>
           </div>
           <p class="warn">Stay with the arm, paper can ignite.</p>
           <div class="seg" id="focus-var-seg" role="group" aria-label="Focus test variable">
@@ -975,6 +993,10 @@
             </div>
           </div>
           <p id="focus-status" class="note"></p>
+          <div class="row">
+            <button id="focus-export" type="button">Export focus results</button>
+            <label class="filebtn">Import focus results <input id="focus-import" type="file" accept=".robotdriver,.json,application/json" /></label>
+          </div>
         </div>
 
         <div class="card hidden" id="grid-card" data-tools-page="grid">

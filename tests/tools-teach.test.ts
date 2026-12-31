@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contributionNote, contributionZip, teachExportZip, vocXml, yoloLine, type TeachSample } from "../src/lib/teach-dataset";
+import { teachExportZip, teachImportZip, vocXml, yoloLine, type TeachSample } from "../src/lib/teach-dataset";
 import { teachSweepPoses } from "../src/lib/teach-sweep";
 import { defaultSampleMatPose } from "../src/lib/mat-pose";
 import { GUIDED_PROJECTS, TOOL_CARDS, nextToolSuggestion, rememberTool, readRecentTools } from "../src/lib/tools-catalog";
@@ -31,10 +31,15 @@ describe("tools home and teach", () => {
     expect(html).toMatch(/Guided projects/);
     expect(html).toMatch(/id="teach-card"/);
     expect(html).toMatch(/Teach \(AI\)|id="teach-train"/);
-    expect(html).toMatch(/id="teach-share-optin"/);
-    expect(html).toMatch(/Share my labeled images with the RobotDriver community model/);
+    expect(html).not.toMatch(/teach-share-optin/);
+    expect(html).not.toMatch(/Share my labeled images with the RobotDriver community model/);
     expect(html).toMatch(/id="teach-assist"/);
     expect(html).toMatch(/k210-model-conversion/);
+    expect(html).toMatch(/id="work-export-project"/);
+    expect(html).toMatch(/id="work-import"/);
+    expect(html).toMatch(/id="teach-import"/);
+    expect(html).toMatch(/id="teach-model-export"/);
+    expect(html).toMatch(/\.robotdriver/);
     expect(html).not.toMatch(/class="tools-list"/);
     expect(TOOL_CARDS.some((card) => card.title === "Snowflake maker")).toBe(true);
     expect(TOOL_CARDS.some((card) => card.section === "Camera" && card.id === "live")).toBe(true);
@@ -42,6 +47,9 @@ describe("tools home and teach", () => {
       "Your first snowflake",
       "Dial in copy paper",
       "Engrave a photo on wood",
+      "Set up the AI camera",
+      "Place with live view",
+      "Teach the camera your workpiece",
     ]);
   });
 
@@ -58,7 +66,7 @@ describe("tools home and teach", () => {
     expect(nextToolSuggestion(["snowflake", "focus"]).id).toBe("photo");
   });
 
-  it("exports YOLO, Pascal VOC, and a community zip without uploading", async () => {
+  it("exports and reimports a Teach dataset zip without a community share", async () => {
     const row = sample();
     expect(yoloLine(row.boxes[0]!, 320, 240, ["workpiece"])).toMatch(/^0 /);
     expect(vocXml(row, "0001.jpg")).toMatch(/<name>workpiece<\/name>/);
@@ -67,9 +75,11 @@ describe("tools home and teach", () => {
     expect(text).toMatch(/manifest\.json/);
     expect(text).toMatch(/yolo\/labels\/0001\.txt/);
     expect(text).toMatch(/voc\/Annotations\/0001\.xml/);
-    const shared = new TextDecoder().decode(new Uint8Array(await contributionZip([row]).arrayBuffer()));
-    expect(shared).toMatch(/PRIVACY\.txt/);
-    expect(contributionNote()).toMatch(/Nothing is uploaded automatically/);
+    expect(text).not.toMatch(/PRIVACY\.txt/);
+    const restored = await teachImportZip(await zip.arrayBuffer());
+    expect(restored).toHaveLength(1);
+    expect(restored[0]!.boxes[0]!.className).toBe("workpiece");
+    expect(new Uint8Array(restored[0]!.jpeg)[0]).toBe(0xff);
   });
 
   it("builds a reachable camera sweep over the sample mat", () => {

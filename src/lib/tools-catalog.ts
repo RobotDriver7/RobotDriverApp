@@ -42,6 +42,9 @@ export const GUIDED_PROJECTS: GuidedProject[] = [
   { id: "snowflake", title: "Your first snowflake", blurb: "Make a snowflake, check the size, then preview it.", tools: ["snowflake", "design", "placement"] },
   { id: "paper", title: "Dial in copy paper", blurb: "Pick paper in the library, then run a focus strip.", tools: ["materials", "focus"] },
   { id: "photo-wood", title: "Engrave a photo on wood", blurb: "Load a photo, choose wood, then place it on the mat.", tools: ["photo", "materials", "live"] },
+  { id: "ai-setup", title: "Set up the AI camera", blurb: "Check the HUENIT camera on USB-C, then open live view.", tools: ["report", "camera", "live"] },
+  { id: "ai-place", title: "Place with live view", blurb: "Watch the HUENIT camera and drag the design onto the workpiece.", tools: ["live", "placement"] },
+  { id: "ai-teach", title: "Teach the camera your workpiece", blurb: "Capture HUENIT frames, label the workpiece, then train on this phone.", tools: ["teach", "live"] },
 ];
 
 const RECENT_KEY = "robotdriver-tools-recent";

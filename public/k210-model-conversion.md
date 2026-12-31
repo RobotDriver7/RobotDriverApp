@@ -27,4 +27,4 @@ Writing camera files stays in the camera installer. Save a backup first. The ins
 
 ## Privacy
 
-Labeled images stay on this device unless you turn on “Share my labeled images with the RobotDriver community model” and then share the zip yourself. That toggle is off by default. Nothing is uploaded automatically.
+Labeled images stay on this device. Export a dataset zip only when you choose to save or share that file. Nothing is uploaded automatically.

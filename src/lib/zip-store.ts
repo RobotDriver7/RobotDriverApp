@@ -89,3 +89,53 @@ export function zipStore(files: Array<{ name: string; text?: string; bytes?: Uin
   copy.set(bytes);
   return new Blob([copy], { type: "application/zip" });
 }
+
+export interface ZipEntry {
+  name: string;
+  bytes: Uint8Array;
+}
+
+function readU16(data: Uint8Array, offset: number): number {
+  return data[offset]! | (data[offset + 1]! << 8);
+}
+
+function readU32(data: Uint8Array, offset: number): number {
+  return (data[offset]! | (data[offset + 1]! << 8) | (data[offset + 2]! << 16) | (data[offset + 3]! << 24)) >>> 0;
+}
+
+async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("This zip is compressed. Export it again from RobotDriver.");
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Read a zip written by RobotDriver, or a normal deflated zip. */
+export async function zipRead(buffer: ArrayBuffer): Promise<ZipEntry[]> {
+  const data = new Uint8Array(buffer);
+  const entries: ZipEntry[] = [];
+  let offset = 0;
+  while (offset + 30 <= data.length) {
+    if (readU32(data, offset) !== 0x04034b50) break;
+    const method = readU16(data, offset + 8);
+    const flags = readU16(data, offset + 6);
+    const compSize = readU32(data, offset + 18);
+    const nameLen = readU16(data, offset + 26);
+    const extraLen = readU16(data, offset + 28);
+    if (flags & 0x08) throw new Error("This zip uses a data descriptor RobotDriver cannot open.");
+    const nameStart = offset + 30;
+    const name = new TextDecoder().decode(data.subarray(nameStart, nameStart + nameLen));
+    const start = nameStart + nameLen + extraLen;
+    const packed = data.subarray(start, start + compSize);
+    if (start + compSize > data.length) throw new Error("This zip is incomplete.");
+    const bytes = method === 0 ? packed.slice() : method === 8 ? await inflateRaw(packed) : null;
+    if (!bytes) throw new Error("This zip uses compression RobotDriver cannot open.");
+    entries.push({ name, bytes });
+    offset = start + compSize;
+  }
+  if (!entries.length) throw new Error("That file is not a RobotDriver zip.");
+  return entries;
+}

@@ -1,4 +1,4 @@
-import { zipStore } from "./zip-store";
+import { zipRead, zipStore } from "./zip-store";
 
 export const TEACH_CLASSES = ["workpiece", "mat corner", "burned mark", "custom"] as const;
 export type TeachClass = (typeof TEACH_CLASSES)[number] | string;
@@ -182,6 +182,7 @@ export function teachExportZip(samples: readonly TeachSample[], format: "yolo" |
   samples.forEach((sample, index) => {
     const stem = String(index + 1).padStart(4, "0");
     const jpeg = new Uint8Array(sample.jpeg);
+    files.push({ name: `robotdriver/images/${stem}.jpg`, bytes: jpeg });
     if (format === "yolo" || format === "both") {
       files.push({ name: `yolo/images/${stem}.jpg`, bytes: jpeg });
       files.push({ name: `yolo/labels/${stem}.txt`, text: `${sample.boxes.map((box) => yoloLine(box, sample.width, sample.height, classes)).join("\n")}\n` });
@@ -191,30 +192,47 @@ export function teachExportZip(samples: readonly TeachSample[], format: "yolo" |
       files.push({ name: `voc/Annotations/${stem}.xml`, text: vocXml(sample, `${stem}.jpg`) });
     }
   });
+  files.push({ name: "robotdriver/manifest.json", text: teachManifest(samples) });
   return zipStore(files);
 }
 
-export function contributionZip(samples: readonly TeachSample[]): Blob {
-  const labeled = samples.filter((sample) => sample.boxes.length);
-  const classes = teachClasses(labeled);
-  const files: Array<{ name: string; text?: string; bytes?: Uint8Array }> = [
-    { name: "PRIVACY.txt", text: contributionNote() },
-    { name: "manifest.json", text: teachManifest(labeled) },
-    { name: "classes.txt", text: `${classes.join("\n")}\n` },
-  ];
-  labeled.forEach((sample, index) => {
+function jpegBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+/** Restore labeled HUENIT frames from a RobotDriver dataset zip. */
+export async function teachImportZip(buffer: ArrayBuffer): Promise<TeachSample[]> {
+  const entries = await zipRead(buffer);
+  const byName = new Map(entries.map((entry) => [entry.name, entry.bytes]));
+  const manifestBytes = byName.get("robotdriver/manifest.json") ?? byName.get("manifest.json");
+  if (!manifestBytes) throw new Error("That zip has no Teach manifest.");
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as {
+    samples?: Array<TeachManifestSample & { id?: string }>;
+  };
+  if (!Array.isArray(manifest.samples)) throw new Error("That Teach manifest could not be read.");
+  const samples: TeachSample[] = [];
+  for (const [index, row] of manifest.samples.entries()) {
     const stem = String(index + 1).padStart(4, "0");
-    files.push({ name: `images/${stem}.jpg`, bytes: new Uint8Array(sample.jpeg) });
-    files.push({ name: `labels/${stem}.txt`, text: `${sample.boxes.map((box) => yoloLine(box, sample.width, sample.height, classes)).join("\n")}\n` });
-  });
-  return zipStore(files);
-}
-
-export function contributionNote(): string {
-  return [
-    "RobotDriver community contribution",
-    "This zip contains labeled HUENIT camera frames you chose to share.",
-    "Nothing is uploaded automatically. Sharing uses the phone share sheet.",
-    "Leave out frames that show people, addresses, or anything you do not want to share.",
-  ].join("\n");
+    const jpeg = byName.get(`robotdriver/images/${stem}.jpg`)
+      ?? byName.get(`yolo/images/${stem}.jpg`)
+      ?? byName.get(`voc/JPEGImages/${stem}.jpg`)
+      ?? byName.get(`images/${stem}.jpg`);
+    if (!jpeg) continue;
+    samples.push({
+      id: typeof row.id === "string" ? row.id : `import-${stem}-${Date.now()}`,
+      createdAt: Date.now() - index,
+      width: row.width || 320,
+      height: row.height || 240,
+      jpeg: jpegBuffer(jpeg),
+      boxes: Array.isArray(row.boxes) ? row.boxes : [],
+      pose: row.pose ?? { x: 0, y: 180, z: 60 },
+      wristDeg: row.wristDeg ?? 0,
+      lighting: row.lighting || "room",
+      source: row.source === "huenit-usb" || row.source === "bridge" ? row.source : "mock",
+    });
+  }
+  if (!samples.length) throw new Error("That dataset zip has no camera frames.");
+  return samples;
 }

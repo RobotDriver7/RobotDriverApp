@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v42";
+const CACHE = "huenit-shell-v43";
 const SHELL = [
   "/",
   "/index.html",
@@ -24,6 +24,8 @@ const SHELL = [
   "/camera/stock-main.py",
   "/camera/README.md",
   "/camera/LICENSE-MIT.txt",
+  "/k210-model-conversion.md",
+  "/models/mobilenet/model.json",
 ];
 
 self.addEventListener("install", (event) => {

@@ -298,16 +298,31 @@ import {
   toolTourSeen,
 } from "./lib/tools-catalog";
 import {
-  contributionZip,
   deleteTeachSample,
   listTeachSamples,
   loadTeachModelRecord,
   saveTeachModelRecord,
   saveTeachSample,
   teachExportZip,
+  teachImportZip,
   type TeachBox,
   type TeachSample,
 } from "./lib/teach-dataset";
+import { shareCanceled, shareOrSaveFile } from "./lib/file-share";
+import {
+  focusResultsFile,
+  parseFocusResultsFile,
+  parsePresetsFile,
+  parseTeachModelFile,
+  presetsFile,
+  projectBlob,
+  projectDownloadName,
+  readFocusResults,
+  replaceFocusResults,
+  saveFocusResult,
+  savedWorkKind,
+  teachModelFile,
+} from "./lib/saved-work";
 import { teachSweepPoses } from "./lib/teach-sweep";
 import { encodeJpeg } from "./lib/jpeg-encode";
 
@@ -5011,6 +5026,12 @@ $("focus-save").addEventListener("click", () => {
   $<HTMLInputElement>("work-z").value = currentPose.z.toFixed(2);
   updateFocusNote();
   $("preset-save").click();
+  rememberFocusResult({
+    focusZ: num("work-z"),
+    powerPercent: num("power"),
+    speedMmMin: num("feed"),
+    label: "Saved focus Z",
+  });
 });
 
 function currentPresetDraft(name: string, id: string): MaterialPreset {
@@ -5044,6 +5065,171 @@ $("preset-save").addEventListener("click", () => {
     renderPresetSelect();
     applyPreset(preset);
   })();
+});
+
+async function exportPresets(statusId: "preset-note" | "work-status"): Promise<void> {
+  const presets = await listCustomPresets();
+  if (!presets.length) {
+    $(statusId).textContent = "Save a material preset before exporting.";
+    return;
+  }
+  const blob = new Blob([presetsFile(presets)], { type: "application/json" });
+  const how = await shareOrSaveFile(blob, "robotdriver-presets.robotdriver", "application/json", "RobotDriver presets");
+  $(statusId).textContent = how === "shared" ? "Presets shared." : "Presets saved.";
+}
+
+async function importPresets(file: File, statusId: "preset-note" | "work-status"): Promise<void> {
+  const presets = parsePresetsFile(await file.text());
+  if (!presets?.length) throw new Error("That presets file could not be opened.");
+  for (const preset of presets) await saveCustomPreset(preset);
+  customPresets = await listCustomPresets();
+  renderPresetSelect();
+  $(statusId).textContent = `Imported ${presets.length} preset${presets.length === 1 ? "" : "s"}.`;
+}
+
+function rememberFocusResult(partial: {
+  presetId?: string;
+  presetName?: string;
+  square?: number;
+  label?: string;
+  variable?: string;
+  focusZ: number;
+  powerPercent: number;
+  speedMmMin: number;
+}): void {
+  const current = findPreset(selectedPresetId, customPresets);
+  saveFocusResult({
+    id: `focus-${Date.now()}`,
+    savedAt: Date.now(),
+    presetId: partial.presetId ?? selectedPresetId,
+    presetName: partial.presetName ?? current?.name ?? "Material",
+    square: partial.square,
+    label: partial.label,
+    variable: partial.variable,
+    focusZ: partial.focusZ,
+    powerPercent: partial.powerPercent,
+    speedMmMin: partial.speedMmMin,
+  });
+}
+
+async function exportFocusResults(statusId: "focus-status" | "work-status"): Promise<void> {
+  const results = readFocusResults();
+  if (!results.length) {
+    $(statusId).textContent = "Save a focus result before exporting.";
+    return;
+  }
+  const blob = new Blob([focusResultsFile(results)], { type: "application/json" });
+  const how = await shareOrSaveFile(blob, "robotdriver-focus.robotdriver", "application/json", "RobotDriver focus results");
+  $(statusId).textContent = how === "shared" ? "Focus results shared." : "Focus results saved.";
+}
+
+function importFocusResults(fileText: string, statusId: "focus-status" | "work-status"): void {
+  const results = parseFocusResultsFile(fileText);
+  if (!results?.length) throw new Error("That focus results file could not be opened.");
+  replaceFocusResults(results);
+  const latest = results[0]!;
+  $<HTMLInputElement>("work-z").value = latest.focusZ.toFixed(2);
+  $<HTMLInputElement>("power").value = String(latest.powerPercent);
+  $<HTMLInputElement>("feed").value = String(latest.speedMmMin);
+  $(statusId).textContent = `Imported ${results.length} focus result${results.length === 1 ? "" : "s"}. Latest focus Z is ${latest.focusZ.toFixed(2)} mm.`;
+}
+
+$("preset-export")?.addEventListener("click", () => {
+  void exportPresets("preset-note").catch((error: unknown) => {
+    $("preset-note").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("preset-import")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void importPresets(file, "preset-note").catch((error: unknown) => {
+    $("preset-note").textContent = error instanceof Error ? error.message : "Import failed.";
+  });
+});
+$("focus-export")?.addEventListener("click", () => {
+  void exportFocusResults("focus-status").catch((error: unknown) => {
+    $("focus-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("focus-import")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void file.text().then((text) => importFocusResults(text, "focus-status")).catch((error: unknown) => {
+    $("focus-status").textContent = error instanceof Error ? error.message : "Import failed.";
+  });
+});
+
+async function importSavedWork(file: File): Promise<void> {
+  if (file.name.endsWith(".zip") || file.type === "application/zip") {
+    const samples = await teachImportZip(await file.arrayBuffer());
+    for (const sample of samples) await saveTeachSample(sample);
+    await refreshTeachBrowser();
+    $("work-status").textContent = `Imported ${samples.length} dataset frame${samples.length === 1 ? "" : "s"}.`;
+    return;
+  }
+  const text = await file.text();
+  const kind = savedWorkKind(text);
+  if (kind === "project") {
+    const project = parseProjectFile(text);
+    if (!project) throw new Error("That project file could not be opened.");
+    saveLibraryProject(project);
+    refreshProjectList();
+    layoutDoc = { objects: project.objects, selectedId: project.objects[0]?.id ?? null };
+    const flat = flattenCanvas(layoutDoc);
+    syncingLayout = true;
+    setDesignLines(flat.lines, flat.width, flat.height, project.name);
+    syncingLayout = false;
+    layoutDoc = { objects: project.objects, selectedId: project.objects[0]?.id ?? null };
+    syncLayoutPreview();
+    $("work-status").textContent = `Imported project ${project.name}.`;
+    return;
+  }
+  if (kind === "presets") {
+    await importPresets(file, "work-status");
+    return;
+  }
+  if (kind === "focus") {
+    importFocusResults(text, "work-status");
+    return;
+  }
+  if (kind === "model") {
+    await importTeachModel(file, "work-status");
+    return;
+  }
+  throw new Error("That file is not a RobotDriver project, presets, focus results, dataset, or model.");
+}
+
+$("work-export-project")?.addEventListener("click", () => {
+  void exportCurrentProject("work-status").catch((error: unknown) => {
+    $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("work-export-presets")?.addEventListener("click", () => {
+  void exportPresets("work-status").catch((error: unknown) => {
+    $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("work-export-focus")?.addEventListener("click", () => {
+  void exportFocusResults("work-status").catch((error: unknown) => {
+    $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("work-export-dataset")?.addEventListener("click", () => {
+  void exportTeachDataset("work-status").catch((error: unknown) => {
+    $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("work-export-model")?.addEventListener("click", () => {
+  void exportTeachModel("work-status").catch((error: unknown) => {
+    $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("work-import")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void importSavedWork(file).catch((error: unknown) => {
+    $("work-status").textContent = error instanceof Error ? error.message : "Import failed.";
+  });
 });
 
 $("preset-delete").addEventListener("click", () => {
@@ -5284,20 +5470,20 @@ $("project-file")?.addEventListener("change", (event) => {
     $("project-status").textContent = `Opened ${project.name}.`;
   });
 });
-$("project-share")?.addEventListener("click", () => {
+async function exportCurrentProject(statusId: "project-status" | "work-status"): Promise<void> {
   if (!layoutDoc.objects.length) {
-    $("project-status").textContent = "Save the project before sharing it.";
+    $(statusId).textContent = "Save the project before exporting it.";
     return;
   }
   const project = { id: `share-${Date.now()}`, name: sourceName || "Project", savedAt: Date.now(), objects: cloneDoc(layoutDoc).objects };
-  const blob = new Blob([projectFile(project)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${project.name || "robotdriver-project"}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
-  $("project-status").textContent = "Project file downloaded.";
+  const how = await shareOrSaveFile(projectBlob(project), projectDownloadName(project.name), "application/json", "RobotDriver project");
+  $(statusId).textContent = how === "shared" ? "Project file shared." : "Project file saved.";
+}
+
+$("project-share")?.addEventListener("click", () => {
+  void exportCurrentProject("project-status").catch((error: unknown) => {
+    $("project-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
 });
 
 function commitLayout(): void {
@@ -5422,6 +5608,19 @@ function toolTourSteps(id: string): Array<{ id: string; target: string; title: s
       { id: "teach-1", target: "#teach-live", title: "Use the HUENIT camera", body: "Plug the K210 camera into the phone. Teach does not use the phone camera.", prepare: open },
       { id: "teach-2", target: "#teach-canvas", title: "Label a frame", body: "Capture a frame, choose a class, and drag a box.", prepare: open },
       { id: "teach-3", target: "#teach-train", title: "Train on the phone", body: "Train after a few labeled frames. Teach never writes to the camera.", prepare: open },
+    ];
+  }
+  if (id === "live") {
+    return [
+      { id: "live-1", target: "#live-start, #live-camera-panel", title: "Start the HUENIT camera", body: "Plug the K210 into the phone. Live view does not use the phone camera.", prepare: open },
+      { id: "live-2", target: "#live-canvas, #live-camera-panel", title: "Place on the picture", body: "Drag the design. The gold corner scales it and the gold dot rotates it.", prepare: open },
+      { id: "live-3", target: "#live-move, #live-camera-panel", title: "Move to the camera view", body: "Move arm to camera view uses the saved capture pose. Freeze holds the last frame.", prepare: open },
+    ];
+  }
+  if (id === "report") {
+    return [
+      { id: "report-1", target: "#usb-info-refresh, #tab-diagnostics", title: "Read the camera USB details", body: "Refresh lists the HUENIT camera chip, serial, and whether live view is available.", prepare: open },
+      { id: "report-2", target: "#cam-report-share, #tab-diagnostics", title: "Share a read-only report", body: "The report can include boot text, a MicroPython probe, and test frames. It does not write camera files.", prepare: open },
     ];
   }
   const card = toolById(id);
@@ -5730,15 +5929,34 @@ $("teach-save")?.addEventListener("click", () => {
     $("teach-status").textContent = error instanceof Error ? error.message : "Could not save the frame.";
   });
 });
+async function exportTeachDataset(statusId: "teach-status" | "work-status"): Promise<void> {
+  const samples = await listTeachSamples();
+  if (!samples.length) {
+    $(statusId).textContent = "Label a HUENIT camera frame before exporting the dataset.";
+    return;
+  }
+  const zip = teachExportZip(samples, "both");
+  const how = await shareOrSaveFile(zip, "huenit-teach-dataset.zip", "application/zip", "RobotDriver dataset");
+  $(statusId).textContent = how === "shared"
+    ? "Dataset zip shared with YOLO, Pascal VOC, and a manifest."
+    : "Dataset zip saved with YOLO, Pascal VOC, and a manifest.";
+}
+
 $("teach-export")?.addEventListener("click", () => {
-  void listTeachSamples().then((samples) => {
-    const zip = teachExportZip(samples, "both");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(zip);
-    link.download = "huenit-teach-dataset.zip";
-    link.click();
-    URL.revokeObjectURL(link.href);
-    $("teach-status").textContent = "Dataset zip saved with YOLO, Pascal VOC, and a manifest.";
+  void exportTeachDataset("teach-status").catch((error: unknown) => {
+    $("teach-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("teach-import")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void file.arrayBuffer().then(async (buffer) => {
+    const samples = await teachImportZip(buffer);
+    for (const sample of samples) await saveTeachSample(sample);
+    await refreshTeachBrowser();
+    $("teach-status").textContent = `Imported ${samples.length} labeled frame${samples.length === 1 ? "" : "s"}.`;
+  }).catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Dataset import failed.";
   });
 });
 $("teach-train")?.addEventListener("click", () => {
@@ -5800,36 +6018,43 @@ $("teach-kmodel")?.addEventListener("click", () => {
       calibration320,
       readme: "Convert with the notes in RobotDriver. Teach does not write to the camera. Use the camera installer and a backup before any camera write.",
     });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(zip);
-    link.download = "huenit-k210-package.zip";
-    link.click();
-    URL.revokeObjectURL(link.href);
-    $("teach-status").textContent = "K210 conversion package saved. It was not written to the camera.";
+    const how = await shareOrSaveFile(zip, "huenit-k210-package.zip", "application/zip", "HUENIT K210 package");
+    $("teach-status").textContent = how === "shared"
+      ? "K210 conversion package shared. It was not written to the camera."
+      : "K210 conversion package saved. It was not written to the camera.";
   })().catch((error: unknown) => {
-    $("teach-status").textContent = error instanceof Error ? error.message : "Export failed.";
+    $("teach-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
   });
 });
-$("teach-share")?.addEventListener("click", () => {
-  void (async () => {
-    if (!$<HTMLInputElement>("teach-share-optin").checked) {
-      $("teach-status").textContent = "Turn on sharing first. It stays off until you choose it.";
-      return;
-    }
-    const samples = await listTeachSamples();
-    const zip = contributionZip(samples);
-    const file = new File([zip], "huenit-community-labels.zip", { type: "application/zip" });
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "RobotDriver labeled images" });
-    else {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(zip);
-      link.download = "huenit-community-labels.zip";
-      link.click();
-      URL.revokeObjectURL(link.href);
-    }
-    $("teach-status").textContent = "Labeled images are ready to share. Nothing was uploaded.";
-  })().catch((error: unknown) => {
-    $("teach-status").textContent = error instanceof Error ? error.message : "Share failed.";
+async function exportTeachModel(statusId: "teach-status" | "work-status"): Promise<void> {
+  const saved = await loadTeachModelRecord();
+  if (!saved) {
+    $(statusId).textContent = "Train a model before exporting it.";
+    return;
+  }
+  const blob = new Blob([teachModelFile(saved)], { type: "application/json" });
+  const how = await shareOrSaveFile(blob, "huenit-teach-model.robotdriver-model", "application/json", "RobotDriver trained model");
+  $(statusId).textContent = how === "shared" ? "Trained model shared." : "Trained model saved.";
+}
+async function importTeachModel(file: File, statusId: "teach-status" | "work-status"): Promise<void> {
+  const record = parseTeachModelFile(await file.text());
+  if (!record) throw new Error("That trained model file could not be opened.");
+  const model = await import("./lib/teach-model");
+  await model.restoreTeachModel(record.classes, record.weights);
+  await saveTeachModelRecord({ id: "latest", ...record });
+  $("teach-train-status").textContent = `Imported model. Accuracy ${(record.accuracy * 100).toFixed(0)}%.`;
+  $(statusId).textContent = "Trained model imported. Teach did not write to the camera.";
+}
+$("teach-model-export")?.addEventListener("click", () => {
+  void exportTeachModel("teach-status").catch((error: unknown) => {
+    $("teach-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("teach-model-import")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void importTeachModel(file, "teach-status").catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Model import failed.";
   });
 });
 $("teach-suggest")?.addEventListener("click", () => {
@@ -7100,6 +7325,16 @@ async function saveFocusPick(index: number): Promise<void> {
   selectedPresetId = preset.id;
   renderPresetSelect();
   applyPreset(preset);
+  rememberFocusResult({
+    presetId: preset.id,
+    presetName: preset.name,
+    square: square.index,
+    label: square.label,
+    variable: focusPlan?.variable,
+    focusZ: savedZ,
+    powerPercent: square.powerPercent,
+    speedMmMin: square.speedMmMin,
+  });
   $("focus-status").textContent = `Saved square ${square.index} on ${preset.name}.`;
 }
 
