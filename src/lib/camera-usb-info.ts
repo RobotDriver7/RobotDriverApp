@@ -7,6 +7,7 @@ export interface UsbInfoRow {
   product: string;
   serial: string;
   source: "usb" | "serial";
+  permitted?: boolean;
 }
 
 export interface UsbInfoReport {

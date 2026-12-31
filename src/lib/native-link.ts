@@ -14,6 +14,7 @@ interface NativeUsbRow {
   serialNumber: string;
   manufacturerName?: string;
   productName?: string;
+  permitted?: boolean;
 }
 
 interface NativeEndpoint {
@@ -72,8 +73,12 @@ export function nativeLinkActive(): boolean {
 /** Connected USB devices, including ones the app has not opened yet. */
 export async function listNativeUsb(): Promise<NativeUsbRow[]> {
   if (!nativeLinkActive()) return [];
-  const listed = await Link.usbListAll();
-  return listed.devices;
+  try {
+    const listed = await Link.usbListAll();
+    return Array.isArray(listed?.devices) ? listed.devices : [];
+  } catch (error) {
+    throw error instanceof Error ? error : new Error("USB info could not be read.");
+  }
 }
 
 /** Ask for USB permission so the serial, manufacturer, and product can be read. */
