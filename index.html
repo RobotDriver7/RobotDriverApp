@@ -102,7 +102,6 @@
           <div class="row">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
-            <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding RobotDriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
           </div>
           <div class="row">
             <button id="mock" type="button">Mock arm</button>
@@ -134,6 +133,8 @@
             </label>
             <label class="check"><input id="show-all-ports" type="checkbox" /> Show all serial ports</label>
             <p class="note">Wi-Fi cannot run a job from this page. Bluetooth is the wireless path.</p>
+            <button id="ble-other-arm" type="button">Choose a different arm</button>
+            <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding RobotDriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
             <button id="ble-scan" type="button">Scan Bluetooth services</button>
             <p id="ble-scan-status" class="note">Scan lists services. If the arm is already connected, the scan leaves that link open.</p>
             <pre id="ble-scan-out" class="code"></pre>
@@ -393,6 +394,7 @@
             <button id="show-photo" type="button" aria-pressed="false">Raw photo</button>
           </div>
           <div class="stage" id="preview-stage">
+            <img id="tour-preview-art" class="tour-preview-art" src="/tour-preview-arm.jpg" alt="White robot arm idling above a partly engraved workpiece on the green grid mat" />
             <canvas id="view" width="576" height="432" aria-label="Top-down mat map with the workpiece and design"></canvas>
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
@@ -923,13 +925,16 @@
             </select>
             <div class="seg" id="step-seg" role="group" aria-label="Jog step"></div>
           </label>
-          <label>Jog feel
-            <select id="jog-feel" class="visually-hidden" aria-hidden="true" tabindex="-1">
-              <option value="smooth" selected>Smooth</option>
-              <option value="normal">Normal</option>
-            </select>
-            <div class="seg" id="jog-feel-seg" role="group" aria-label="Jog feel"></div>
-          </label>
+          <div class="label-row">
+            <label>Jog feel
+              <select id="jog-feel" class="visually-hidden" aria-hidden="true" tabindex="-1">
+                <option value="smooth" selected>Smooth</option>
+                <option value="normal">Fast</option>
+              </select>
+              <div class="seg" id="jog-feel-seg" role="group" aria-label="Jog feel"></div>
+            </label>
+            <button class="help-btn" type="button" data-help="Smooth: gentle, controlled moves for precise positioning. Fast: the arm's full jog speed for covering distance." aria-label="About jog feel">?</button>
+          </div>
           <p class="note">Tap for one step. Hold to keep moving. A diagonal is one straight move. Release stops the arm. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p>
           <div class="jog jog-pad">
             <button type="button" data-jog="X-Y+">X− Y+</button>
@@ -1039,7 +1044,7 @@
           <p class="note">No camera: locate the mat once for the job from the bottom-left and bottom-right ruler corners, then line the piece up with the printed grid and tap the matching spot on the map. Tape or a corner stop can stay as extra references. Mount the arm base and the mat on a shared baseboard so they move together.</p>
           <p class="note">Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
           <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
-          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
+          <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
           <p class="note">The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced. Mount the arm base and the mat on a shared baseboard so they move together.</p>
         </div>
         <div class="card">

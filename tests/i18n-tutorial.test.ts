@@ -9,6 +9,11 @@ const credits = readFileSync(new URL("../CREDITS.md", import.meta.url), "utf8");
 describe("tutorial, styles, and credits", () => {
   it("ships coach marks, style cards, and an about screen", () => {
     expect(html).toMatch(/id="tour"/);
+    expect(html).toMatch(/tour-preview-arm\.jpg/);
+    expect(html).toMatch(/Smooth: gentle, controlled moves for precise positioning\. Fast: the arm's full jog speed for covering distance\./);
+    expect(html).toMatch(/<option value="normal">Fast<\/option>/);
+    expect(html).toMatch(/id="ble-other-arm"/);
+    expect(html).not.toMatch(/Reconnect Bluetooth<\/button>\s*<button class="help-btn"/);
     expect(html).toMatch(/id="tour-next"/);
     expect(html).toMatch(/id="show-tutorial"/);
     expect(html).toMatch(/id="about-card"/);

@@ -10,6 +10,14 @@ export interface TipSpec {
   id: string;
   title: string;
   body: string;
+  target?: string;
+}
+
+export interface SpotBox {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
 }
 
 const TOUR_KEY = "huenit-tour-seen";
@@ -42,10 +50,51 @@ export function reducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+export function dockSide(targetMid: number, viewportHeight: number): "top" | "bottom" {
+  return targetMid >= viewportHeight / 2 ? "top" : "bottom";
+}
+
+export function boxesOverlap(a: SpotBox, b: SpotBox, gap = 0): boolean {
+  return a.bottom + gap > b.top && a.top - gap < b.bottom && a.right + gap > b.left && a.left - gap < b.right;
+}
+
+export function clipSpotAwayFromCard(spot: SpotBox, card: SpotBox, gap = 8): SpotBox | null {
+  if (!boxesOverlap(spot, card, gap)) return spot;
+  const next = { ...spot };
+  const cardMid = (card.top + card.bottom) / 2;
+  const spotMid = (spot.top + spot.bottom) / 2;
+  if (cardMid <= spotMid) next.top = Math.max(next.top, card.bottom + gap);
+  else next.bottom = Math.min(next.bottom, card.top - gap);
+  if (next.bottom - next.top < 12 || next.right - next.left < 12) return null;
+  return next;
+}
+
+function visibleTarget(selector: string): HTMLElement | null {
+  for (const node of document.querySelectorAll<HTMLElement>(selector)) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+    if (node.closest(".hidden")) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    return node;
+  }
+  return null;
+}
+
+function boxOf(el: HTMLElement): SpotBox {
+  const rect = el.getBoundingClientRect();
+  return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+}
+
 export class Tutorial {
   private index = 0;
   private mode: "tour" | "tip" | null = null;
   private lastFocus: HTMLElement | null = null;
+  private hot: HTMLElement | null = null;
+  private placeGen = 0;
+  private tipTarget = "";
+  private placing = false;
+  private queued = 0;
 
   constructor(
     private steps: TourStep[],
@@ -56,8 +105,8 @@ export class Tutorial {
     $("tour-skip").addEventListener("click", () => this.close(true));
     $("tip-close").addEventListener("click", () => this.closeTip());
     window.addEventListener("keydown", (event) => this.onKey(event));
-    window.addEventListener("resize", () => this.place());
-    window.addEventListener("scroll", () => this.place(), true);
+    window.addEventListener("resize", () => this.queuePlace());
+    window.addEventListener("scroll", () => this.queuePlace(), true);
   }
 
   setCopy(steps: TourStep[], tips: Record<string, TipSpec>): void {
@@ -84,16 +133,24 @@ export class Tutorial {
     const tip = this.tips[id];
     if (!tip) return;
     this.mode = "tip";
+    this.tipTarget = tip.target || "";
     this.lastFocus = document.activeElement as HTMLElement | null;
     $("tip-title").textContent = tip.title;
     $("tip-body").textContent = tip.body;
-    $("tip-card").classList.remove("hidden");
-    $("tip-close").focus();
+    const card = $("tip-card");
+    card.classList.remove("hidden");
     markTipSeen(id);
+    const target = this.tipTarget ? visibleTarget(this.tipTarget) : null;
+    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    this.schedulePlace();
+    $("tip-close").focus();
   }
 
   private showStep(): void {
     const step = this.steps[this.index]!;
+    this.clearHot();
+    this.hideSpot();
+    document.body.classList.toggle("tour-preview", step.id === "preview");
     step.prepare?.();
     $("tour-kicker").textContent = `${this.index + 1} of ${this.steps.length}`;
     $("tour-title").textContent = step.title;
@@ -107,44 +164,299 @@ export class Tutorial {
       dot.className = index === this.index ? "on" : "";
       dots.append(dot);
     });
-    window.setTimeout(() => this.place(), reducedMotion() ? 0 : 220);
-    window.setTimeout(() => this.place(), reducedMotion() ? 40 : 480);
+    const target = visibleTarget(step.target);
+    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    this.schedulePlace();
     $("tour-next").focus();
   }
 
+  private schedulePlace(): void {
+    const gen = ++this.placeGen;
+    const run = () => {
+      if (gen !== this.placeGen) return;
+      this.place();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    window.setTimeout(run, reducedMotion() ? 40 : 320);
+    window.setTimeout(run, reducedMotion() ? 80 : 640);
+  }
+
+  private queuePlace(): void {
+    if (this.placing || !this.mode) return;
+    window.clearTimeout(this.queued);
+    this.queued = window.setTimeout(() => this.place(), 80);
+  }
+
   private place(): void {
-    if (this.mode !== "tour") return;
-    const step = this.steps[this.index]!;
-    const target = document.querySelector<HTMLElement>(step.target);
-    const spot = $("tour-spot");
-    const dim = $("tour-dim");
-    if (!target) {
-      spot.style.opacity = "0";
-      dim.style.clipPath = "";
+    if (this.placing) return;
+    this.placing = true;
+    try {
+      this.placeNow();
+    } finally {
+      window.setTimeout(() => {
+        this.placing = false;
+      }, 120);
+    }
+  }
+
+  private placeNow(): void {
+    if (this.mode === "tip") {
+      this.placeTip();
       return;
     }
-    target.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
-    const rect = target.getBoundingClientRect();
-    const pad = 8;
-    const x = Math.max(8, rect.left - pad);
-    const y = Math.max(8, rect.top - pad);
-    const w = Math.min(window.innerWidth - x - 8, rect.width + pad * 2);
-    const h = Math.min(window.innerHeight - y - 8, rect.height + pad * 2);
-    spot.style.opacity = "1";
-    spot.style.left = `${x}px`;
-    spot.style.top = `${y}px`;
-    spot.style.width = `${w}px`;
-    spot.style.height = `${h}px`;
-    dim.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x}px ${y}px, ${x}px ${y + h}px, ${x + w}px ${y + h}px, ${x + w}px ${y}px, ${x}px ${y}px)`;
+    if (this.mode !== "tour") return;
+    const step = this.steps[this.index]!;
+    const target = visibleTarget(step.target);
     const card = $("tour-card");
-    if (window.innerWidth < 720) {
-      card.style.top = "auto";
-      card.style.bottom = "calc(88px + env(safe-area-inset-bottom))";
+    if (!target) {
+      this.clearHot();
+      this.hideSpot();
+      this.dockCard(card, null);
+      this.reserve(null);
+      return;
+    }
+    this.markHot(target);
+    let rect = target.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) {
+      this.hideSpot();
+      this.dockCard(card, null);
+      this.reserve(null);
+      return;
+    }
+    this.settle(card, target);
+    rect = target.getBoundingClientRect();
+    const spot = this.spotlight(rect, card);
+    if (!spot) {
+      this.hideSpot();
+      return;
+    }
+    this.drawSpot(spot);
+  }
+
+  private placeTip(): void {
+    const card = $("tip-card");
+    const target = this.tipTarget ? visibleTarget(this.tipTarget) : null;
+    if (!target) {
+      this.dockCard(card, null);
+      this.reserve(card);
+      return;
+    }
+    this.settle(card, target);
+    const home = document.getElementById("home");
+    const motors = document.getElementById("motors-off");
+    const jogBlocked = this.tipTarget.includes("jog-pad") && [home, motors].some((node) => node && boxesOverlap(boxOf(card), boxOf(node), 4));
+    if (jogBlocked || this.tipHitsControls(card)) {
+      const other = jogBlocked || card.dataset.dock !== "top" ? "top" : "bottom";
+      this.dockCard(card, boxOf(target), other);
+      this.reserve(card);
+      this.scrollIntoFreeBand(target, card);
+      this.scrollClear(target, card);
+      if (home && this.tipTarget.includes("jog-pad")) this.scrollIntoFreeBand(home, card);
+    }
+  }
+
+  private tipHitsControls(card: HTMLElement): boolean {
+    const box = boxOf(card);
+    const root = document.querySelector<HTMLElement>(".tab:not(.hidden)");
+    if (!root) return false;
+    return [...root.querySelectorAll<HTMLElement>("button, .jog-pad, canvas")].some((node) => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8 || node.closest(".hidden")) return false;
+      return boxesOverlap(box, { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }, 2);
+    });
+  }
+
+  private scrollIntoFreeBand(target: HTMLElement, card: HTMLElement): void {
+    if (target.closest(".flow")) return;
+    const cardBox = boxOf(card);
+    const topLimit = card.dataset.dock === "top" ? cardBox.bottom + 12 : 12;
+    const bottomLimit = card.dataset.dock === "bottom" ? cardBox.top - 12 : window.innerHeight - 100;
+    const rect = target.getBoundingClientRect();
+    if (rect.top < topLimit) window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
+    else if (rect.bottom > bottomLimit) window.scrollBy({ top: rect.bottom - bottomLimit, behavior: "auto" });
+    const again = target.getBoundingClientRect();
+    if (again.bottom > bottomLimit && again.top > topLimit) {
+      window.scrollBy({ top: again.bottom - bottomLimit, behavior: "auto" });
+    }
+  }
+
+  private settle(card: HTMLElement, target: HTMLElement): void {
+    this.dockCard(card, boxOf(target));
+    this.reserve(card);
+    if (getComputedStyle(target).position !== "fixed") {
+      target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+    }
+    this.dockCard(card, boxOf(target));
+    this.reserve(card);
+    this.scrollClear(target, card);
+    this.dockCard(card, boxOf(target));
+    this.reserve(card);
+    this.scrollIntoFreeBand(target, card);
+    if (boxesOverlap(boxOf(target), boxOf(card), 6)) {
+      const flipped = card.dataset.dock === "top" ? "bottom" : "top";
+      this.dockCard(card, boxOf(target), flipped);
+      this.reserve(card);
+      this.scrollClear(target, card);
+      if (boxesOverlap(boxOf(target), boxOf(card), 6)) {
+        const other = flipped === "top" ? "bottom" : "top";
+        const first = this.overlapArea(target, card);
+        this.dockCard(card, boxOf(target), other);
+        this.reserve(card);
+        if (this.overlapArea(target, card) > first) {
+          this.dockCard(card, boxOf(target), flipped);
+          this.reserve(card);
+        }
+      }
+    }
+    this.keepHotOnScreen(target);
+  }
+
+  private overlapArea(target: HTMLElement, card: HTMLElement): number {
+    const a = boxOf(target);
+    const b = boxOf(card);
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  private reserve(card: HTMLElement | null): void {
+    if (!card || card.classList.contains("hidden")) {
+      document.body.style.paddingTop = "";
+      document.body.style.paddingBottom = "";
+      document.body.classList.remove("coach-top", "coach-bottom");
+      return;
+    }
+    const h = Math.ceil(card.getBoundingClientRect().height) + 20;
+    document.body.classList.toggle("coach-top", card.dataset.dock === "top");
+    document.body.classList.toggle("coach-bottom", card.dataset.dock !== "top");
+    if (card.dataset.dock === "top") {
+      document.body.style.paddingTop = `${h}px`;
+      document.body.style.paddingBottom = "";
     } else {
-      card.style.bottom = "auto";
-      const below = y + h + 12;
-      const cardTop = below + card.offsetHeight < window.innerHeight - 12 ? below : Math.max(12, y - card.offsetHeight - 12);
-      card.style.top = `${cardTop}px`;
+      document.body.style.paddingTop = "";
+      document.body.style.paddingBottom = `${h + 96}px`;
+    }
+  }
+
+  private keepHotOnScreen(target: HTMLElement): void {
+    if (!target.classList.contains("tour-hot-grow")) return;
+    target.style.transform = "";
+    const rect = target.getBoundingClientRect();
+    let dx = 0;
+    let dy = 0;
+    if (rect.left < 8) dx = 8 - rect.left;
+    if (rect.right > window.innerWidth - 8) dx = window.innerWidth - 8 - rect.right;
+    if (rect.top < 8) dy = 8 - rect.top;
+    if (rect.bottom > window.innerHeight - 18) dy = window.innerHeight - 18 - rect.bottom;
+    if (rect.right > window.innerWidth - 12) dx = window.innerWidth - 12 - rect.right;
+    target.style.transform = dx || dy ? `translate(${dx}px, ${dy}px) scale(1.18)` : "";
+  }
+
+  private spotlight(rect: DOMRect, card: HTMLElement): SpotBox | null {
+    const pad = 8;
+    const margin = 12;
+    let spot: SpotBox = {
+      left: rect.left - pad,
+      top: rect.top - pad,
+      right: rect.right + pad,
+      bottom: rect.bottom + pad,
+    };
+    spot.left = Math.max(margin, spot.left);
+    spot.top = Math.max(margin, spot.top);
+    spot.right = Math.min(window.innerWidth - margin, spot.right);
+    spot.bottom = Math.min(window.innerHeight - margin, spot.bottom);
+    const clipped = clipSpotAwayFromCard(spot, boxOf(card), 8);
+    if (!clipped) return null;
+    if (clipped.right - clipped.left < 12 || clipped.bottom - clipped.top < 12) return null;
+    return clipped;
+  }
+
+  private drawSpot(spot: SpotBox): void {
+    const node = $("tour-spot");
+    const dim = $("tour-dim");
+    const x = spot.left;
+    const y = spot.top;
+    const w = spot.right - spot.left;
+    const h = spot.bottom - spot.top;
+    node.classList.remove("off");
+    node.style.opacity = "1";
+    node.style.left = `${x}px`;
+    node.style.top = `${y}px`;
+    node.style.width = `${w}px`;
+    node.style.height = `${h}px`;
+    dim.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x}px ${y}px, ${x}px ${y + h}px, ${x + w}px ${y + h}px, ${x + w}px ${y}px, ${x}px ${y}px)`;
+  }
+
+  private hideSpot(): void {
+    const node = $("tour-spot");
+    node.classList.add("off");
+    node.style.opacity = "0";
+    node.style.width = "0";
+    node.style.height = "0";
+    $("tour-dim").style.clipPath = "";
+  }
+
+  private dockCard(card: HTMLElement, spot: SpotBox | null, force?: "top" | "bottom"): void {
+    const tab = 88;
+    const topSafe = 12;
+    const cardH = card.offsetHeight || 180;
+    const bottomTop = Math.max(topSafe, window.innerHeight - tab - cardH);
+    const mid = spot ? (spot.top + spot.bottom) / 2 : 0;
+    let side = force || (spot ? dockSide(mid, window.innerHeight) : "bottom");
+    if (spot && !force) {
+      const topBox = { top: topSafe, bottom: topSafe + cardH, left: 16, right: window.innerWidth - 16 };
+      const bottomBox = { top: bottomTop, bottom: bottomTop + cardH, left: 16, right: window.innerWidth - 16 };
+      const topHit = boxesOverlap(spot, topBox, 8);
+      const bottomHit = boxesOverlap(spot, bottomBox, 8);
+      if (side === "top" && topHit && !bottomHit) side = "bottom";
+      if (side === "bottom" && bottomHit && !topHit) side = "top";
+    }
+    card.dataset.dock = side;
+    card.style.left = "16px";
+    card.style.right = "16px";
+    card.style.bottom = "auto";
+    card.style.top = `${side === "top" ? topSafe : bottomTop}px`;
+  }
+
+  private scrollClear(target: HTMLElement, card: HTMLElement): void {
+    if (getComputedStyle(target).position === "fixed") return;
+    const spot = boxOf(target);
+    const box = boxOf(card);
+    if (!boxesOverlap(spot, box, 8)) return;
+    const free = card.dataset.dock === "top" ? window.innerHeight - 88 - (box.bottom + 12) : box.top - 12;
+    if (spot.bottom - spot.top > free) return;
+    if (card.dataset.dock === "top") {
+      window.scrollBy({ top: spot.top - (box.bottom + 12), behavior: "auto" });
+    } else {
+      window.scrollBy({ top: spot.bottom - (box.top - 12), behavior: "auto" });
+    }
+  }
+
+  private markHot(target: HTMLElement): void {
+    if (this.hot !== target) {
+      this.clearHot();
+      const rect = target.getBoundingClientRect();
+      const originX = rect.left < 20 ? "left" : rect.right > window.innerWidth - 20 ? "right" : "center";
+      const originY = rect.bottom > window.innerHeight - 100 ? "bottom" : rect.top < 20 ? "top" : "center";
+      target.style.transformOrigin = `${originX} ${originY}`;
+      target.classList.add("tour-hot");
+      const fits = rect.width * 1.18 <= window.innerWidth - 24 && rect.height * 1.18 <= window.innerHeight - 24;
+      if (fits && rect.height <= 140) target.classList.add("tour-hot-grow");
+      this.hot = target;
+    }
+  }
+
+  private clearHot(): void {
+    if (this.hot) {
+      this.hot.classList.remove("tour-hot", "tour-hot-grow");
+      this.hot.style.transformOrigin = "";
+      this.hot.style.transform = "";
+    }
+    this.hot = null;
+    for (const node of document.querySelectorAll<HTMLElement>(".tour-hot")) {
+      node.classList.remove("tour-hot", "tour-hot-grow");
+      node.style.transformOrigin = "";
+      node.style.transform = "";
     }
   }
 
@@ -166,6 +478,11 @@ export class Tutorial {
   private close(mark: boolean): void {
     if (mark) markTourSeen();
     this.mode = null;
+    this.placeGen += 1;
+    this.clearHot();
+    this.hideSpot();
+    this.reserve(null);
+    document.body.classList.remove("tour-preview");
     $("tour").classList.add("hidden");
     document.body.classList.remove("tour-open");
     this.lastFocus?.focus();
@@ -173,7 +490,9 @@ export class Tutorial {
 
   private closeTip(): void {
     this.mode = null;
+    this.placeGen += 1;
     $("tip-card").classList.add("hidden");
+    this.reserve(null);
     this.lastFocus?.focus();
   }
 

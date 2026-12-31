@@ -1727,6 +1727,9 @@ $("mock").addEventListener("click", () => {
 $("bluetooth").addEventListener("click", () => {
   void connectChosenBluetooth();
 });
+$("ble-other-arm").addEventListener("click", () => {
+  void connectChosenBluetooth();
+});
 $("allow-ble").addEventListener("click", () => {
   void connectChosenBluetooth();
 });
@@ -3245,7 +3248,7 @@ function showToolsPage(page: string): void {
   }
   closeSheets();
   renderNav();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
   tutorial?.dismissTip();
   tutorial?.maybeTip(page ? "tools" : "tools");
 }
@@ -3314,7 +3317,7 @@ function showTab(name: string, flow = ""): void {
   if (name === "jobs") void renderJobs();
   if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
   if (name === "arm") renderPose();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
   tutorial?.dismissTip();
   tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
 }
@@ -6998,20 +7001,20 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
       { id: "design", target: "#design-card", title: t("tour.designTitle"), body: t("tour.designBody"), prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
       { id: "preview", target: "#preview-stage", title: t("tour.previewTitle"), body: t("tour.previewBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
       { id: "confirm", target: "#confirm-place", title: t("tour.confirmTitle"), body: t("tour.confirmBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
-      { id: "frame", target: "#frame", title: t("tour.frameTitle"), body: t("tour.frameBody"), prepare: () => showTab("run", "burn") },
+      { id: "frame", target: "#frame", title: t("tour.frameTitle"), body: t("tour.frameBody"), prepare: () => showToolsPage("placement") },
       { id: "burn", target: "#run", title: t("tour.burnTitle"), body: t("tour.burnBody"), prepare: () => showTab("run", "burn") },
       { id: "diagnostics", target: "[data-root='diagnostics']", title: t("tour.diagTitle"), body: t("tour.diagBody"), prepare: () => showRoot("diagnostics") },
       { id: "help", target: "[data-root='help']", title: t("tour.helpTitle"), body: t("tour.helpBody"), prepare: () => showRoot("help") },
     ],
     tips: {
-      connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody") },
-      design: { id: "design", title: t("tour.designTitle"), body: t("tour.designBody") },
-      preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody") },
-      arm: { id: "arm", title: t("tour.jogTitle"), body: t("tour.jogBody") },
-      run: { id: "run", title: t("tour.burnTitle"), body: t("tour.burnBody") },
-      diagnostics: { id: "diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody") },
-      help: { id: "help", title: t("tour.helpTitle"), body: t("tour.helpBody") },
-      tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here." },
+      connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody"), target: "#connect, #bluetooth, #mock" },
+      design: { id: "design", title: t("tour.designTitle"), body: t("tour.designBody"), target: "#design-card" },
+      preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody"), target: "#preview-stage, #preview-card" },
+      arm: { id: "arm", title: t("tour.jogTitle"), body: t("tour.jogBody"), target: ".jog-pad" },
+      run: { id: "run", title: t("tour.burnTitle"), body: t("tour.burnBody"), target: "#run" },
+      diagnostics: { id: "diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody"), target: "#test-connection-diag" },
+      help: { id: "help", title: t("tour.helpTitle"), body: t("tour.helpBody"), target: "#help-card" },
+      tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here.", target: "#tools-index, #tab-tools .card:not(.hidden)" },
     },
   };
 }
