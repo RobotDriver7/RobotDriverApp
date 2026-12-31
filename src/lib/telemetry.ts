@@ -1,6 +1,6 @@
 const INSTALL_KEY = "robotdriver-install-id";
 const NAME_KEY = "robotdriver-device-name";
-const OPT_KEY = "robotdriver-diag-opt-in";
+const DEVICE_KEY = "robotdriver-diag-device-key";
 const QUEUE_KEY = "robotdriver-diag-queue";
 const PUBLISHED = "https://robotdriver.apps.grok.bot/api/diag";
 
@@ -20,11 +20,12 @@ function storage(): Storage | null {
 }
 
 export function diagnosticsEnabled(): boolean {
-  return storage()?.getItem(OPT_KEY) === "1";
+  return Boolean(storage()?.getItem(DEVICE_KEY));
 }
 
-export function setDiagnosticsEnabled(on: boolean): void {
-  storage()?.setItem(OPT_KEY, on ? "1" : "0");
+export function clearDiagnosticsUnlock(): void {
+  storage()?.removeItem(DEVICE_KEY);
+  storage()?.removeItem("robotdriver-diag-opt-in");
 }
 
 export function deviceName(): string {
@@ -50,6 +51,10 @@ function endpoint(): string {
   return PUBLISHED;
 }
 
+function deviceKey(): string {
+  return storage()?.getItem(DEVICE_KEY) || "";
+}
+
 function readQueue(): TelemetryEvent[] {
   try {
     const parsed = JSON.parse(storage()?.getItem(QUEUE_KEY) || "[]") as unknown;
@@ -61,6 +66,19 @@ function readQueue(): TelemetryEvent[] {
 
 function writeQueue(events: TelemetryEvent[]): void {
   storage()?.setItem(QUEUE_KEY, JSON.stringify(events.slice(-200)));
+}
+
+export async function unlockDiagnostics(code: string): Promise<string> {
+  const response = await fetch(endpoint(), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "unlock", installId: installId(), code }),
+  });
+  const body = await response.json().catch(() => ({})) as { deviceKey?: string; error?: string };
+  if (!response.ok || !body.deviceKey) return body.error || "Owner code was not accepted.";
+  storage()?.setItem(DEVICE_KEY, body.deviceKey);
+  storage()?.removeItem("robotdriver-diag-opt-in");
+  return "";
 }
 
 export function noteTelemetry(kind: TelemetryEvent["kind"], text: string, data?: Record<string, string | number>): void {
@@ -82,8 +100,12 @@ export async function flushTelemetry(): Promise<boolean> {
     const response = await fetch(endpoint(), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ installId: installId(), deviceName: deviceName(), events: batch }),
+      body: JSON.stringify({ installId: installId(), deviceName: deviceName(), deviceKey: deviceKey(), events: batch }),
     });
+    if (response.status === 401) {
+      clearDiagnosticsUnlock();
+      return false;
+    }
     if (!response.ok) return false;
     writeQueue(queue.slice(batch.length));
     return true;
@@ -94,6 +116,7 @@ export async function flushTelemetry(): Promise<boolean> {
 
 export function startTelemetry(): void {
   installId();
+  storage()?.removeItem("robotdriver-diag-opt-in");
   window.setInterval(() => { void flushTelemetry(); }, 30_000);
   window.addEventListener("pagehide", () => { void flushTelemetry(); });
   window.addEventListener("error", (event) => {

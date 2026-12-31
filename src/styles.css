@@ -331,6 +331,7 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 #reset-estimate { width: 100%; margin-top: 4px; }
 #link-quality { grid-column: 1 / -1; margin: 0; }
 .note, .status, .pose { color: var(--muted); font-size: 1rem; font-weight: 550; }
+.version-tap { width: auto; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 550; text-align: left; }
 #preset-note { margin-top: 8px; }
 .pose { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 650; }
 .next-card {

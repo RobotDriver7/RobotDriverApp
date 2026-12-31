@@ -127,13 +127,14 @@ import {
 } from "./lib/setup-assistant";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
 import {
+  clearDiagnosticsUnlock,
   deviceName,
   diagnosticsEnabled,
   flushTelemetry,
   noteTelemetry,
   setDeviceName,
-  setDiagnosticsEnabled,
   startTelemetry,
+  unlockDiagnostics,
 } from "./lib/telemetry";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -9389,23 +9390,50 @@ onBleDiagnostics(() => {
   const last = lines[lines.length - 1];
   if (last) noteTelemetry("diag", last);
 });
-const diagOpt = document.getElementById("diag-opt-in") as HTMLInputElement | null;
 const diagName = document.getElementById("diag-device-name") as HTMLInputElement | null;
-if (diagOpt) {
-  diagOpt.checked = diagnosticsEnabled();
-  diagOpt.addEventListener("change", () => {
-    setDiagnosticsEnabled(diagOpt.checked);
-    $("diag-share-status").textContent = diagOpt.checked
-      ? "Sharing is on. Reports leave this phone about every 30 seconds."
-      : "Diagnostics stay on this phone until sharing is on.";
-    if (diagOpt.checked) {
-      noteTelemetry("usage", "diagnostics enabled");
-      void flushTelemetry();
-    }
-  });
+const ownerUnlock = document.getElementById("owner-unlock");
+const ownerTools = document.getElementById("owner-diag-tools");
+let versionTaps = 0;
+let versionTapAt = 0;
+function showOwnerTools(): void {
+  ownerTools?.classList.toggle("hidden", !diagnosticsEnabled());
+  if (diagName) diagName.value = deviceName();
 }
+$("app-version").addEventListener("click", () => {
+  const now = Date.now();
+  versionTaps = now - versionTapAt > 2500 ? 1 : versionTaps + 1;
+  versionTapAt = now;
+  if (versionTaps < 7) return;
+  versionTaps = 0;
+  ownerUnlock?.classList.remove("hidden");
+  showOwnerTools();
+  $("owner-unlock-status").textContent = diagnosticsEnabled()
+    ? "This device is unlocked. Diagnostics can leave this phone."
+    : "Enter the owner code.";
+});
+$("owner-unlock-btn").addEventListener("click", () => {
+  const codeInput = $("owner-code") as HTMLInputElement;
+  const code = codeInput.value;
+  codeInput.value = "";
+  $("owner-unlock-status").textContent = "Checking the owner code…";
+  void unlockDiagnostics(code).then((error) => {
+    if (error) {
+      $("owner-unlock-status").textContent = error;
+      showOwnerTools();
+      return;
+    }
+    $("owner-unlock-status").textContent = "This device is unlocked. Diagnostics can leave this phone.";
+    showOwnerTools();
+    noteTelemetry("usage", "diagnostics unlocked");
+    void flushTelemetry();
+  });
+});
+$("owner-diag-stop").addEventListener("click", () => {
+  clearDiagnosticsUnlock();
+  showOwnerTools();
+  $("owner-unlock-status").textContent = "Diagnostics stay on this phone.";
+});
 if (diagName) {
-  diagName.value = deviceName();
   diagName.addEventListener("change", () => setDeviceName(diagName.value));
 }
 $("diag-email-report").addEventListener("click", () => {

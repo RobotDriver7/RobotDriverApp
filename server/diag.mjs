@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
@@ -21,10 +21,14 @@ function diagToken() {
 }
 
 function safeEqual(left, right) {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+function hashKey(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
 }
 
 export function sanitizeText(value) {
@@ -59,11 +63,12 @@ async function sql(text, params = []) {
   }
   if (published()) throw new Error("DATABASE_URL is not set");
   cache.diagLocal ??= startLocal();
-  return (await (await cache.diagLocal).query(text, params)).rows;
+  const db = await cache.diagLocal;
+  await applyLocalMigrations(db);
+  return (await db.query(text, params)).rows;
 }
 
-async function startLocal() {
-  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+async function applyLocalMigrations(db) {
   await db.exec("create table if not exists schema_migrations (name text primary key)");
   const done = new Set((await db.query("select name from schema_migrations")).rows.map((row) => row.name));
   const files = (await readdir("migrations").catch(() => [])).filter((file) => file.endsWith(".sql")).sort();
@@ -71,11 +76,16 @@ async function startLocal() {
     await db.exec(await readFile(`migrations/${file}`, "utf8"));
     await db.query("insert into schema_migrations (name) values ($1)", [file]);
   }
+}
+
+async function startLocal() {
+  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  await applyLocalMigrations(db);
   return db;
 }
 
 function json(status, body) {
-  return { status, headers: { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" }, body: JSON.stringify(body) };
+  return { status, headers: { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET, POST, OPTIONS" }, body: JSON.stringify(body) };
 }
 
 export async function handleDiagRequest({ method, url, body }) {
@@ -91,6 +101,25 @@ export async function handleDiagRequest({ method, url, body }) {
     }
     const installId = sanitizeText(payload.installId || "").slice(0, 80);
     if (!/^[a-zA-Z0-9-]{8,80}$/.test(installId)) return json(400, { error: "Install id is missing." });
+    if (payload.action === "unlock") {
+      const expected = diagToken();
+      if (!expected) return json(503, { error: "Diagnostics token is not configured." });
+      const code = String(payload.code || "");
+      if (!safeEqual(code, expected)) return json(401, { error: "Owner code was not accepted." });
+      const deviceKey = randomBytes(32).toString("hex");
+      await sql(
+        "insert into diag_devices (install_id, key_hash, unlocked_at) values ($1, $2, now()) on conflict (install_id) do update set key_hash = excluded.key_hash, unlocked_at = now()",
+        [installId, hashKey(deviceKey)],
+      );
+      return json(200, { ok: true, deviceKey });
+    }
+    const deviceKey = String(payload.deviceKey || "");
+    const unlocked = deviceKey
+      ? await sql("select key_hash from diag_devices where install_id = $1", [installId])
+      : [];
+    if (!unlocked[0] || !safeEqual(unlocked[0].key_hash, hashKey(deviceKey))) {
+      return json(401, { error: "This device is not unlocked for diagnostics." });
+    }
     const deviceName = sanitizeText(payload.deviceName || "").slice(0, 40);
     const events = Array.isArray(payload.events) ? payload.events.slice(0, MAX_EVENTS).map(sanitizeEvent) : [];
     if (!events.length) return json(400, { error: "No events." });
