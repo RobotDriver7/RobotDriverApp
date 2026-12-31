@@ -44,14 +44,14 @@ export function drawLiveOverlay(ctx: CanvasRenderingContext2D, input: LiveOverla
         matMmToArm(input.matPose, { x: inch * 25.4, y: 0 }),
         matMmToArm(input.matPose, { x: inch * 25.4, y: 6 * 25.4 }),
       ], input);
-      stroke(ctx, line, "rgba(180, 230, 190, 0.85)", 1);
+      stroke(ctx, line, "rgba(180, 230, 190, 0.95)", 1.6);
     }
     for (let inch = 0; inch <= 6; inch++) {
       const line = project([
         matMmToArm(input.matPose, { x: 0, y: inch * 25.4 }),
         matMmToArm(input.matPose, { x: 8 * 25.4, y: inch * 25.4 }),
       ], input);
-      stroke(ctx, line, "rgba(180, 230, 190, 0.85)", 1);
+      stroke(ctx, line, "rgba(180, 230, 190, 0.95)", 1.6);
     }
   }
   if (input.workpiece && input.workpiece.length > 2) {
@@ -59,14 +59,14 @@ export function drawLiveOverlay(ctx: CanvasRenderingContext2D, input: LiveOverla
   }
   if (input.placement) {
     const corners = project(placementCorners(input.placement), input);
-    stroke(ctx, corners, "#e2c56a", 2, true);
+    stroke(ctx, corners, "#e2c56a", 3, true);
     if (corners.length === 4) {
       const handle = corners[2]!;
       ctx.fillStyle = "#e2c56a";
-      ctx.fillRect(handle.x - 7, handle.y - 7, 14, 14);
+      ctx.fillRect(handle.x - 9, handle.y - 9, 18, 18);
       const top = { x: (corners[2]!.x + corners[3]!.x) / 2, y: (corners[2]!.y + corners[3]!.y) / 2 };
       ctx.beginPath();
-      ctx.arc(top.x, top.y - 16, 8, 0, Math.PI * 2);
+      ctx.arc(top.x, top.y - 18, 10, 0, Math.PI * 2);
       ctx.fill();
     }
     if (input.designLines && input.designSize) {

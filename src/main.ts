@@ -502,6 +502,17 @@ let cameraJobRunning = false;
 let cameraLink: { latestFrame(): Uint8Array | null; close(): Promise<void> } | null = null;
 let liveRunning = false;
 let liveFrozen = false;
+let liveStatusHoldUntil = 0;
+
+function setLiveStatus(text: string, holdMs = 0): void {
+  $("live-status").textContent = text;
+  if (holdMs) liveStatusHoldUntil = Date.now() + holdMs;
+}
+
+function refreshLiveStatus(text: string): void {
+  if (Date.now() < liveStatusHoldUntil) return;
+  $("live-status").textContent = text;
+}
 let liveBusy = false;
 let liveTimer = 0;
 let liveWristDeg = 0;
@@ -3212,7 +3223,7 @@ let taughtDraft: { z: number; inner?: number; outer?: number } | null = null;
 function applyTaughtLimits(): void {
   const bands = loadTaughtLimits(limitsDeviceKey());
   setTaughtBands(bands);
-  const status = document.getElementById("teach-status");
+  const status = document.getElementById("limit-teach-status");
   if (!status) return;
   if (!bands.length) {
     status.textContent = "Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.";
@@ -3838,7 +3849,7 @@ function drawNoCameraPicture(): void {
   viewCtx.textAlign = "start";
   $("map-readout").textContent = NO_CAMERA_PICTURE;
   const note = document.getElementById("no-camera-picture");
-  if (note) note.classList.remove("hidden");
+  if (note) note.classList.toggle("hidden", liveRunning && !!liveBitmap);
 }
 
 function drawView(): void {
@@ -4045,6 +4056,24 @@ function livePose(): CapturePose {
   return { x: currentPose.x, y: currentPose.y, z: currentPose.z, wristDeg: liveWristDeg };
 }
 
+function alignLivePlacement(): void {
+  if (placementConfirmed) return;
+  const current = livePlacement();
+  if (Math.abs(current.centerX) > 0.05 || Math.abs(current.centerY - 200) > 0.05) return;
+  if (lastLink !== "mock") return;
+  const found = detectOnPhoto(imageFromRgba(renderPhotoMat()));
+  if (!found.piece) return;
+  const pose = matFit?.pose ?? defaultSampleMatPose().pose;
+  const center = matMmToArm(pose, found.piece.centerMatMm);
+  writePlacement({
+    centerX: center.x,
+    centerY: center.y,
+    widthMm: Math.max(24, found.piece.widthMm * 0.72),
+    heightMm: Math.max(24, found.piece.heightMm * 0.72),
+    rotationDeg: found.piece.angleDeg,
+  });
+}
+
 function livePlacement(): JobPlacement {
   return {
     centerX: num("place-x"),
@@ -4085,6 +4114,7 @@ function drawLiveCanvas(): void {
     }
     ctx.drawImage(liveBitmap, 0, 0);
     document.getElementById("live-empty")?.classList.add("hidden");
+    document.getElementById("no-camera-picture")?.classList.add("hidden");
   } else {
     ctx.fillStyle = "#0c0e12";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -4172,13 +4202,13 @@ async function pumpLiveView(): Promise<void> {
   try {
     if (lastLink === "mock") {
       await showMockLiveFrame();
-      $("live-status").textContent = `${liveFrozen ? "Frozen mock frame." : "Mock live view."} Drag the design on the picture.${liveAlignNote()}`;
+      refreshLiveStatus(`${liveFrozen ? "Frozen mock frame." : "Mock live view."} Drag the design on the picture.${liveAlignNote()}`);
       return;
     }
     const frame = cameraLink?.latestFrame();
     if (frame) {
       await showLiveFrame(frame);
-      $("live-status").textContent = `${liveFrozen ? "Frozen frame." : "Live HUENIT camera."} Drag the design on the picture.${liveAlignNote()}`;
+      refreshLiveStatus(`${liveFrozen ? "Frozen frame." : "Live HUENIT camera."} Drag the design on the picture.${liveAlignNote()}`);
       return;
     }
     if (bridgeEnabled() && session.isOpen && !cameraJobRunning) {
@@ -4203,10 +4233,11 @@ $("live-start")?.addEventListener("click", () => {
   void (async () => {
     try {
       const label = await ensureLiveSource();
+      alignLivePlacement();
       liveRunning = true;
       liveFrozen = false;
       $("live-freeze").setAttribute("aria-pressed", "false");
-      $("live-status").textContent = `${label}. Waiting for a picture.`;
+      setLiveStatus(`${label}. Waiting for a picture.`);
       if (liveTimer) window.clearInterval(liveTimer);
       liveTimer = window.setInterval(() => { void pumpLiveView(); }, lastLink === "mock" ? 200 : 120);
       await pumpLiveView();
@@ -4219,7 +4250,7 @@ $("live-stop")?.addEventListener("click", () => stopLiveView());
 $("live-freeze")?.addEventListener("click", () => {
   liveFrozen = !liveFrozen;
   $("live-freeze").setAttribute("aria-pressed", liveFrozen ? "true" : "false");
-  $("live-status").textContent = liveFrozen ? "Frame frozen." : "Live view resumed.";
+  setLiveStatus(liveFrozen ? "Frame frozen." : "Live view resumed.", 2500);
 });
 $("live-move")?.addEventListener("click", () => {
   void (async () => {
@@ -4232,7 +4263,7 @@ $("live-move")?.addEventListener("click", () => {
       : { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
     await sendLines(["G90", `G0 X${pose.x} Y${pose.y} Z${pose.z} F2400`, "M400", CMD_QUERY_POSE]);
     await readCapturePose();
-    $("live-status").textContent = "Arm is at the camera view. The overlay uses this pose.";
+    setLiveStatus("Arm is at the camera view. The overlay uses this pose.", 4000);
     drawLiveCanvas();
   })().catch((error: unknown) => {
     $("live-status").textContent = error instanceof Error ? error.message : "Could not move to the camera view.";
@@ -5625,7 +5656,7 @@ function toolTourSteps(id: string): Array<{ id: string; target: string; title: s
   }
   const card = toolById(id);
   return [
-    { id: `${id}-1`, target: `#tools-hero, #tools-index`, title: card?.title ?? "Tool", body: card?.blurb ?? "Open the tool and follow the controls on the page.", prepare: () => showToolsPage("") },
+    { id: `${id}-1`, target: cardTarget(id), title: card?.title ?? "Tool", body: card?.blurb ?? "Open the tool and follow the controls on the page.", prepare: open },
     { id: `${id}-2`, target: cardTarget(id), title: "Try the controls", body: "Use the main button on this page. The ? button plays this short guide again.", prepare: open },
   ];
 }

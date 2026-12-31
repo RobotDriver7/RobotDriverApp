@@ -185,7 +185,8 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .readout { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .preview-toggle { margin-bottom: 8px; }
 .preview-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.card, .jog-pad, #reach-caption, #tab-arm label { scroll-margin-bottom: 96px; }
+.card, .jog-pad, #reach-caption, #tab-arm label { scroll-margin-bottom: 120px; }
+#tab-tools, #tab-place, #tab-diagnostics { padding-bottom: 72px; }
 #tab-arm { padding-bottom: 88px; }
 #tab-arm label { padding-right: 108px; }
 .estop {
