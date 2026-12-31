@@ -261,6 +261,24 @@ public class RobotDriverLinkPlugin extends Plugin {
         }).start();
     }
 
+    @Override
+    public void load() {
+        ensureUsbReceiver();
+        ensureAttachReceiver();
+        noteLaunchAttach();
+    }
+
+    @PluginMethod
+    public void usbPermit(PluginCall call) {
+        String id = call.getString("id", "");
+        UsbDevice device = findUsb(id);
+        if (device == null) {
+            call.reject("That USB device is gone.");
+            return;
+        }
+        requestUsb(call, device, false);
+    }
+
     @PluginMethod
     public void usbList(PluginCall call) {
         try {
@@ -369,7 +387,9 @@ public class RobotDriverLinkPlugin extends Plugin {
             }
             JSObject row = usbRow(device);
             String serial = row.optString("serialNumber", "");
-            if (cameraPick && serial.toUpperCase().contains("HUEARM")) {
+            String product = row.optString("productName", "");
+            String label = (product + " " + serial).toUpperCase();
+            if (cameraPick && label.contains("HUEARM") && !label.contains("HUECAM")) {
                 call.reject("That USB device is the arm. Pick the camera, often named HUECAM.");
                 return;
             }
@@ -843,6 +863,68 @@ public class RobotDriverLinkPlugin extends Plugin {
         usbOpenId = null;
     }
 
+    private BroadcastReceiver attachReceiver;
+
+    private void ensureAttachReceiver() {
+        if (attachReceiver != null) return;
+        attachReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                UsbDevice device;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
+                } else {
+                    device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                }
+                if (device == null || device.getVendorId() != 0x0403 || device.getProductId() != 0x6015) return;
+                offerAttached(device);
+            }
+        };
+        IntentFilter filter = new IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getContext().registerReceiver(attachReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            getContext().registerReceiver(attachReceiver, filter);
+        }
+    }
+
+    private void noteLaunchAttach() {
+        try {
+            if (getActivity() == null || getActivity().getIntent() == null) return;
+            Intent intent = getActivity().getIntent();
+            if (!UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) return;
+            UsbDevice device;
+            if (Build.VERSION.SDK_INT >= 33) {
+                device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
+            } else {
+                device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            }
+            if (device != null) offerAttached(device);
+        } catch (Exception ignored) {
+            // The web layer can still list USB devices after launch.
+        }
+    }
+
+    private void offerAttached(UsbDevice device) {
+        UsbManager manager = usbManager();
+        if (manager == null || device == null) return;
+        if (manager.hasPermission(device)) {
+            notifyListeners("usbAttached", usbRow(device, true));
+            return;
+        }
+        try {
+            ensureUsbReceiver();
+            Intent intent = new Intent(ACTION_USB);
+            intent.setPackage(getContext().getPackageName());
+            int flags = Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
+            android.app.PendingIntent permission = android.app.PendingIntent.getBroadcast(getContext(), 1, intent, flags);
+            manager.requestPermission(device, permission);
+        } catch (Exception ignored) {
+            notifyListeners("usbAttached", usbRow(device, false));
+        }
+    }
+
     private void ensureUsbReceiver() {
         if (usbReceiver != null) return;
         usbReceiver = new BroadcastReceiver() {
@@ -850,10 +932,9 @@ public class RobotDriverLinkPlugin extends Plugin {
             public void onReceive(Context context, Intent intent) {
                 PluginCall call = pendingUsb;
                 pendingUsb = null;
-                if (call == null) return;
                 try {
                     if (intent == null || !ACTION_USB.equals(intent.getAction())) {
-                        call.reject("Allow USB access for RobotDriver");
+                        if (call != null) call.reject("Allow USB access for RobotDriver");
                         return;
                     }
                     UsbDevice device;
@@ -864,12 +945,13 @@ public class RobotDriverLinkPlugin extends Plugin {
                     }
                     boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                     if (!granted || device == null) {
-                        call.reject("Allow USB access for RobotDriver");
+                        if (call != null) call.reject("Allow USB access for RobotDriver");
                         return;
                     }
-                    finishUsbPick(call, device, pendingUsbCamera);
+                    if (call != null) finishUsbPick(call, device, pendingUsbCamera);
+                    else notifyListeners("usbAttached", usbRow(device, true));
                 } catch (Exception error) {
-                    call.reject("Allow USB access for RobotDriver");
+                    if (call != null) call.reject("Allow USB access for RobotDriver");
                 }
             }
         };

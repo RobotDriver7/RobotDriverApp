@@ -95,6 +95,10 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "commands-1", page: "commands", target: "#gcode-file", title: "Open a command file", body: "Choose a G-code file to preview the lines before anything is sent." },
     { id: "commands-2", page: "commands", target: "#save-reference", title: "Save a reference pose", body: "Jog to a marked point, then save the current pose as the reference." },
   ],
+  assistant: [
+    { id: "assistant-1", page: "assistant", target: "#plug-title", title: "Setup starts when you plug in", body: "The assistant opens for the camera or the arm. It reads the USB product name and shows each step." },
+    { id: "assistant-2", page: "assistant", target: "#plug-steps", title: "Watch the checks", body: "A checkmark means that step finished. Camera writing waits for Install update. The arm moves only after Confirm Z self-test." },
+  ],
   stop: [
     { id: "stop-1", page: "stop", target: "#corner-stop-svg", title: "Download the corner stop", body: "Download SVG or STL. Print the L at 100% scale, or cut the SVG." },
     { id: "stop-2", page: "stop", target: "#stop-card", title: "Set it on the grid", body: "The inner corner sits on the grid point you choose. The default is (1, 1)." },

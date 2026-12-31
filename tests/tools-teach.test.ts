@@ -51,6 +51,7 @@ describe("tools home and teach", () => {
       "Place with live view",
       "Teach the camera your workpiece",
       "Size it with a coin",
+      "Plug and go",
     ]);
   });
 

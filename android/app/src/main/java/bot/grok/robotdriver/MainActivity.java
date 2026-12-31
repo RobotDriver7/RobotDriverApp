@@ -1,5 +1,6 @@
 package bot.grok.robotdriver;
 
+import android.content.Intent;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.core.splashscreen.SplashScreen;
@@ -21,5 +22,11 @@ public class MainActivity extends BridgeActivity {
 
     public void markUiReady() {
         uiReady = true;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
     }
 }

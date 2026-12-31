@@ -62,6 +62,8 @@ interface RobotDriverLinkPlugin {
   usbBulkIn(options: { id: string; endpoint: number; length: number; timeoutMs: number }): Promise<{ data: string }>;
   addListener(event: "bleNotify", listener: (event: { id: string; characteristic: string; value: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: "bleDisconnected", listener: (event: { id: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "usbAttached", listener: (event: NativeUsbRow) => void): Promise<PluginListenerHandle>;
+  usbPermit(options: { id: string }): Promise<NativeUsbRow>;
 }
 
 const Link = registerPlugin<RobotDriverLinkPlugin>("RobotDriverLink");
@@ -252,6 +254,7 @@ class NativeUsbDevice implements FtdiUsbDevice {
     readonly vendorId: number,
     readonly productId: number,
     readonly serialNumber: string,
+    readonly productName: string,
   ) {}
 
   async open(): Promise<void> {
@@ -324,7 +327,7 @@ function bleDevice(row: NativeDevice): NativeBleDevice {
 function usbDevice(row: NativeUsbRow): NativeUsbDevice {
   const existing = usbDevices.get(row.id);
   if (existing) return existing;
-  const created = new NativeUsbDevice(row.id, row.vendorId, row.productId, row.serialNumber || "");
+  const created = new NativeUsbDevice(row.id, row.vendorId, row.productId, row.serialNumber || "", row.productName || "");
   usbDevices.set(row.id, created);
   return created;
 }
@@ -369,4 +372,11 @@ export function installNativeLink(): void {
   void Link.addListener("bleDisconnected", (event) => {
     bleDevices.get(event.id)?.dropped();
   });
+  void Link.addListener("usbAttached", (event) => {
+    window.dispatchEvent(new CustomEvent("robotdriver-usb-attached", { detail: event }));
+  });
+}
+
+export async function permitNativeUsb(id: string): Promise<NativeUsbRow> {
+  return Link.usbPermit({ id });
 }

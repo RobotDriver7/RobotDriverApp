@@ -29,6 +29,7 @@ export const TOOL_CARDS: ToolCard[] = [
   { id: "report", section: "Camera", title: "Camera report", blurb: "Share USB details, boot text, and test frames.", chip: "Easy · 4 min", icon: "report" },
   { id: "diagnostics", section: "Machine", title: "Diagnostics", blurb: "Test the link and copy a report.", chip: "Easy · 2 min", icon: "diagnostics" },
   { id: "setup", section: "Machine", title: "Move setup", blurb: "Carry calibration and settings to another phone.", chip: "Easy · 3 min", icon: "setup" },
+  { id: "assistant", section: "Machine", title: "Setup assistant", blurb: "Plug in the camera or arm and follow the setup steps.", chip: "Easy · 5 min", icon: "setup" },
   { id: "mat", section: "More", title: "Mat setup", blurb: "Teach the four ruler corners.", chip: "Careful · 5 min", icon: "mat" },
   { id: "lineup", section: "More", title: "Line up", blurb: "Find the workpiece and fit the design.", chip: "Easy · 3 min", icon: "lineup" },
   { id: "placement", section: "More", title: "Placement", blurb: "Frame the job before the burn.", chip: "Easy · 2 min", icon: "placement" },
@@ -47,6 +48,7 @@ export const GUIDED_PROJECTS: GuidedProject[] = [
   { id: "ai-place", title: "Place with live view", blurb: "Watch the HUENIT camera and drag the design onto the workpiece.", tools: ["live", "placement"] },
   { id: "ai-teach", title: "Teach the camera your workpiece", blurb: "Capture HUENIT frames, label the workpiece, then train on this phone.", tools: ["teach", "live"] },
   { id: "coin-size", title: "Size it with a coin", blurb: "Place a known coin by the workpiece, measure it, then place the design.", tools: ["coin", "live", "placement"] },
+  { id: "plug-and-go", title: "Plug and go", blurb: "Plug in the camera or the arm. The assistant sets it up and stops before any camera write until you tap Install update.", tools: ["assistant"] },
 ];
 
 const RECENT_KEY = "robotdriver-tools-recent";

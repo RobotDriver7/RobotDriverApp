@@ -10,9 +10,13 @@ import {
   explainBleError,
   onBleDiagnostics,
   rememberedBleDevice,
+  rememberBleDevice,
+  findGrantedHuenitDevice,
   clearBleDiagnostics,
   listenCommandAllowed,
   scanBluetoothDevice,
+  formatBleScan,
+  bleScanStatusText,
 } from "./lib/bluetooth";
 import { applyHomography, composeHomography, fitHomography, invertHomography, mapPolygon, type CalibrationPair, type Homography } from "./lib/calibration";
 import { clipLaserGcode } from "./lib/clip";
@@ -103,8 +107,34 @@ import {
   restoreCameraBridge,
   cameraInstallSupported,
   cameraInstallConnected,
+  cameraInstallStatusText,
   disconnectCameraInstall,
+  readInstalledCameraVersion,
 } from "./lib/camera-install";
+import { downloadText, rememberedCameraBackup } from "./lib/camera-repl";
+import {
+  RECOMMENDED_ACCEL,
+  RECOMMENDED_SPEED_MULTIPLIER,
+  armSelfTestCommands,
+  armSetupSteps,
+  cameraNeedsUpdate,
+  cameraSetupSteps,
+  markStep,
+  reachCheckSummary,
+  renderSetupSteps,
+  selfTestStayedOnZ,
+  type SetupStep,
+} from "./lib/setup-assistant";
+import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
+import {
+  deviceName,
+  diagnosticsEnabled,
+  flushTelemetry,
+  noteTelemetry,
+  setDeviceName,
+  setDiagnosticsEnabled,
+  startTelemetry,
+} from "./lib/telemetry";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
 import { styleName } from "./lib/style-cards";
@@ -258,6 +288,7 @@ import {
   jogHoldStartCommands,
   jogMotionCommands,
   jogMoveCommand,
+  POSE_UNCERTAIN_MESSAGE,
   jogReleaseCommands,
   jogSegmentMs,
   jogSpeedMmS,
@@ -278,7 +309,7 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, requestNativeUsbAccess } from "./lib/native-link";
+import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, permitNativeUsb, requestNativeUsbAccess } from "./lib/native-link";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
 import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
@@ -370,12 +401,17 @@ function calKey(field: CalibrationField): string {
 }
 
 const session = new GcodeSession({
-  onLog: (entry) => logLine(`${entry.kind === "tx" ? ">" : entry.kind === "rx" ? "<" : "!"} ${entry.text}`),
+  onLog: (entry) => {
+    const line = `${entry.kind === "tx" ? ">" : entry.kind === "rx" ? "<" : "!"} ${entry.text}`;
+    logLine(line);
+    logBle(line);
+  },
   onPose: (pose) => {
     currentPose = pose;
     session.notePose(pose);
     lastConfirmedPose = { ...pose };
     poseEstimated = false;
+    poseUncertain = false;
     renderPose();
     scene?.setPose(pose, laser.on, laser.power);
     updatePill();
@@ -418,7 +454,11 @@ const streamer = new GcodeStreamer({
   streamSent = progress.sent;
   streamTotal = progress.total;
   updateBurnRing(progress.total ? progress.sent / progress.total : 0);
-  if (progress.status === "done" || progress.message === "Finished") celebrateBurn();
+  if (progress.status === "done" || progress.message === "Finished") {
+    celebrateBurn();
+    noteTelemetry("usage", "job finished", { outcome: "done", sent: progress.sent, total: progress.total });
+  }
+  if (progress.status === "error") noteTelemetry("usage", "job failed", { outcome: "error" });
   const interrupted = loadInterrupt(sessionStorage);
   if (interrupted && (progress.status === "stopped" || progress.status === "stopping" || progress.status === "error")) {
     $("progress-text").textContent = interrupted.laserOffSent
@@ -455,6 +495,7 @@ let sourceText = "";
 let currentPose: Pose = { x: 0, y: 180, z: 0 };
 let lastConfirmedPose: Pose | null = { x: 0, y: 180, z: 0 };
 let poseEstimated = false;
+let poseUncertain = true;
 let navRoot: "home" | "jog" | "tools" | "diagnostics" | "help" = "home";
 let homeStep = "connect";
 let toolsPage = "";
@@ -703,7 +744,54 @@ function updatePill(): void {
 }
 
 function poseIsEstimated(): boolean {
-  return poseEstimated || (lastLink === "ble" && !session.repliesExpected);
+  return poseUncertain || poseEstimated || (lastLink === "ble" && !session.repliesExpected);
+}
+
+function showPoseConfirm(show: boolean): void {
+  for (const node of document.querySelectorAll<HTMLElement>(".confirm-pose")) {
+    node.classList.toggle("hidden", !show);
+  }
+}
+
+function markPoseUncertain(message = POSE_UNCERTAIN_MESSAGE): void {
+  poseUncertain = true;
+  poseEstimated = true;
+  showPoseConfirm(true);
+  setJogStatus(message);
+  renderPose();
+}
+
+async function syncPoseFromArm(): Promise<boolean> {
+  if (!session.isOpen || !session.repliesExpected) return false;
+  for (const command of [CMD_QUERY_MODULE, CMD_QUERY_POSE]) {
+    try {
+      const result = await session.command(command, INTERACTIVE_TIMEOUT_MS);
+      const pose = result.pose ?? parsePose(result.lines.join("\n"));
+      if (!pose) {
+        logBle(`pose sync ${command} returned no XYZ`);
+        continue;
+      }
+      currentPose = pose;
+      lastConfirmedPose = { ...pose };
+      session.notePose(pose);
+      poseUncertain = false;
+      poseEstimated = false;
+      showPoseConfirm(false);
+      logBle(`pose sync ${command} X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)}`);
+      renderPose();
+      return true;
+    } catch (error) {
+      logBle(`pose sync ${command} failed: ${error instanceof Error ? error.message : "no reply"}`);
+    }
+  }
+  return false;
+}
+
+function refuseUncertainJog(): boolean {
+  if (!poseUncertain) return false;
+  showPoseConfirm(true);
+  setJogStatus(POSE_UNCERTAIN_MESSAGE);
+  return true;
 }
 
 function renderPose(): void {
@@ -713,9 +801,11 @@ function renderPose(): void {
   if (jogPose) jogPose.textContent = text;
   const kind = document.getElementById("pose-kind");
   if (kind) {
-    kind.textContent = poseIsEstimated()
-      ? "Estimated position. Bluetooth is not confirming XYZ."
-      : "Confirmed position.";
+    kind.textContent = poseUncertain
+      ? POSE_UNCERTAIN_MESSAGE
+      : poseIsEstimated()
+        ? "Estimated position. Bluetooth is not confirming XYZ."
+        : "Confirmed position.";
   }
   const map = document.getElementById("reach-map") as HTMLCanvasElement | null;
   if (map) drawReachMap(map, currentPose, poseIsEstimated());
@@ -1592,7 +1682,9 @@ async function connectPort(
   await session.attach(port);
   lastLink = kind;
   if (port instanceof MockArmPort && !port.replies) session.setNoAck(true);
-  poseEstimated = !session.repliesExpected;
+  poseEstimated = true;
+  poseUncertain = true;
+  showPoseConfirm(true);
   reloadCalibration();
   beginSession();
   syncCameraRunDefault();
@@ -1614,13 +1706,16 @@ async function connectPort(
         session.setNoAck(false);
         syncCameraRunDefault();
         await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
+        if (!(await syncPoseFromArm())) markPoseUncertain();
       } else {
         enableBleNoAck();
         syncCameraRunDefault();
         await sendLines(["G21", "G90"], INTERACTIVE_TIMEOUT_MS);
         showTimedChip();
+        markPoseUncertain("Bluetooth sent no position reply. Jogs stay blocked until you confirm the shown position matches the arm.");
       }
       await queueJogMotion();
+      renderPose();
       return;
     }
     if (kind === "usb") {
@@ -1631,13 +1726,14 @@ async function connectPort(
       }
     }
     await sendLines(["G21", "G90", "M115", CMD_QUERY_POSE], INTERACTIVE_TIMEOUT_MS);
+    if (!(await syncPoseFromArm())) markPoseUncertain();
     await queueJogMotion();
   } catch (error) {
     logLine(`! ${error instanceof Error ? error.message : "Handshake failed"}`);
     showArmFailure(error, "Handshake failed");
   }
-  poseEstimated = !session.repliesExpected;
-  if (session.repliesExpected) lastConfirmedPose = { ...currentPose };
+  if (poseUncertain) poseEstimated = true;
+  else if (session.repliesExpected) lastConfirmedPose = { ...currentPose };
   renderPose();
   updateStopButton();
 }
@@ -1679,6 +1775,8 @@ function bindBlePort(port: BluetoothSerialPort): void {
         logLine(`! ${error instanceof Error ? error.message : "M1711 was not acknowledged"}`);
       }
       await laserOff("bluetooth reconnect");
+      markPoseUncertain("Bluetooth reconnected. Jogs stay blocked until the arm reports XYZ, or you confirm the shown position matches the arm.");
+      if (session.repliesExpected) await syncPoseFromArm();
     })();
   });
 }
@@ -1687,7 +1785,7 @@ function refreshBleDiagnostics(): void {
   const box = document.getElementById("ble-diag-out");
   if (!box) return;
   const scan = blePort?.scan?.length
-    ? blePort.scan.map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`).join("\n")
+    ? formatBleScan(blePort.deviceName, blePort.scan)
     : lastBleScanText || "No services listed yet. Connect Bluetooth or scan.";
   box.textContent = `${scan}\n\n${bleDiagnosticLog() || "No Bluetooth events yet."}`;
 }
@@ -1724,6 +1822,7 @@ async function connectChosenBluetooth(): Promise<void> {
     const name = await port.connect();
     await connectPort(port, `Bluetooth: ${name}`, "ble");
     showAllowBluetooth(false);
+    showBleScanConnect(false);
   } catch (error) {
     noteBleFailure(error);
   }
@@ -1897,27 +1996,35 @@ async function runBleScan(targetId: "ble-scan-out" | "ble-diag-out"): Promise<vo
   const status = document.getElementById(statusId);
   try {
     const result = await scanBluetoothDevice(blePort);
-    const text = `${result.name}\n${result.rows
-      .map((row) => `${row.service}  ${row.characteristic}  ${row.properties}`)
-      .join("\n") || "No services reported."}`;
+    const text = formatBleScan(result.name, result.rows);
     lastBleScanText = text;
     $(targetId).textContent = text;
-    if (status) {
-      status.textContent = result.stayedConnected
-        ? `Scan finished on the open connection. ${result.rows.length} characteristic${result.rows.length === 1 ? "" : "s"} listed. The link stayed connected.`
-        : `Scan finished. ${result.rows.length} characteristic${result.rows.length === 1 ? "" : "s"} listed.`;
-    }
+    if (status) status.textContent = bleScanStatusText(result);
+    showBleScanConnect(!result.stayedConnected);
     refreshBleDiagnostics();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Bluetooth scan failed";
     if (status) status.textContent = message;
     if (targetId === "ble-scan-out") $(targetId).textContent = message;
+    showBleScanConnect(false);
     refreshBleDiagnostics();
+  }
+}
+
+function showBleScanConnect(show: boolean): void {
+  for (const id of ["ble-scan-connect", "ble-scan-connect-tools"]) {
+    document.getElementById(id)?.classList.toggle("hidden", !show);
   }
 }
 
 $("ble-scan").addEventListener("click", () => void runBleScan("ble-scan-out"));
 $("ble-scan-tools").addEventListener("click", () => void runBleScan("ble-diag-out"));
+$("ble-scan-connect").addEventListener("click", () => {
+  void connectChosenBluetooth();
+});
+$("ble-scan-connect-tools").addEventListener("click", () => {
+  void connectChosenBluetooth();
+});
 $("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
 $("ble-perm-check").addEventListener("click", () => {
   void bluetoothPermissionReport().then((text) => {
@@ -2974,10 +3081,10 @@ async function finishJog(message: string, epoch = jogEpoch): Promise<void> {
     await sendJogLines(jogReleaseCommands(), false);
     if (epoch !== jogEpoch) return;
     if (session.repliesExpected) {
-      const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
-      if (pose.pose) currentPose = pose.pose;
+      if (!(await syncPoseFromArm())) markPoseUncertain();
+    } else {
+      poseEstimated = true;
     }
-    poseEstimated = !session.repliesExpected;
     renderPose();
     updatePill();
     setJogStatus(message);
@@ -3002,6 +3109,7 @@ async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> 
   const distance = jogStepMm();
   const epoch = jogEpoch;
   if (!jogVectorLength(vector)) return;
+  if (refuseUncertainJog()) return;
   if (streamer.currentStatus === "running" || cameraJobRunning) {
     setJogStatus("Stop the job before jogging.");
     return;
@@ -3032,10 +3140,10 @@ async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> 
       noteJogProgress();
       currentPose = nextJogPose(currentPose, vector, distance);
       if (session.repliesExpected) {
-        const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
-        if (pose.pose) currentPose = pose.pose;
+        if (!(await syncPoseFromArm())) markPoseUncertain();
+      } else {
+        poseEstimated = true;
       }
-      poseEstimated = !session.repliesExpected;
       renderPose();
       updatePill();
       hideBusyBanner();
@@ -3057,6 +3165,7 @@ async function runJogTap(vector = combineJogSpecs([...heldJog])): Promise<void> 
 }
 
 async function runJogHold(): Promise<void> {
+  if (refuseUncertainJog()) return;
   activeKind = "jog";
   jogHoldActive = true;
   jogReleaseRequested = false;
@@ -3092,8 +3201,11 @@ async function runJogHold(): Promise<void> {
         currentPose = nextJogPose(currentPose, vector, distance);
         ends.push(Date.now() + jogSegmentMs(distance, speed));
         noteJogProgress();
-        poseEstimated = !session.repliesExpected;
+        poseEstimated = !session.repliesExpected || poseUncertain;
         renderPose();
+      }
+      if (session.repliesExpected && epoch === jogEpoch) {
+        if (!(await syncPoseFromArm())) markPoseUncertain();
       }
     });
   } catch (error) {
@@ -3126,6 +3238,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
       setJogStatus("Connect the arm before jogging.");
       return;
     }
+    if (refuseUncertainJog()) return;
     try {
       button.setPointerCapture(event.pointerId);
     } catch {
@@ -3157,6 +3270,17 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
   };
   button.addEventListener("pointerup", release);
   button.addEventListener("pointercancel", release);
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>(".confirm-pose")) {
+  button.addEventListener("click", () => {
+    poseUncertain = false;
+    poseEstimated = !session.repliesExpected;
+    showPoseConfirm(false);
+    renderPose();
+    setJogStatus("Position confirmed. Jog is allowed. A Z move changes only Z.");
+    logBle(`pose confirmed by user X${currentPose.x.toFixed(2)} Y${currentPose.y.toFixed(2)} Z${currentPose.z.toFixed(2)}`);
+  });
 }
 
 for (const button of document.querySelectorAll<HTMLButtonElement>(".jog-reset")) {
@@ -3198,19 +3322,18 @@ $("home").addEventListener("click", () => {
       blePort?.abandonHungWrites();
       if (loop) await loop.catch(() => undefined);
       await motion.whenIdle();
+      markPoseUncertain("Home is moving. Jogs stay blocked until the position is confirmed.");
       await sendLines(homeCommands(currentPose, session.repliesExpected), undefined, false);
       currentPose = { ...HOME_SAFE_POSE, z: Math.max(currentPose.z, HOME_SAFE_POSE.z) };
-      poseEstimated = !session.repliesExpected;
-      if (session.repliesExpected) {
-        const pose = await session.command(CMD_QUERY_POSE, INTERACTIVE_TIMEOUT_MS);
-        if (pose.pose) {
-          currentPose = pose.pose;
-          lastConfirmedPose = { ...pose.pose };
-          poseEstimated = false;
-        }
+      session.notePose(currentPose);
+      poseEstimated = true;
+      poseUncertain = true;
+      if (session.repliesExpected && (await syncPoseFromArm())) {
+        setJogStatus("Home raised Z, then moved to X0 Y180. Position confirmed from the arm.");
+      } else {
+        markPoseUncertain("Home finished, but the arm did not confirm XYZ. Jogs stay blocked until you confirm the shown position matches the arm.");
       }
       renderPose();
-      setJogStatus("Home raised Z, then moved to X0 Y180.");
     } catch (error) {
       setJogStatus(`Home failed: ${error instanceof Error ? error.message : "no reply"}`);
     }
@@ -3517,6 +3640,7 @@ function showRoot(root: typeof navRoot): void {
 }
 
 function showTab(name: string, flow = ""): void {
+  noteTelemetry("usage", `screen ${name}`, { screen: name });
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
   navRoot = rootForTab(name);
@@ -4355,6 +4479,7 @@ function noteAppError(where: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error || "Unknown error");
   try {
     logBle(`! ${where}: ${message}`);
+    noteTelemetry("error", `${where}: ${message}`);
   } catch {
     // The diagnostics log must never take the screen down.
   }
@@ -4503,6 +4628,7 @@ async function shareCameraReport(): Promise<void> {
   const report = currentCameraReport();
   cameraReportText = formatCameraReport(report);
   $("cam-report-out").textContent = cameraReportText;
+  noteTelemetry("camera", cameraReportText.slice(0, 1500));
   const zip = cameraReportZip(report);
   const file = new File([zip], "huenit-camera-report.zip", { type: "application/zip" });
   try {
@@ -4827,15 +4953,21 @@ $("cam-serial").addEventListener("click", () => {
 
 let cameraInstallMock = false;
 
+function refreshCameraPortStatus(): void {
+  $("camera-port-status").textContent = cameraInstallStatusText();
+}
+
 function setInstallStatus(text: string): void {
   $("camera-install-status").textContent = text;
   $("install-status").textContent = text;
+  if (cameraInstallConnected()) refreshCameraPortStatus();
 }
 
 function runInstall(): void {
   void installCameraBridge(setInstallStatus, cameraInstallMock).then((result) => {
     $("camera-version").textContent = `Installed version ${result.version}`;
-    $("camera-port-status").textContent = cameraInstallMock ? "Mock camera HUECAM" : "Camera install finished.";
+    refreshCameraPortStatus();
+    if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraInstallMock ? "Mock camera HUECAM" : "Camera install finished.";
   }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera bridge install failed");
   });
@@ -4855,9 +4987,10 @@ $("camera-open-tools").addEventListener("click", () => openTool("camera"));
 $("camera-open-diag").addEventListener("click", () => openTool("camera"));
 $("camera-mock").addEventListener("click", () => {
   cameraInstallMock = true;
-  void connectCameraInstall(setInstallStatus, true).then((info) => {
-    $("camera-port-status").textContent = `${info.label}. No hardware is used.`;
+  void connectCameraInstall(setInstallStatus, true).then(() => {
+    refreshCameraPortStatus();
   }).catch((error: unknown) => {
+    refreshCameraPortStatus();
     setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
   });
 });
@@ -4870,14 +5003,18 @@ $("camera-connect").addEventListener("click", () => {
     return;
   }
   $("camera-port-status").textContent = "Pick the camera port. It is often named HUECAM.";
-  void connectCameraInstall(setInstallStatus, false).then((info) => {
-    $("camera-port-status").textContent = info.label;
+  void connectCameraInstall(setInstallStatus, false).then(() => {
+    refreshCameraPortStatus();
   }).catch((error: unknown) => {
+    refreshCameraPortStatus();
     setInstallStatus(error instanceof Error ? error.message : "Could not connect the camera");
   });
 });
 $("camera-backup").addEventListener("click", () => {
-  void backupCameraMain(setInstallStatus, cameraInstallMock).catch((error: unknown) => {
+  void backupCameraMain(setInstallStatus, cameraInstallMock).then(() => {
+    refreshCameraPortStatus();
+  }).catch((error: unknown) => {
+    refreshCameraPortStatus();
     setInstallStatus(error instanceof Error ? error.message : "Backup failed");
   });
 });
@@ -5766,6 +5903,8 @@ function openTool(id: string, tour = true): void {
     showToolsPage("coin");
   } else if (id === "burn") {
     showTab("run", "burn");
+  } else if (id === "assistant") {
+    openSetupAssistant();
   } else if (id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
     showToolsPage(id);
   }
@@ -8965,6 +9104,331 @@ function wireBrand(): void {
     });
   }
 }
+let plugSteps: SetupStep[] = [];
+let plugMock = false;
+let plugBusy = false;
+let plugWait: ((ok: boolean) => void) | null = null;
+const plugSeen = new Set<string>();
+
+function plugStatus(text: string): void {
+  $("plug-status").textContent = text;
+  logBle(`setup: ${text}`);
+}
+
+function paintPlugSteps(): void {
+  $("plug-steps").innerHTML = renderSetupSteps(plugSteps);
+}
+
+function setPlugStep(id: string, state: SetupStep["state"]): void {
+  plugSteps = markStep(plugSteps, id, state);
+  paintPlugSteps();
+}
+
+function showPlugButton(id: string, show: boolean): void {
+  $(id).classList.toggle("hidden", !show);
+}
+
+function openSetupAssistant(message = "Plug in the camera or the arm."): void {
+  $("plug-sheet").classList.remove("hidden");
+  $("plug-summary").classList.add("hidden");
+  $("plug-frame").classList.add("hidden");
+  for (const id of ["plug-allow", "plug-install", "plug-selftest", "plug-export", "plug-ble", "plug-mat", "plug-coin"]) showPlugButton(id, false);
+  if (!plugBusy) plugStatus(message);
+}
+
+function closeSetupAssistant(): void {
+  plugWait?.(false);
+  plugWait = null;
+  $("plug-sheet").classList.add("hidden");
+}
+
+function waitForPlugTap(buttonId: string): Promise<boolean> {
+  showPlugButton(buttonId, true);
+  return new Promise((resolve) => {
+    plugWait = resolve;
+  });
+}
+
+function offerCalibrationIfBothReady(): void {
+  if (!session.isOpen || !cameraInstallConnected()) return;
+  plugStatus("Camera and arm are both connected. You can calibrate with the mat or a coin.");
+  showPlugButton("plug-mat", true);
+  showPlugButton("plug-coin", true);
+  logBle("setup: both camera and arm are connected");
+}
+
+async function finishCameraFrame(mock: boolean): Promise<void> {
+  setPlugStep("frame", "active");
+  await disconnectCameraInstall();
+  const captured = await captureCameraFrames(mock, 1);
+  const frame = captured.frames[0];
+  if (!frame) throw new Error(captured.notes.join(" ") || "No test picture arrived. Hold the camera button and try again.");
+  const image = $("plug-frame") as HTMLImageElement;
+  image.src = URL.createObjectURL(new Blob([jpegBuffer(frame.bytes)], { type: "image/jpeg" }));
+  image.classList.remove("hidden");
+  setPlugStep("frame", "done");
+  logBle(`setup: test frame ${frame.width}x${frame.height}, ${frame.bytes.length} bytes`);
+}
+
+async function runCameraSetup(mock: boolean): Promise<void> {
+  if (plugBusy) return;
+  plugBusy = true;
+  plugMock = mock;
+  openSetupAssistant(mock ? "Mock camera setup." : "Setting up the camera.");
+  plugSteps = cameraSetupSteps(true);
+  paintPlugSteps();
+  try {
+    setPlugStep("open", "active");
+    await connectCameraInstall(plugStatus, mock, !mock);
+    setPlugStep("open", "done");
+    setPlugStep("repl", "done");
+    setPlugStep("version", "active");
+    const installed = await readInstalledCameraVersion(plugStatus, mock);
+    setPlugStep("version", "done");
+    const needsUpdate = cameraNeedsUpdate(installed);
+    plugSteps = cameraSetupSteps(needsUpdate).map((step) => (
+      step.id === "open" || step.id === "repl" || step.id === "version" ? { ...step, state: "done" } : step
+    ));
+    paintPlugSteps();
+    if (!needsUpdate) {
+      plugStatus("Camera is up to date.");
+    } else {
+      setPlugStep("backup", "active");
+      await backupCameraMain(plugStatus, mock);
+      setPlugStep("backup", "done");
+      showPlugButton("plug-export", true);
+      plugStatus("Backup is saved on this phone. Tap Install update to write the camera.");
+      setPlugStep("install", "active");
+      const accepted = await waitForPlugTap("plug-install");
+      showPlugButton("plug-install", false);
+      if (!accepted) throw new Error("Install update was cancelled. The camera was not written.");
+      try {
+        setPlugStep("install", "active");
+        const result = await installCameraBridge(plugStatus, mock);
+        setPlugStep("install", "done");
+        setPlugStep("verify", "active");
+        if (cameraNeedsUpdate(result.version)) throw new Error("The camera did not report the new version.");
+        setPlugStep("verify", "done");
+      } catch (error) {
+        setPlugStep("verify", "fail");
+        plugStatus("Install check failed. Restoring the camera backup.");
+        await connectCameraInstall(plugStatus, mock, !mock);
+        await restoreCameraBridge(plugStatus, mock);
+        throw error;
+      }
+    }
+    await finishCameraFrame(mock);
+    setPlugStep("done", "done");
+    plugStatus(needsUpdate ? "Camera update finished." : "Camera is up to date.");
+    offerCalibrationIfBothReady();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Camera setup failed.";
+    plugStatus(message);
+    logBle(`setup camera failed: ${message}`);
+  } finally {
+    plugBusy = false;
+  }
+}
+
+async function connectGrantedArm(): Promise<void> {
+  if (session.isOpen && lastLink === "usb") return;
+  if (!navigator.usb) throw new Error("USB on this phone needs the Android app or Chrome.");
+  const devices = await navigator.usb.getDevices();
+  const arm = devices.find((device) => device.vendorId === 0x0403 && device.productId === 0x6015 && usbRole(device) === "arm");
+  if (!arm) throw new Error("The arm is plugged in, but USB permission is not granted yet.");
+  const baud = Number(baudSelect.value) || 115200;
+  await connectPort(new FtdiPort(arm, baud), `USB arm at ${baud} baud`, "usb");
+}
+
+async function runArmSetup(mock: boolean): Promise<void> {
+  if (plugBusy) return;
+  plugBusy = true;
+  plugMock = mock;
+  openSetupAssistant(mock ? "Mock arm setup." : "Setting up the arm.");
+  plugSteps = armSetupSteps();
+  paintPlugSteps();
+  try {
+    setPlugStep("open", "active");
+    if (mock) await connectPort(new MockArmPort("stock", true), "Mock arm connected", "mock");
+    else await connectGrantedArm();
+    setPlugStep("open", "done");
+    setPlugStep("firmware", "active");
+    const firmware = await session.command("M115", INTERACTIVE_TIMEOUT_MS);
+    const firmwareText = firmware.lines.join(" ").trim() || "ok";
+    setPlugStep("firmware", "done");
+    logBle(`setup: firmware ${firmwareText}`);
+    setPlugStep("pose", "active");
+    if (!(await syncPoseFromArm())) throw new Error("The arm did not confirm XYZ. Self-test stays blocked.");
+    setPlugStep("pose", "done");
+    const before = { ...currentPose };
+    setPlugStep("selftest", "active");
+    plugStatus("The arm will raise Z by 5 mm and return. X and Y stay where they are. Confirm to continue.");
+    const confirmed = await waitForPlugTap("plug-selftest");
+    showPlugButton("plug-selftest", false);
+    if (!confirmed) throw new Error("Self-test cancelled. The arm did not move.");
+    const commands = armSelfTestCommands(before);
+    if (commands.some((line) => /G28|\b[XY]/i.test(line))) throw new Error("Self-test refused a move that was not Z only.");
+    await sendLines(commands, undefined, false);
+    const afterRead = await session.command(CMD_QUERY_MODULE, INTERACTIVE_TIMEOUT_MS);
+    const after = afterRead.pose ?? currentPose;
+    if (!selfTestStayedOnZ(before, after)) throw new Error("Self-test stopped because X or Y changed.");
+    setPlugStep("selftest", "done");
+    setPlugStep("reach", "active");
+    const reach = reachCheckSummary(firmwareText);
+    setPlugStep("reach", "done");
+    setPlugStep("bluetooth", "active");
+    const granted = await findGrantedHuenitDevice();
+    if (granted?.name) {
+      rememberBleDevice(granted.id, granted.name);
+      logBle(`setup: saved Bluetooth name ${granted.name}`);
+      setPlugStep("bluetooth", "done");
+    } else if (rememberedBleDevice()) {
+      setPlugStep("bluetooth", "done");
+    } else {
+      showPlugButton("plug-ble", true);
+      plugStatus("Tap Save Bluetooth name so the next wireless connect is one tap.");
+    }
+    setPlugStep("defaults", "active");
+    await sendLines([RECOMMENDED_SPEED_MULTIPLIER, RECOMMENDED_ACCEL], INTERACTIVE_TIMEOUT_MS, false);
+    setPlugStep("defaults", "done");
+    setPlugStep("done", "done");
+    const summary = $("plug-summary");
+    summary.classList.remove("hidden");
+    summary.textContent = `Arm ready. Firmware: ${firmwareText}. Position X${after.x.toFixed(1)} Y${after.y.toFixed(1)} Z${after.z.toFixed(1)}. ${reach} Defaults: ${RECOMMENDED_SPEED_MULTIPLIER}, ${RECOMMENDED_ACCEL}.`;
+    plugStatus("Arm setup finished.");
+    offerCalibrationIfBothReady();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Arm setup failed.";
+    plugStatus(message);
+    logBle(`setup arm failed: ${message}`);
+  } finally {
+    plugBusy = false;
+  }
+}
+
+async function handleUsbAttach(device: UsbIdentity & { id?: string; permitted?: boolean }): Promise<void> {
+  const key = `${device.vendorId}:${device.productId}:${device.serialNumber || device.productName || device.id || ""}`;
+  if (plugSeen.has(key) || plugBusy) return;
+  plugSeen.add(key);
+  logBle(`setup: USB attached ${usbRoleLabel(device)}`);
+  if (device.permitted === false && device.id && nativeLinkActive()) {
+    openSetupAssistant("Allow USB so setup can identify this device.");
+    showPlugButton("plug-allow", true);
+    const allowed = await waitForPlugTap("plug-allow");
+    showPlugButton("plug-allow", false);
+    if (!allowed) return;
+    const permitted = await permitNativeUsb(device.id);
+    device = { ...device, ...permitted, permitted: true };
+  }
+  if (usbRole(device) === "camera") await runCameraSetup(false);
+  else await runArmSetup(false);
+}
+
+$("plug-close").addEventListener("click", () => closeSetupAssistant());
+$("plug-install").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
+$("plug-selftest").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
+$("plug-allow").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
+$("plug-export").addEventListener("click", () => {
+  const backup = rememberedCameraBackup();
+  if (!backup.trim()) {
+    plugStatus("No camera backup is saved on this phone yet.");
+    return;
+  }
+  downloadText("camera-main-backup.py", backup);
+  plugStatus("Camera backup exported.");
+});
+$("plug-ble").addEventListener("click", () => {
+  void (async () => {
+    try {
+      if (!navigator.bluetooth) throw new Error("Bluetooth is not available.");
+      const device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "HUENIT" }] });
+      rememberBleDevice(device.id, device.name || "HUENIT");
+      showPlugButton("plug-ble", false);
+      setPlugStep("bluetooth", "done");
+      plugStatus(`Saved Bluetooth name ${device.name || "HUENIT"}.`);
+    } catch (error) {
+      plugStatus(error instanceof Error ? error.message : "Bluetooth name was not saved.");
+    }
+  })();
+});
+$("plug-mat").addEventListener("click", () => {
+  closeSetupAssistant();
+  openTool("mat");
+});
+$("plug-coin").addEventListener("click", () => {
+  closeSetupAssistant();
+  openTool("coin");
+});
+$("plug-mock-camera").addEventListener("click", () => { void runCameraSetup(true); });
+$("plug-mock-arm").addEventListener("click", () => { void runArmSetup(true); });
+
+window.addEventListener("robotdriver-usb-attached", (event) => {
+  const detail = (event as CustomEvent<UsbIdentity & { id?: string; permitted?: boolean }>).detail;
+  if (detail) void handleUsbAttach(detail);
+});
+
+navigator.usb?.addEventListener?.("connect", (event) => {
+  void handleUsbAttach(event.device);
+});
+
+void (async () => {
+  try {
+    const native = nativeLinkActive() ? await listNativeUsb() : [];
+    const granted = navigator.usb ? await navigator.usb.getDevices() : [];
+    const rows = [...native, ...granted];
+    const first = rows.find((row) => row.vendorId === 0x0403 && row.productId === 0x6015);
+    if (first) await handleUsbAttach(first);
+  } catch (error) {
+    logBle(`setup: USB startup check failed: ${error instanceof Error ? error.message : "unknown"}`);
+  }
+})();
+
+startTelemetry();
+onBleDiagnostics(() => {
+  const lines = bleDiagnosticLog().split("\n");
+  const last = lines[lines.length - 1];
+  if (last) noteTelemetry("diag", last);
+});
+const diagOpt = document.getElementById("diag-opt-in") as HTMLInputElement | null;
+const diagName = document.getElementById("diag-device-name") as HTMLInputElement | null;
+if (diagOpt) {
+  diagOpt.checked = diagnosticsEnabled();
+  diagOpt.addEventListener("change", () => {
+    setDiagnosticsEnabled(diagOpt.checked);
+    $("diag-share-status").textContent = diagOpt.checked
+      ? "Sharing is on. Reports leave this phone about every 30 seconds."
+      : "Diagnostics stay on this phone until sharing is on.";
+    if (diagOpt.checked) {
+      noteTelemetry("usage", "diagnostics enabled");
+      void flushTelemetry();
+    }
+  });
+}
+if (diagName) {
+  diagName.value = deviceName();
+  diagName.addEventListener("change", () => setDeviceName(diagName.value));
+}
+$("diag-email-report").addEventListener("click", () => {
+  const address = ($("diag-email") as HTMLInputElement).value.trim();
+  const date = new Date().toISOString().slice(0, 10);
+  const report = bleDiagnosticLog() || "No diagnostics lines yet.";
+  const file = new File([report], `RobotDriver-report-${date}.txt`, { type: "text/plain" });
+  const subject = `RobotDriver report ${date}`;
+  void (async () => {
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: subject, text: subject });
+        $("diag-share-status").textContent = "Report shared. Choose mail if you want it emailed.";
+        return;
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+    }
+    const body = encodeURIComponent(report.slice(0, 1800));
+    location.href = `mailto:${encodeURIComponent(address)}?subject=${encodeURIComponent(subject)}&body=${body}`;
+  })();
+});
+
 wireBrand();
 wireTutorial();
 

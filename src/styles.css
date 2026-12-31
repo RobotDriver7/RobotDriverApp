@@ -375,7 +375,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 .hero-card { padding: 10px; }
 .view-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
 .view-tools button { min-height: 48px; font-weight: 650; }
-#ble-diag-out { max-height: 280px; }
+#ble-diag-out { max-height: 420px; overflow: auto; white-space: pre-wrap; }
+#ble-scan-out { white-space: pre-wrap; }
 #ble-listen-form input { flex: 1 1 140px; width: auto; min-width: 0; }
 .code, .console {
   max-height: 180px;
@@ -618,13 +619,20 @@ body.tour-preview #preview-stage { background: #f7f1e4; }
 #setup-scan-video[hidden] { display: none; }
 .setup-sheet textarea { width: 100%; min-height: 72px; resize: vertical; }
 .setup-sheet .check { margin: 6px 0; }
+.setup-steps { list-style: none; padding: 0; margin: 10px 0; }
+.setup-step { display: flex; gap: 8px; margin: 6px 0; }
+.setup-step.done { color: #1f8a4c; }
+.setup-step.fail { color: #b42318; }
+.setup-step.active { font-weight: 600; }
+.plug-frame { display: block; width: min(320px, 100%); margin: 8px auto; border-radius: 16px; background: #111; }
 #interrupt-sheet .row { flex-wrap: wrap; }
 #interrupt-sheet .row button { flex: 1 1 140px; }
 #setup-open-connect { width: 100%; margin-top: 8px; }
 body:has(#setup-sheet:not(.hidden)) .flow,
 body:has(#help-sheet:not(.hidden)) .flow,
 body:has(#picker-sheet:not(.hidden)) .flow,
-body:has(#interrupt-sheet:not(.hidden)) .flow { visibility: hidden; }
+body:has(#interrupt-sheet:not(.hidden)) .flow,
+body:has(#plug-sheet:not(.hidden)) .flow { visibility: hidden; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; }
 .warn { color: var(--danger); font-weight: 650; }
 .steps { margin: 0 0 10px; padding-left: 1.2rem; }

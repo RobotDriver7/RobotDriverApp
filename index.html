@@ -161,7 +161,8 @@
             <button id="ble-other-arm" type="button">Choose a different arm</button>
             <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding RobotDriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
             <button id="ble-scan" type="button">Scan Bluetooth services</button>
-            <p id="ble-scan-status" class="note">Scan lists services. If the arm is already connected, the scan leaves that link open.</p>
+            <p id="ble-scan-status" class="note">Scan only lists characteristics. If no arm link is open, the scan disconnects afterward and the arm stays Offline.</p>
+            <button id="ble-scan-connect" class="hidden" type="button">Connect now</button>
             <pre id="ble-scan-out" class="code"></pre>
           </details>
         </div>
@@ -472,6 +473,7 @@
                 <button type="button" data-jog="Z-">Z−</button>
               </div>
               <p class="jog-status note">Jog reply appears here.</p>
+              <button class="confirm-pose hidden" type="button">Confirm the shown position matches the arm</button>
               <button class="jog-reset" type="button">Jog not responding? Reset</button>
               <div class="row">
                 <button id="reg-skip" type="button">Skip, corner unreachable</button>
@@ -1181,6 +1183,7 @@
             <button id="motors-on" type="button">Motors on</button>
           </div>
           <p id="jog-status" class="jog-status note">Jog reply appears here.</p>
+          <button class="confirm-pose hidden" type="button">Confirm the shown position matches the arm</button>
           <button class="jog-reset" type="button">Jog not responding? Reset</button>
           <button id="reset-estimate" type="button">Reset position estimate</button>
           <p class="note">Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p>
@@ -1272,7 +1275,7 @@
         <div class="card" id="ble-diag-card">
           <div class="title-row">
             <h2>Bluetooth log</h2>
-            <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. Nothing is uploaded. Scan does not drop an open connection. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
+            <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. It is uploaded only if Share diagnostics is on in Settings. Scan only lists characteristics. If the arm is not already connected, the scan disconnects afterward and the arm stays Offline until Connect now. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
           </div>
           <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link. The last 2000 lines stay on this device.</p>
           <div class="row">
@@ -1281,9 +1284,10 @@
             <button id="ble-diag-share" type="button">Share log</button>
             <button id="ble-diag-clear" type="button">Clear</button>
             <button id="ble-scan-tools" type="button">Scan Bluetooth services</button>
+            <button id="ble-scan-connect-tools" class="hidden" type="button">Connect now</button>
             <button id="ble-listen" type="button">Listen</button>
           </div>
-          <p id="ble-scan-status-tools" class="note">Scan lists services without dropping an open connection.</p>
+          <p id="ble-scan-status-tools" class="note">Scan only lists characteristics. If no arm link is open, the scan disconnects afterward and the arm stays Offline. Connect now opens the arm link.</p>
           <form id="ble-listen-form" class="row hidden">
             <input id="ble-listen-cmd" type="text" value="M115" autocomplete="off" spellcheck="false" aria-label="Listen command" />
             <button type="submit">Send M115</button>
@@ -1315,6 +1319,12 @@
         <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
+          <label class="check"><input id="diag-opt-in" type="checkbox" /> Share diagnostics</label>
+          <p class="note">Off unless you turn it on. When it is on, this app sends error logs, crash reports, the diagnostics log of sent lines and replies, camera report text, and anonymous usage such as which screen was open and how a job ended. It does not send photos, designs, or camera pictures. No name, email, or account is sent. A random install id identifies this install. You can name this device so the owner can find its reports.</p>
+          <label>Device name <input id="diag-device-name" type="text" maxlength="40" autocomplete="off" placeholder="Optional name" /></label>
+          <label>Report email <input id="diag-email" type="email" maxlength="80" autocomplete="off" placeholder="you@example.com" /></label>
+          <button id="diag-email-report" type="button">Email report</button>
+          <p id="diag-share-status" class="note">Diagnostics stay on this phone until sharing is on.</p>
           <button id="show-tutorial" type="button" data-i18n="help.tutorial">Show tutorial</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
           <a class="filebtn" id="android-download" href="/download/RobotDriver.apk" download="RobotDriver.apk" data-i18n="help.android">Android app</a>
@@ -1449,6 +1459,29 @@
         <button id="interrupt-resume" type="button">Resume from safe point</button>
       </div>
       <button id="interrupt-close" type="button">Not now</button>
+    </div>
+
+    <div id="plug-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">
+      <div class="title-row">
+        <h2 id="plug-title">Setup assistant</h2>
+        <button class="help-btn" type="button" data-help="Plug the camera or the arm into the phone. The assistant reads the USB product name, opens the right setup, and logs every step. Writing to the camera waits for Install update. The arm self-test only raises Z after you confirm." aria-label="About the setup assistant">?</button>
+      </div>
+      <p id="plug-status" class="note" aria-live="polite">Plug in the camera or the arm.</p>
+      <ol id="plug-steps" class="setup-steps"></ol>
+      <img id="plug-frame" class="plug-frame hidden" alt="Camera test picture" />
+      <div id="plug-summary" class="note hidden"></div>
+      <div class="row">
+        <button id="plug-allow" class="primary hidden" type="button">Allow USB</button>
+        <button id="plug-install" class="primary hidden" type="button">Install update</button>
+        <button id="plug-selftest" class="primary hidden" type="button">Confirm Z self-test</button>
+        <button id="plug-export" class="hidden" type="button">Export camera backup</button>
+        <button id="plug-ble" class="hidden" type="button">Save Bluetooth name</button>
+        <button id="plug-mat" class="hidden" type="button">Calibrate with the mat</button>
+        <button id="plug-coin" class="hidden" type="button">Calibrate with a coin</button>
+        <button id="plug-mock-camera" type="button">Mock camera setup</button>
+        <button id="plug-mock-arm" type="button">Mock arm setup</button>
+      </div>
+      <button id="plug-close" type="button">Close</button>
     </div>
 
     <div id="picker-sheet" class="picker-sheet hidden" role="dialog" aria-modal="true" aria-label="Choose">
