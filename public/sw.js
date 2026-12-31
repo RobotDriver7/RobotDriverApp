@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v37";
+const CACHE = "huenit-shell-v38";
 const SHELL = [
   "/",
   "/index.html",
@@ -43,6 +43,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.pathname.startsWith("/download/")) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   event.respondWith(
     fetch(event.request)
       .then((response) => {

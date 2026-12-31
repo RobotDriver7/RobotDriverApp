@@ -164,6 +164,7 @@ button.primary {
 button:disabled { opacity: 0.45; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); }
+#android-download { width: 100%; margin-top: 8px; }
 .help { margin: 10px 0 0; }
 .help ol { margin: 8px 0 8px 18px; padding: 0; }
 .help li { margin: 0 0 6px; }
