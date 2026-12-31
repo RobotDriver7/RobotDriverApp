@@ -165,7 +165,7 @@ export function rememberedBleLabel(): string {
 }
 
 export const BLE_PERMISSION_HELP =
-  "Bluetooth permission is needed. On Android open Settings > Apps > Chrome > Permissions > Nearby devices, and Location on older Android. Turn Bluetooth on. In Chrome, open robotdriver, tap the lock icon > Permissions > Bluetooth, then tap Allow Bluetooth.";
+  "Bluetooth permission is needed. On Android open Settings > Apps > Chrome > Permissions > Nearby devices, and Location on older Android. Turn Bluetooth on. In Chrome, open RobotDriver, tap the lock icon > Permissions > Bluetooth, then tap Allow Bluetooth.";
 
 export const BLE_NO_ARM_HELP =
   "No arm picked, tap Allow Bluetooth and choose HUENIT_xxxx.";
@@ -183,7 +183,7 @@ export const BLE_FLAG_HELP =
   "Chrome can remember a chosen arm only when navigator.bluetooth.getDevices is available. Public Chromium docs list getDevices from Chrome 83 and watchAdvertisements from Chrome 85 on Android, both behind flags: chrome://flags/#enable-web-bluetooth-new-permissions-backend for persistent permissions, and chrome://flags/#enable-experimental-web-platform-features for getDevices and watchAdvertisements. Those flags are off by default, and Chrome has removed expired flags from the flags page in some versions. This page checks for the APIs and otherwise asks you to tap Allow Bluetooth.";
 
 export const BLE_PWA_HELP =
-  "Adding robotdriver to the home screen does not keep Bluetooth permission. Chrome still asks you to choose the arm after a reload unless its experimental persistent Bluetooth permission is on.";
+  "Adding RobotDriver to the home screen does not keep Bluetooth permission. Chrome still asks you to choose the arm after a reload unless its experimental persistent Bluetooth permission is on.";
 
 export function explainBleError(error: unknown, rememberedName = rememberedBleLabel()): string {
   const name = error instanceof DOMException || error instanceof Error ? error.name : "";

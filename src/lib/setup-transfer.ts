@@ -201,7 +201,7 @@ export async function parseSetupPayload(text: string): Promise<SetupParseResult>
   if (text.length > MAX_TEXT_CHARS) return { ok: false, error: "That setup file is too large." };
   const raw = parseJsonObject(text);
   if (!raw) return { ok: false, error: "That setup could not be read." };
-  if (raw.kind !== SETUP_KIND) return { ok: false, error: "That file is not a robotdriver setup." };
+  if (raw.kind !== SETUP_KIND) return { ok: false, error: "That file is not a RobotDriver setup." };
   if (raw.v !== SETUP_VERSION) return { ok: false, error: "That setup was made by a different app version." };
   if (raw.scope !== "real" && raw.scope !== "mock") return { ok: false, error: "That setup does not say whether it is for the real arm or the mock arm." };
   if (typeof raw.checksum !== "string" || !/^[0-9a-f]{64}$/.test(raw.checksum)) return { ok: false, error: "That setup is missing its checksum." };
@@ -330,7 +330,7 @@ export async function decodeSetupWire(wire: string): Promise<SetupParseResult> {
   const text = wire.trim();
   if (text.startsWith("{")) return parseSetupPayload(text);
   const match = /^RD1\.([zj])\.([A-Za-z0-9_-]+)$/.exec(text);
-  if (!match) return { ok: false, error: "That code is not a robotdriver setup." };
+  if (!match) return { ok: false, error: "That code is not a RobotDriver setup." };
   const bytes = base64UrlToBytes(match[2]!);
   if (!bytes) return { ok: false, error: "That setup code is damaged." };
   try {

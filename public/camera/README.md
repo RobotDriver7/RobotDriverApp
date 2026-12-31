@@ -1,6 +1,6 @@
 # Camera bridge files
 
-These files are the current camera bridge for robotdriver. The zip emailed on Dec 29 is outdated and does not include CAMFIND or camera-run. Use this set.
+These files are the current camera bridge for RobotDriver. The zip emailed on Dec 29 is outdated and does not include CAMFIND or camera-run. Use this set.
 
 ## Files
 
@@ -23,4 +23,4 @@ These files are the current camera bridge for robotdriver. The zip emailed on De
 
 Write the backup of `main.py` back to `/flash/main.py`. If no backup is available, write `stock-main.py` as `/flash/main.py`.
 
-The guided installer in robotdriver does these steps for you.
+The guided installer in RobotDriver does these steps for you.

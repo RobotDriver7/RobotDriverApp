@@ -1,10 +1,15 @@
-const CACHE = "huenit-shell-v31";
+const CACHE = "huenit-shell-v33";
 const SHELL = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
+  "/logo.svg",
+  "/logo-wordmark.svg",
+  "/og.jpg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/samples/star.svg",
+  "/samples/demo-square.gcode",
   "/fonts/Inter-Regular.ttf",
   "/fonts/Inter-Medium.ttf",
   "/fonts/Inter-SemiBold.ttf",

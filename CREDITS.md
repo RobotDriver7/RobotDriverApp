@@ -1,6 +1,6 @@
 # About and credits
 
-robotdriver is unofficial software. It is not affiliated with, endorsed by, or supported by HUENIT or its manufacturer.
+RobotDriver is unofficial software. It is not affiliated with, endorsed by, or supported by HUENIT or its manufacturer.
 
 ## Laser safety
 

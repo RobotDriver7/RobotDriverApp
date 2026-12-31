@@ -237,7 +237,7 @@ export async function downloadBridgeZip(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "robotdriver-camera-bridge.zip";
+  link.download = "RobotDriver-camera-bridge.zip";
   link.click();
   URL.revokeObjectURL(url);
 }

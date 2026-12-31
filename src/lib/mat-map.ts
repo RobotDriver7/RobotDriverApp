@@ -17,6 +17,8 @@ export interface MatMapInput {
   pose: MatPose | null;
   workZ: number;
   stopInch: Point2 | null;
+  /** 0–1. Draws the finished part of the design brighter while a burn runs. */
+  burnProgress?: number;
 }
 
 export function mapSize(): { width: number; height: number } {
@@ -224,6 +226,11 @@ export function drawMatMap(ctx: CanvasRenderingContext2D, input: MatMapInput): v
           return matMmToMap(armToMatMm(input.pose!, arm), width, height);
         });
         stroke(ctx, mapped, "#FF8A3D", 1.4);
+        const progress = input.burnProgress ?? 0;
+        if (progress > 0 && mapped.length > 1) {
+          const count = Math.max(2, Math.ceil(mapped.length * Math.min(1, progress)));
+          stroke(ctx, mapped.slice(0, count), "#7B6CFF", 2.2);
+        }
       }
     }
   }

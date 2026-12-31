@@ -1,4 +1,4 @@
-# HUENIT G-code runner
+# RobotDriver
 
 Browser app for placing and running light laser jobs on a HUENIT modular arm. Desktop Chrome or Edge over the arm’s USB-C serial link is the primary connection. Android Chrome can stream the same jobs over Bluetooth. A mock arm is included for trying the controls with no hardware attached.
 

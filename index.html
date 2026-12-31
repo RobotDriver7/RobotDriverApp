@@ -6,17 +6,26 @@
     <meta name="theme-color" content="#3a3420" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icons/icon-192.png" />
-    <meta property="og:title" content="robotdriver" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <meta name="apple-mobile-web-app-title" content="RobotDriver" />
+    <meta name="description" content="RobotDriver places and burns light laser jobs on a HUENIT arm." />
+    <meta property="og:title" content="RobotDriver" />
+    <meta property="og:description" content="RobotDriver places and burns light laser jobs on a HUENIT arm." />
     <meta property="og:image" content="/og.jpg" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <title>robotdriver</title>
+    <title>RobotDriver</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
+    <div id="splash" class="splash" role="status">
+      <img src="/logo.svg" width="72" height="72" alt="" />
+      <strong data-i18n="app.name">RobotDriver</strong>
+      <p data-i18n="splash.ready">Ready to make something?</p>
+    </div>
     <div id="unsupported" class="banner hidden" role="alert">
       On a phone, use Chrome on Android with Bluetooth, or USB (phone) and a USB-C cable. Desktop USB uses Chrome or Edge. iPhone browsers cannot open these links.
     </div>
@@ -40,7 +49,8 @@
 
     <header class="appbar">
       <div class="appbar-title">
-        <h1>robotdriver</h1>
+        <img class="brand-mark" src="/logo.svg" width="36" height="36" alt="" />
+        <h1 data-i18n="app.name">RobotDriver</h1>
       </div>
       <div id="status-pill" class="status-pill" aria-live="polite">
         <span id="pill-link">Offline</span>
@@ -65,6 +75,13 @@
 
     <main>
       <section id="tab-connect" class="tab">
+        <div class="card home-hero" id="home-hero">
+          <canvas id="home-sim" class="sim" aria-label="RobotDriver arm"></canvas>
+          <div id="home-hero-fallback" class="home-hero-fallback hidden">
+            <img src="/logo.svg" width="88" height="88" alt="" />
+          </div>
+          <p class="note" data-i18n="hero.idle">The arm idles here until you connect.</p>
+        </div>
         <div class="card connect">
           <div class="title-row">
             <h2>Connect</h2>
@@ -85,7 +102,7 @@
           <div class="row">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
-            <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding robotdriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
+            <button class="help-btn" type="button" data-help="Tap Allow Bluetooth to open Chrome’s chooser and pick HUENIT_xxxx. Reconnect uses a previously allowed arm when Chrome still remembers it. Adding RobotDriver to the home screen does not keep Bluetooth permission. Chrome can remember the arm only when getDevices is available, which public Chromium docs list behind chrome://flags/#enable-web-bluetooth-new-permissions-backend and chrome://flags/#enable-experimental-web-platform-features. Those flags are off by default." aria-label="Bluetooth permission help">?</button>
           </div>
           <div class="row">
             <button id="mock" type="button">Mock arm</button>
@@ -128,7 +145,16 @@
         <div class="card" id="design-card">
           <div class="title-row">
             <h2>Design</h2>
-            <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, or a QR code. Text, Shape, and QR open an editor with a live preview. Empty text or QR content is not engraved. The mat picture is taken on the next step." aria-label="About the design">?</button>
+            <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, a QR code, or a snowflake. Snowflake makes a six-fold cut outline. Fill the sheet repeats it on letter paper or the located workpiece. Empty text or QR content is not engraved. The mat picture is taken on the next step." aria-label="About the design">?</button>
+          </div>
+          <div id="design-empty" class="empty-state">
+            <h2 data-i18n="splash.ready">Ready to make something?</h2>
+            <p class="note" data-i18n="gallery.lead">Start with a sample, or load a photo, text, shape, or QR code.</p>
+            <div class="sample-gallery" id="sample-gallery">
+              <button type="button" data-sample="hello" data-i18n="gallery.hello">Hello</button>
+              <button type="button" data-sample="square" data-i18n="gallery.square">Square</button>
+              <button type="button" data-sample="star" data-i18n="gallery.star">Star</button>
+            </div>
           </div>
           <div class="source-row">
             <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
@@ -139,6 +165,36 @@
             <button id="make-text" type="button">Text</button>
             <button id="make-shape" type="button">Shape</button>
             <button id="make-qr" type="button">QR</button>
+            <button id="make-snowflake" type="button">
+              <svg class="flake-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.2 7l15.6 10M4.2 17 19.8 7"/><path d="M12 6.2 10.2 4.6M12 6.2l1.8-1.6M12 17.8l-1.8 1.6M12 17.8l1.8 1.6M7.1 8.6 4.8 8.2M7.1 8.6 6.2 6.4M16.9 15.4l2.3.4M16.9 15.4l.9 2.2M7.1 15.4 4.8 15.8M7.1 15.4l-.9 2.2M16.9 8.6l2.3-.4M16.9 8.6l.9-2.2"/></svg>
+              <span data-i18n="design.snowflake">Snowflake</span>
+            </button>
+          </div>
+          <div id="snowflake-editor" class="design-editor hidden">
+            <p class="warn" data-i18n="snow.safety">Stay with the arm, paper can ignite.</p>
+            <div class="seg" id="snow-unit-seg" role="group" aria-label="Snowflake size units">
+              <button type="button" data-unit="mm" class="active">mm</button>
+              <button type="button" data-unit="in">in</button>
+            </div>
+            <label class="slider">Size <output id="snow-size-out">25 mm</output>
+              <input id="snow-size" type="range" min="12" max="60" step="0.2" value="25.4" />
+            </label>
+            <div class="grid2">
+              <label>Seed <input id="snow-seed" type="number" min="1" step="1" value="1" /></label>
+              <label class="slider">Gap <output id="snow-gap-out">3 mm</output>
+                <input id="snow-gap" type="range" min="1" max="12" step="0.5" value="3" />
+              </label>
+            </div>
+            <div class="row">
+              <button id="snow-shuffle" type="button" data-i18n="snow.shuffle">Shuffle</button>
+              <button id="snow-fill" type="button" data-i18n="snow.fill">Fill the sheet</button>
+              <button id="snow-single" type="button">One snowflake</button>
+              <button id="snow-test" type="button">Paper test square</button>
+            </div>
+            <label class="check"><input id="snow-tabs" type="checkbox" checked /> Holding tabs</label>
+            <p id="snow-count" class="note">1 snowflake</p>
+            <p class="note">Copy paper (cut) is a starting point. Use the paper test square to dial it in. The frame trace runs before the cut.</p>
+            <button id="snow-focus" type="button">Not sure? Run a focus test</button>
           </div>
           <div id="text-editor" class="design-editor hidden">
             <label>Text <input id="design-text" type="text" value="" placeholder="Type the text to engrave" autocomplete="off" /></label>
@@ -411,6 +467,8 @@
           <p class="note">Material, calibration, history, and manual controls. The main job flow does not need these.</p>
           <div class="tools-list">
             <button type="button" data-tools="materials">Materials</button>
+            <button type="button" id="tools-snowflake">Snowflake</button>
+            <button type="button" data-tools="focus">Focus test</button>
             <button type="button" data-tools="camera">Camera</button>
             <button type="button" data-tools="mat">Mat setup</button>
             <button type="button" data-tools="lineup">Line up</button>
@@ -661,6 +719,7 @@
             <label>Save as <input id="preset-name" type="text" placeholder="My basswood" /></label>
           </div>
           <p id="focus-note" class="note">Set thickness, jog until the spot is smallest, then save Focus Z with the preset.</p>
+          <button id="focus-test-link" type="button">Not sure? Run a focus test</button>
           <div class="row">
             <button id="focus-go" type="button">Go to focus Z</button>
             <button id="focus-save" type="button">Save focus on preset</button>
@@ -711,6 +770,40 @@
           <p id="time-estimate" class="note">Job time appears after the job is prepared.</p>
         </div>
 
+        <div class="card hidden" id="focus-strip-card" data-tools-page="focus">
+          <div class="title-row">
+            <h2>Focus test</h2>
+            <button class="help-btn" type="button" data-help="A row of 1 inch squares along the short side of the sheet. Each square changes one thing: Z, power, or speed. After the strip, tap the best square to save it on the current material." aria-label="About the focus test">?</button>
+          </div>
+          <p class="warn">Stay with the arm, paper can ignite.</p>
+          <div class="seg" id="focus-var-seg" role="group" aria-label="Focus test variable">
+            <button type="button" data-value="z" class="active">Z</button>
+            <button type="button" data-value="power">Power</button>
+            <button type="button" data-value="speed">Speed</button>
+          </div>
+          <div class="grid2">
+            <label>Squares <input id="focus-count" type="number" min="1" max="8" value="6" /></label>
+            <label>Step <input id="focus-step" type="number" step="0.1" value="1" /></label>
+            <label>Start offset <input id="focus-start" type="number" step="0.1" value="-2" /></label>
+            <label>Gap mm <input id="focus-gap" type="number" min="2" max="12" step="0.5" value="4" /></label>
+          </div>
+          <label class="check"><input id="focus-labels" type="checkbox" /> Burn each square's value beside it</label>
+          <label class="check"><input id="focus-pause" type="checkbox" /> Pause between squares</label>
+          <p class="note">The on-screen legend is enough if you leave the numbers unburned. Letter paper short side is 8.5 in. Squares that leave the reach at this Z are dropped.</p>
+          <button id="focus-prepare" class="primary" type="button">Prepare focus strip</button>
+          <p id="focus-legend" class="note">Prepare the strip to see the numbered squares.</p>
+          <div id="focus-picks" class="row"></div>
+          <div id="focus-pause-bar" class="hidden">
+            <p id="focus-pause-note" class="note">Paused. Nudge Z, then continue.</p>
+            <div class="row">
+              <button id="focus-z-down" type="button">Z down 0.2</button>
+              <button id="focus-z-up" type="button">Z up 0.2</button>
+              <button id="focus-continue" class="primary" type="button">Continue</button>
+            </div>
+          </div>
+          <p id="focus-status" class="note"></p>
+        </div>
+
         <div class="card hidden" id="grid-card" data-tools-page="grid">
           <h2>Test grid</h2>
           <div class="grid2">
@@ -753,6 +846,7 @@
             <button class="help-btn" type="button" data-help="Burn traces the outline with the low-power pointer, then engraves. Stop appears while the arm is moving or the laser is on. Wear laser goggles. The green mat can release chlorine if the laser marks it, so the burn stays inside the workpiece." aria-label="About burning">?</button>
           </div>
           <p class="note">Burn traces the outline with the pointer dot, then engraves. Stop appears while the arm is moving or the laser is on.</p>
+          <p id="paper-safety" class="warn hidden">Stay with the arm, paper can ignite.</p>
           <p class="note">The screen stays awake during a job or calibration. If the page is hidden, frozen, or closed, the app stops sending moves and commands the laser off. A browser cannot promise that command arrives if the page is closed or frozen. The arm has no laser timeout this app can rely on. Nothing restarts by itself.</p>
           <div id="camera-run-wrap" class="hidden">
             <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
@@ -762,8 +856,15 @@
           <p class="note">The arm has no limit switches. A job that leaves the reachable sector is blocked before it starts.</p>
           <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for each move to finish</label>
           <label class="check"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
-          <div class="progress"><div id="bar"></div></div>
+          <div class="burn-meter">
+            <svg class="progress-ring" viewBox="0 0 56 56" aria-hidden="true">
+              <circle class="track" cx="28" cy="28" r="22"></circle>
+              <circle id="progress-ring" class="value" cx="28" cy="28" r="22"></circle>
+            </svg>
+            <div class="progress"><div id="bar"></div></div>
+          </div>
           <p id="progress-text" class="note">Idle</p>
+          <p id="stop-confirm" class="stop-confirm hidden" role="status">Stopped. Laser off.</p>
           <p id="time-left" class="note"></p>
           <div class="row">
             <button id="run" class="primary" type="button">Burn</button>
@@ -963,7 +1064,22 @@
         </div>
         <div class="card" id="about-card">
           <h2 data-i18n="help.about">About & credits</h2>
-          <p class="note" data-i18n="about.disclaimer">robotdriver is unofficial. It is not affiliated with HUENIT.</p>
+          <p class="note" data-i18n="about.disclaimer">RobotDriver is unofficial. It is not affiliated with HUENIT.</p>
+          <details id="design-guide">
+            <summary>Design</summary>
+            <div class="design-guide">
+              <p class="note">The mark is a rounded arm that reads as an R, with a blue-violet laser dot. The green mat grid is the working surface.</p>
+              <div class="swatch-row" aria-label="Brand colors">
+                <span class="swatch" style="background:#16181d" title="Ink"></span>
+                <span class="swatch" style="background:#f4f1ea" title="Paper"></span>
+                <span class="swatch" style="background:#7b6cff" title="Laser"></span>
+                <span class="swatch" style="background:#2f9a55" title="Mat"></span>
+                <span class="swatch" style="background:#e2c56a" title="Setup"></span>
+                <span class="swatch" style="background:#8fd4a8" title="Ready"></span>
+              </div>
+              <p class="note">Type stays around 17px. Cards use a soft shadow and a light top edge. Primary buttons have a thin inner highlight. Weak phones drop the extra shadows and 3D shadows.</p>
+            </div>
+          </details>
           <p class="warn" data-i18n="about.safety">Class 4 laser. Wear goggles. Keep the beam path clear.</p>
           <p class="note">The green mat can release chlorine if the laser marks it. Stop turns the laser off. A closed page cannot promise that command arrives.</p>
           <ul class="credit-list">

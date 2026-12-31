@@ -13,6 +13,7 @@ describe("2.5 W material presets", () => {
       "Plywood",
       "MDF",
       "Leather",
+      "Copy paper (cut)",
       "Cardboard / paper",
       "Cork",
       "Anodized aluminum",

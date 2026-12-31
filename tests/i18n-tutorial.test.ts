@@ -30,6 +30,8 @@ describe("tutorial, styles, and credits", () => {
     expect(t("style.line")).toBe("Line drawing");
     expect(credits).toMatch(/MIT License/);
     expect(credits).toMatch(/not affiliated/);
+    expect(t("app.name")).toBe("RobotDriver");
+    expect(html).toMatch(/RobotDriver is unofficial/);
     expect(html).not.toMatch(/classes\.dex|AndroidManifest/);
   });
 });

@@ -3,7 +3,10 @@ import { sampleEnvelope } from "../lib/envelope";
 import { ARM_MODEL, inverseKinematics } from "../lib/kinematics";
 import { MAT_HEIGHT_MM, MAT_WIDTH_MM } from "../lib/mat-synth";
 import type { Pose } from "../lib/protocol";
+import { sceneQuality } from "../lib/scene-quality";
 import type { SimulatedPath } from "../lib/toolpath";
+
+export { sceneQuality } from "../lib/scene-quality";
 
 export type SceneView = "top" | "front" | "iso";
 
@@ -68,41 +71,63 @@ export class ArmScene {
   private envelopeZ = Number.NaN;
   private dark = true;
 
+  readonly quality: "high" | "low";
+  private idle = false;
+  private restYaw = 0;
+
   constructor(private readonly canvas: HTMLCanvasElement) {
-    const phone = Math.min(window.innerWidth, window.innerHeight) < 520;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !phone, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.5 : 2));
-    this.renderer.shadowMap.enabled = true;
+    this.quality = sceneQuality();
+    const low = this.quality === "low";
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, alpha: false, powerPreference: low ? "low-power" : "default" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1 : 1.75));
+    this.renderer.shadowMap.enabled = !low;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(42, 1, 1, 4000);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6d675f, 1.05));
-    const key = new THREE.DirectionalLight(0xffffff, 0.95);
+    this.scene.add(new THREE.HemisphereLight(0xf7f4ee, 0x5c564c, low ? 1.15 : 0.72));
+    const key = new THREE.DirectionalLight(0xfff6ea, low ? 0.95 : 1.15);
     key.position.set(180, 280, 140);
-    key.castShadow = true;
-    key.shadow.mapSize.set(phone ? 512 : 1024, phone ? 512 : 1024);
+    key.castShadow = !low;
+    key.shadow.mapSize.set(low ? 256 : 1024, low ? 256 : 1024);
     key.shadow.camera.near = 20;
     key.shadow.camera.far = 900;
     key.shadow.camera.left = -280;
     key.shadow.camera.right = 280;
     key.shadow.camera.top = 280;
     key.shadow.camera.bottom = -280;
-    key.shadow.radius = 4;
+    key.shadow.radius = 5;
+    key.shadow.bias = -0.0008;
     this.scene.add(key);
+    const fill = new THREE.DirectionalLight(0xd7e2ff, low ? 0.28 : 0.42);
+    fill.position.set(-170, 130, 90);
+    this.scene.add(fill);
+    const rim = new THREE.DirectionalLight(0x8d7cff, 0.22);
+    rim.position.set(-60, 110, -160);
+    this.scene.add(rim);
     this.applyTheme(true);
 
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(480, 48),
-      new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.94 }),
+      new THREE.CircleGeometry(480, low ? 28 : 48),
+      new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.94, metalness: 0 }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.6;
     floor.receiveShadow = true;
     this.scene.add(floor);
+    const contact = new THREE.Mesh(
+      new THREE.CircleGeometry(96, 32),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: low ? 0.28 : 0.18, depthWrite: false }),
+    );
+    contact.rotation.x = -Math.PI / 2;
+    contact.position.y = 0.02;
+    this.scene.add(contact);
 
-    const white = new THREE.MeshStandardMaterial({ color: 0xf3f1ec, roughness: 0.78, metalness: 0.02 });
-    const joint = new THREE.MeshStandardMaterial({ color: 0xe4dfd6, roughness: 0.7, metalness: 0.04 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.62 });
-    const lens = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.35 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.58, metalness: 0.04 });
+    const joint = new THREE.MeshStandardMaterial({ color: 0xe7e1d6, roughness: 0.34, metalness: 0.16 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.48, metalness: 0.08 });
+    const lens = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.22, metalness: 0.2 });
 
     const base = new THREE.Mesh(new THREE.CylinderGeometry(82, 88, 34, 48), white);
     base.position.y = 17;
@@ -166,7 +191,7 @@ export class ArmScene {
 
     this.beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.6, 1.4, ARM_MODEL.toolDrop, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff6a2a, transparent: true, opacity: 0 }),
+      new THREE.MeshBasicMaterial({ color: 0x7b6cff, transparent: true, opacity: 0 }),
     );
     this.beam.position.y = -ARM_MODEL.toolDrop / 2 - 28;
     wrist.add(this.beam);
@@ -187,7 +212,7 @@ export class ArmScene {
     this.clearGroup(this.matGroup);
     const mat = new THREE.Mesh(
       new THREE.PlaneGeometry(MAT_WIDTH_MM, MAT_HEIGHT_MM),
-      new THREE.MeshStandardMaterial({ map: matTexture(), roughness: 0.88, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ map: matTexture(), roughness: 0.9, metalness: 0 }),
     );
     mat.rotation.x = Math.PI / 2;
     mat.receiveShadow = true;
@@ -247,7 +272,7 @@ export class ArmScene {
       new THREE.MeshBasicMaterial({
         color: this.dark ? 0x3a1512 : 0x8d3b32,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.12,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -255,7 +280,7 @@ export class ArmScene {
     shade.rotation.x = -Math.PI / 2;
     shade.position.y = 0.15;
     this.envelopeGroup.add(shade);
-    this.drawSlice(samples, z, 0xff7a33, 0.42);
+    this.drawSlice(samples, z, 0xff7a33, 0.16);
     if (Math.abs(burnZ - z) > 0.5) {
       const burn = sampleEnvelope(burnZ, 3);
       if (burn.length > 1) this.drawSlice(burn, burnZ, 0x8fd4a8, 0.22);
@@ -320,6 +345,7 @@ export class ArmScene {
 
   setPose(pose: Pose, laserOn: boolean, power: number): void {
     const joints = inverseKinematics(pose);
+    this.restYaw = joints.yaw;
     this.yaw.rotation.y = joints.yaw;
     this.shoulder.rotation.x = joints.shoulder - Math.PI / 2;
     this.elbow.rotation.x = joints.elbow;
@@ -344,7 +370,24 @@ export class ArmScene {
     }
   }
 
+  setIdle(on: boolean): void {
+    this.idle = on;
+  }
+
+  idleTick(now: number): void {
+    if (!this.idle) {
+      this.yaw.rotation.y = this.restYaw;
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.yaw.rotation.y = this.restYaw;
+      return;
+    }
+    this.yaw.rotation.y = this.restYaw + Math.sin(now / 1800) * 0.07;
+  }
+
   render(): void {
+    this.idleTick(performance.now());
     this.camera.position.set(
       this.target.x + this.radius * Math.sin(this.phi) * Math.sin(this.theta),
       this.target.y + this.radius * Math.cos(this.phi),

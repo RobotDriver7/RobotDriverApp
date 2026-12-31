@@ -71,7 +71,7 @@ import {
   type CameraModel,
   type CapturePose,
 } from "./lib/mat-locate";
-import { MAT_INCH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
+import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
@@ -87,7 +87,7 @@ import {
   ingestCameraLine,
   isCameraHeartbeat,
 } from "./lib/camera-bridge";
-import { envelopeMessage, firstUnreachable, poseReachable, reachPenalty } from "./lib/envelope";
+import { envelopeMessage, firstUnreachable, poseReachable, reachPenalty, reachable } from "./lib/envelope";
 import {
   cameraJobStopLines,
   cameraJobUploadLines,
@@ -101,7 +101,8 @@ import {
   installCameraBridge,
   restoreCameraBridge,
 } from "./lib/camera-install";
-import { applyI18n, loadLang, setLang, type Lang } from "./lib/i18n";
+import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
+import { sceneQuality } from "./lib/scene-quality";
 import { styleName } from "./lib/style-cards";
 import { resetTutorialState, tourSeen, Tutorial } from "./lib/tutorial";
 import { CameraSerialLink } from "./lib/camera-port";
@@ -127,6 +128,25 @@ import { focusForThickness } from "./lib/focus";
 import { fileContainsG28, parseGcode, type GcodeCommand } from "./lib/gcode";
 import { deleteCustomPreset, deleteJob, listCustomPresets, listJobs, newJobId, saveCustomPreset, saveJob, type JobRecord } from "./lib/history";
 import { frameGcode, polylinesToGcode, rasterToGcode, svgToPolylines, type Polyline } from "./lib/image-gcode";
+import {
+  defaultLetterSheet,
+  fillSheet,
+  makeSnowflake,
+  paperTestSquare,
+  snowflakeCountLabel,
+  snowflakeLines,
+  PAPER_LASER_MOVE_MM,
+  SHEET_MARGIN_MM,
+  SNOWFLAKE_DEFAULT_MM,
+} from "./lib/snowflake";
+import {
+  focusSquareGcode,
+  focusStripGcode,
+  focusStripLines,
+  planFocusStrip,
+  type FocusStripPlan,
+  type FocusVariable,
+} from "./lib/focus-strip";
 import {
   applyLaserCommand,
   emptyLaser,
@@ -327,6 +347,8 @@ const streamer = new GcodeStreamer({
   $("bar").style.width = `${pct}%`;
   streamSent = progress.sent;
   streamTotal = progress.total;
+  updateBurnRing(progress.total ? progress.sent / progress.total : 0);
+  if (progress.status === "done" || progress.message === "Finished") celebrateBurn();
   const interrupted = loadInterrupt(sessionStorage);
   if (interrupted && (progress.status === "stopped" || progress.status === "stopping" || progress.status === "error")) {
     $("progress-text").textContent = interrupted.laserOffSent
@@ -368,6 +390,9 @@ let homeStep = "connect";
 let toolsPage = "";
 let laser = emptyLaser();
 let scene: ArmScene | null = null;
+let heroScene: ArmScene | null = null;
+let previewSceneLive = false;
+let heroSceneLive = false;
 let path: SimulatedPath | null = null;
 let previewT = 0;
 let previewPlaying = false;
@@ -386,7 +411,17 @@ let photoCropDrag: { mode: "move" | "nw" | "ne" | "sw" | "se"; start: { x: numbe
 let photoPinch = 0;
 let photoCropStart: PhotoCrop | null = null;
 let designLines: { lines: Polyline[]; width: number; height: number } | null = null;
-let designEditor: "none" | "text" | "shape" | "qr" | "photo" | "art" = "none";
+let designEditor: "none" | "text" | "shape" | "qr" | "snowflake" | "photo" | "art" = "none";
+let snowUnit: "mm" | "in" = "mm";
+let snowFill = false;
+let paperCutJob = false;
+let focusVariable: FocusVariable = "z";
+let focusPlan: FocusStripPlan | null = null;
+let focusStripJob = false;
+let focusPauseWait: (() => void) | null = null;
+let focusPauseCancelled = false;
+let focusHandZ = 0;
+const focusBurnedZ = new Map<number, number>();
 let textStyle: "outline" | "filled" = "outline";
 let gcodePreview: { lines: Polyline[]; width: number; height: number } | null = null;
 let designEditTimer = 0;
@@ -527,23 +562,23 @@ function haptic(): void {
 
 function updatePill(): void {
   updateAppState();
-  const linkName = lastLink === "usb" ? "USB" : lastLink === "ble" ? "Bluetooth" : lastLink === "mock" ? "Mock" : "Offline";
+  const linkName = lastLink === "usb" ? t("status.usb") : lastLink === "ble" ? t("status.ble") : lastLink === "mock" ? t("status.mock") : t("status.offline");
   if (linkPhase === "reconnecting") {
-    $("pill-link").textContent = "Reconnecting";
+    $("pill-link").textContent = t("status.reconnecting");
     $("pill-arm").textContent = "—";
-    $("pill-laser").textContent = "Laser unknown";
+    $("pill-laser").textContent = t("status.laserUnknown");
     $("pill-laser").classList.remove("hot");
     return;
   }
   if (!session.isOpen || linkPhase === "disconnected") {
-    $("pill-link").textContent = linkPhase === "disconnected" ? "Disconnected" : "Offline";
-    $("pill-arm").textContent = "Idle";
-    $("pill-laser").textContent = linkPhase === "disconnected" && lastLink === "ble" ? "Laser unknown" : "Laser off";
+    $("pill-link").textContent = linkPhase === "disconnected" ? t("status.disconnected") : t("status.offline");
+    $("pill-arm").textContent = t("status.idle");
+    $("pill-laser").textContent = linkPhase === "disconnected" && lastLink === "ble" ? t("status.laserUnknown") : t("status.laserOff");
     $("pill-laser").classList.remove("hot");
     return;
   }
   const pose = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
-  $("pill-link").textContent = `${linkName} connected, ${pose}`;
+  $("pill-link").textContent = `${linkName} ${t("status.connected")}, ${pose}`;
   $("pill-arm").textContent = pose;
   const laserText = $("laser-state").textContent || "Laser off";
   $("pill-laser").textContent = laserText;
@@ -573,6 +608,8 @@ function renderPose(): void {
   const map = document.getElementById("reach-map") as HTMLCanvasElement | null;
   if (map) drawReachMap(map, currentPose, poseIsEstimated());
   scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
+  heroScene?.setPose(currentPose, false, 0);
+  heroScene?.setIdle(!session.isOpen);
   updateReachCaption();
   const regPose = document.getElementById("reg-pose");
   if (regPose) regPose.textContent = $("pose").textContent;
@@ -766,6 +803,8 @@ function writePlacement(next: JobPlacement): void {
 
 function markDesignReady(): void {
   $<HTMLButtonElement>("to-preview").disabled = !(designImage || designLines || commands.length);
+  const empty = document.getElementById("design-empty");
+  if (empty) empty.classList.toggle("hidden", !!(designImage || designLines || commands.length));
   refreshDesignPreview();
 }
 
@@ -870,6 +909,7 @@ function syncDesignEditors(): void {
   $("text-editor").classList.toggle("hidden", designEditor !== "text");
   $("shape-editor").classList.toggle("hidden", designEditor !== "shape");
   $("qr-editor").classList.toggle("hidden", designEditor !== "qr");
+  $("snowflake-editor").classList.toggle("hidden", designEditor !== "snowflake");
   $("photo-editor").classList.toggle("hidden", designEditor !== "photo" || !photoSource);
   const ditherNote = document.getElementById("dither-note");
   if (ditherNote) ditherNote.classList.toggle("hidden", photoStyle() !== "dither");
@@ -883,6 +923,7 @@ function syncDesignEditors(): void {
   $("make-text").classList.toggle("primary", designEditor === "text");
   $("make-shape").classList.toggle("primary", designEditor === "shape");
   $("make-qr").classList.toggle("primary", designEditor === "qr");
+  $("make-snowflake").classList.toggle("primary", designEditor === "snowflake");
   const thresholdWrap = document.getElementById("photo-threshold-wrap");
   if (thresholdWrap) thresholdWrap.classList.toggle("hidden", photoStyle() === "grayscale");
   $("text-size-out").textContent = `${Math.round(num("text-size") || 8)} mm`;
@@ -1038,7 +1079,11 @@ function refreshDesignPreview(): void {
   ctx.fillStyle = "#5e6872";
   ctx.font = "12px sans-serif";
   ctx.fillText(`${size.widthMm.toFixed(0)} × ${size.heightMm.toFixed(0)} mm`, 10, canvas.height - 10);
-  $("file-meta").textContent = readyStatusWithLines(size.widthMm, size.heightMm, estimateDesignSeconds(), designLineCount());
+  $("file-meta").textContent = focusStripJob && focusPlan
+    ? `${focusPlan.squares.length} focus squares. Stay with the arm, paper can ignite.`
+    : designEditor === "snowflake" && $("snow-count").textContent
+      ? `${$("snow-count").textContent}. Stay with the arm, paper can ignite.`
+      : readyStatusWithLines(size.widthMm, size.heightMm, estimateDesignSeconds(), designLineCount());
   refreshStyleCards();
 }
 
@@ -1874,6 +1919,10 @@ async function emergencyStop(): Promise<void> {
   blePort?.abandonHungWrites();
   watchdog.stop();
   cameraJobRunning = false;
+  focusPauseCancelled = true;
+  focusPauseWait?.();
+  focusPauseWait = null;
+  document.getElementById("focus-pause-bar")?.classList.add("hidden");
   if (!session.isOpen) {
     laser = emptyLaser();
     setLaserState("Laser off");
@@ -1902,7 +1951,12 @@ async function emergencyStop(): Promise<void> {
   if (progress) {
     progress.textContent = cancelledCameraJob
       ? "Stopped. Laser off, and the camera job was cancelled."
-      : "Stopped. Laser off.";
+      : t("stop.done");
+  }
+  const confirm = document.getElementById("stop-confirm");
+  if (confirm && !cancelledCameraJob) {
+    confirm.textContent = t("stop.done");
+    confirm.classList.remove("hidden");
   }
 }
 
@@ -1948,6 +2002,8 @@ function loadGcode(text: string, name: string): void {
 }
 
 function setDesignImage(image: { data: Uint8ClampedArray; width: number; height: number }, name: string): void {
+  focusStripJob = false;
+  if (!name.startsWith("qr:")) paperCutJob = false;
   designImage = image;
   designLines = null;
   gcodePreview = null;
@@ -1961,20 +2017,28 @@ function setDesignImage(image: { data: Uint8ClampedArray; width: number; height:
 }
 
 function setDesignLines(lines: Polyline[], width: number, height: number, name: string): void {
+  if (name !== "focus-strip") {
+    focusStripJob = false;
+    if (!name.startsWith("snowflake:") && name !== "paper-test-square") paperCutJob = false;
+  }
   designLines = { lines, width, height };
   designImage = null;
   gcodePreview = null;
   sourceKind = "svg";
   sourceName = name;
   sourceText = name;
-  if (!name.startsWith("text:") && name !== "circle" && name !== "triangle" && name !== "border") designEditor = "art";
+  if (!name.startsWith("text:") && !name.startsWith("snowflake:") && name !== "circle" && name !== "triangle" && name !== "border" && name !== "paper-test-square") designEditor = "art";
   noteDesignEdited();
   markDesignReady();
   drawView();
 }
 
 async function readFile(file: File): Promise<void> {
+  focusStripJob = false;
+  paperCutJob = false;
   const name = file.name;
+  const meta = document.getElementById("file-meta");
+  meta?.classList.add("skeleton");
   try {
     if (/\.(gcode|nc|txt|gco)$/i.test(name)) {
       const text = await file.text();
@@ -2018,6 +2082,8 @@ async function readFile(file: File): Promise<void> {
     $("file-meta").textContent = error instanceof Error && error.message !== IMAGE_OPEN_ERROR && /drawing|SVG/i.test(error.message)
       ? error.message
       : IMAGE_OPEN_ERROR;
+  } finally {
+    meta?.classList.remove("skeleton");
   }
 }
 
@@ -2094,17 +2160,123 @@ function applyShapeDesign(): void {
   else setDesignLines(rectangleBorder(size, size * 0.7), size, size * 0.7, "border");
 }
 
-function openDesignEditor(kind: "text" | "shape" | "qr"): void {
+function openDesignEditor(kind: "text" | "shape" | "qr" | "snowflake"): void {
   designEditor = kind;
+  focusStripJob = false;
+  if (kind !== "snowflake") paperCutJob = false;
+  document.getElementById("paper-safety")?.classList.toggle("hidden", kind !== "snowflake");
   syncDesignEditors();
   if (kind === "text") applyTextDesign();
   else if (kind === "qr") applyQrDesign();
+  else if (kind === "snowflake") applySnowflakeDesign();
   else applyShapeDesign();
+}
+
+function snowSizeMm(): number {
+  return Math.max(12, num("snow-size") || SNOWFLAKE_DEFAULT_MM);
+}
+
+function applyPaperPreset(): void {
+  const preset = findPreset("copy-paper-cut", customPresets);
+  if (preset) applyPreset(preset);
+  paperCutJob = true;
+}
+
+function snowflakeKeep(sheet: { widthMm: number; heightMm: number }): ((point: { x: number; y: number }) => boolean) | undefined {
+  const z = num("work-z") || 0;
+  if (matFit) {
+    const originX = (MAT_WIDTH_MM - sheet.widthMm) / 2;
+    const originY = (MAT_HEIGHT_MM - sheet.heightMm) / 2;
+    return (point) => {
+      const arm = matMmToArm(matFit!.pose, { x: originX + point.x, y: originY + point.y });
+      return reachable(arm.x, arm.y, z);
+    };
+  }
+  return (point) => reachable(point.x - sheet.widthMm / 2, 180 - sheet.heightMm / 2 + point.y, z);
+}
+
+function applySnowflakeDesign(): void {
+  applyPaperPreset();
+  document.getElementById("paper-safety")?.classList.remove("hidden");
+  const size = snowSizeMm();
+  const seed = Math.max(1, Math.round(num("snow-seed") || 1));
+  $<HTMLInputElement>("snow-seed").value = String(seed);
+  const cut = makeSnowflake(seed, size);
+  const tabs = $<HTMLInputElement>("snow-tabs").checked;
+  $("snow-size-out").textContent = snowUnit === "in" ? `${(size / 25.4).toFixed(2)} in` : `${size.toFixed(1)} mm`;
+  $("snow-gap-out").textContent = `${(num("snow-gap") || 3).toFixed(1)} mm`;
+  if (snowFill) {
+    const located = workpieceOnMat
+      ? { widthMm: workpieceOnMat.widthMm, heightMm: workpieceOnMat.heightMm }
+      : defaultLetterSheet();
+    const filled = fillSheet(cut, {
+      ...located,
+      marginMm: SHEET_MARGIN_MM,
+      gapMm: Math.max(1, num("snow-gap") || 3),
+      sizeMm: size,
+      tabs,
+      keep: snowflakeKeep(located),
+    });
+    setDesignLines(filled.lines, filled.width, filled.height, `snowflake:${seed}`);
+    designEditor = "snowflake";
+    writePlacement({ ...placementFromInputs(), widthMm: filled.width, heightMm: filled.height });
+    const seconds = estimatePolylineSeconds(filled.lines, filled.width, filled.height, filled.width, filled.height, num("feed") || 780);
+    $("snow-count").textContent = snowflakeCountLabel(filled.count, seconds);
+    $("file-meta").textContent = `${snowflakeCountLabel(filled.count, seconds)}. Stay with the arm, paper can ignite.`;
+  } else {
+    const lines = snowflakeLines(cut, tabs);
+    setDesignLines(lines, size, size, `snowflake:${seed}`);
+    designEditor = "snowflake";
+    writePlacement({ ...placementFromInputs(), widthMm: size, heightMm: size });
+    const seconds = estimatePolylineSeconds(lines, size, size, size, size, num("feed") || 780);
+    $("snow-count").textContent = snowflakeCountLabel(1, seconds);
+    $("file-meta").textContent = `${snowflakeCountLabel(1, seconds)}. Stay with the arm, paper can ignite.`;
+  }
+  syncDesignEditors();
+  refreshDesignPreview();
 }
 
 $("make-text").addEventListener("click", () => openDesignEditor("text"));
 $("make-qr").addEventListener("click", () => openDesignEditor("qr"));
 $("make-shape").addEventListener("click", () => openDesignEditor("shape"));
+$("make-snowflake").addEventListener("click", () => openDesignEditor("snowflake"));
+$("snow-shuffle").addEventListener("click", () => {
+  $<HTMLInputElement>("snow-seed").value = String(1 + Math.floor(Math.random() * 99999));
+  applySnowflakeDesign();
+});
+$("snow-fill").addEventListener("click", () => {
+  snowFill = true;
+  applySnowflakeDesign();
+});
+$("snow-single").addEventListener("click", () => {
+  snowFill = false;
+  applySnowflakeDesign();
+});
+$("snow-test").addEventListener("click", () => {
+  applyPaperPreset();
+  const square = paperTestSquare(20);
+  setDesignLines(square.lines, square.width, square.height, "paper-test-square");
+  designEditor = "snowflake";
+  writePlacement({ ...placementFromInputs(), widthMm: 20, heightMm: 20 });
+  $("file-meta").textContent = "Paper test square. Starting point only. Stay with the arm, paper can ignite.";
+  syncDesignEditors();
+  refreshDesignPreview();
+});
+$("snow-seed").addEventListener("change", () => applySnowflakeDesign());
+$("snow-size").addEventListener("input", () => applySnowflakeDesign());
+$("snow-gap").addEventListener("input", () => {
+  if (snowFill) applySnowflakeDesign();
+});
+$("snow-tabs").addEventListener("change", () => applySnowflakeDesign());
+for (const button of document.querySelectorAll<HTMLButtonElement>("#snow-unit-seg button")) {
+  button.addEventListener("click", () => {
+    snowUnit = button.dataset.unit === "in" ? "in" : "mm";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("#snow-unit-seg button")) {
+      item.classList.toggle("active", item.dataset.unit === snowUnit);
+    }
+    applySnowflakeDesign();
+  });
+}
 
 $("design-text").addEventListener("input", () => {
   if (designEditor !== "text") return;
@@ -2369,7 +2541,7 @@ async function ensureReference(): Promise<boolean> {
 
 function runnableCommands(): GcodeCommand[] {
   const corrected = rewriteMotionWithSkew(gcodeText, skew);
-  return splitLongLaserMoves(parseGcode(corrected).commands);
+  return splitLongLaserMoves(parseGcode(corrected).commands, paperCutJob ? PAPER_LASER_MOVE_MM : undefined);
 }
 
 $("run").addEventListener("click", () => {
@@ -2420,6 +2592,10 @@ $("run").addEventListener("click", () => {
       await queueJogMotion();
       updateStopButton();
       $("time-left").textContent = jobStartedAt ? `Last job ran in ${formatDuration((Date.now() - jobStartedAt) / 1000)}` : "";
+      if (focusStripJob && streamer.currentStatus !== "stopped") {
+        $("focus-status").textContent = "Strip finished. Tap the best square to save it on this material.";
+        $("progress-text").textContent = "Strip finished. Open Tools, Focus test, and tap the best square.";
+      }
       startNextJob();
     }
   })();
@@ -2985,6 +3161,7 @@ const TOOL_LABELS: Record<string, string> = {
   lineup: "Line up",
   placement: "Placement",
   grid: "Test grid",
+  focus: "Focus test",
   jobs: "Jobs",
   path: "3D path",
   commands: "Commands and reference",
@@ -3116,6 +3293,14 @@ function showTab(name: string, flow = ""): void {
   }
   closeSheets();
   renderNav();
+  previewSceneLive = name === "preview";
+  heroSceneLive = name === "connect";
+  if (name === "connect") {
+    ensureHeroScene();
+    heroScene?.resize();
+    heroScene?.setIdle(!session.isOpen);
+    heroScene?.render();
+  }
   if (name === "preview") {
     ensureScene();
     scene?.resize();
@@ -3243,17 +3428,58 @@ function ensureScene(): void {
   if (scene) return;
   scene = new ArmScene($<HTMLCanvasElement>("sim"));
   const tick = () => {
-    if (previewPlaying && path) {
-      previewT = Math.min(1, previewT + 0.002 * Number($<HTMLInputElement>("speed").value));
-      if (previewT >= 1) previewPlaying = false;
-      $<HTMLInputElement>("scrub").value = String(Math.round(previewT * 1000));
-      const point = pointAlong(path, previewT);
-      scene?.setPose(point, point.laserOn, point.power);
+    if (!document.hidden && previewSceneLive) {
+      if (previewPlaying && path) {
+        previewT = Math.min(1, previewT + 0.002 * Number($<HTMLInputElement>("speed").value));
+        if (previewT >= 1) previewPlaying = false;
+        $<HTMLInputElement>("scrub").value = String(Math.round(previewT * 1000));
+        const point = pointAlong(path, previewT);
+        scene?.setPose(point, point.laserOn, point.power);
+      }
+      scene?.render();
     }
-    scene?.render();
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+}
+
+function ensureHeroScene(): void {
+  const canvas = document.getElementById("home-sim") as HTMLCanvasElement | null;
+  const fallback = document.getElementById("home-hero-fallback");
+  if (!canvas) return;
+  if (sceneQuality() === "low") {
+    canvas.classList.add("hidden");
+    fallback?.classList.remove("hidden");
+    return;
+  }
+  canvas.classList.remove("hidden");
+  fallback?.classList.add("hidden");
+  if (heroScene) return;
+  heroScene = new ArmScene(canvas);
+  heroScene.setView("iso");
+  heroScene.setIdle(!session.isOpen);
+  const tick = () => {
+    if (!document.hidden && heroSceneLive) heroScene?.render();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function updateBurnRing(progress: number): void {
+  const ring = document.getElementById("progress-ring");
+  if (!ring) return;
+  const clamped = Math.max(0, Math.min(1, progress));
+  ring.style.strokeDashoffset = String(138.2 * (1 - clamped));
+  if (previewView === "map") drawView();
+}
+
+function celebrateBurn(): void {
+  haptic();
+  $("drop").classList.remove("burn-done");
+  void $("drop").offsetWidth;
+  $("drop").classList.add("burn-done");
+  $("progress-text").textContent = t("burn.finished");
+  updateBurnRing(1);
 }
 
 $("play").addEventListener("click", () => {
@@ -3423,6 +3649,7 @@ function drawView(): void {
       pose: matFit?.pose ?? null,
       workZ: num("work-z") || 0,
       stopInch: manualStop,
+      burnProgress: streamTotal ? streamSent / streamTotal : 0,
     });
     updateMapReadout();
     return;
@@ -4162,6 +4389,19 @@ function placementOutside(): string {
 }
 
 function generateDesign(): void {
+  if (focusStripJob && focusPlan) {
+    setLaserDialect(currentDialect(), currentScale());
+    const place = placementFromInputs();
+    loadGcode(
+      focusStripGcode(focusPlan, place, {
+        scale: currentScale(),
+        travelFeed: 3000,
+        burnLabels: $<HTMLInputElement>("focus-labels").checked,
+      }),
+      "focus-strip.gcode",
+    );
+    return;
+  }
   setLaserDialect(currentDialect(), currentScale());
   const blocked = placementOutside();
   if (blocked) {
@@ -4239,6 +4479,50 @@ function generateDesign(): void {
 }
 
 $("generate").addEventListener("click", () => generateDesign());
+
+$("focus-prepare").addEventListener("click", () => prepareFocusStrip());
+$("focus-test-link").addEventListener("click", () => showToolsPage("focus"));
+$("snow-focus").addEventListener("click", () => showToolsPage("focus"));
+$("tools-snowflake").addEventListener("click", () => {
+  showTab("place", "design");
+  openDesignEditor("snowflake");
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>("#focus-var-seg button")) {
+  button.addEventListener("click", () => {
+    focusVariable = button.dataset.value === "power" || button.dataset.value === "speed" ? button.dataset.value : "z";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("#focus-var-seg button")) {
+      item.classList.toggle("active", item.dataset.value === focusVariable);
+    }
+    if (focusVariable === "z") {
+      $<HTMLInputElement>("focus-step").value = "1";
+      $<HTMLInputElement>("focus-start").value = "-2";
+    } else if (focusVariable === "power") {
+      $<HTMLInputElement>("focus-step").value = "4";
+      $<HTMLInputElement>("focus-start").value = "-8";
+    } else {
+      $<HTMLInputElement>("focus-step").value = "80";
+      $<HTMLInputElement>("focus-start").value = "-160";
+    }
+  });
+}
+async function nudgeFocusZ(delta: number): Promise<void> {
+  if (!session.isOpen) return;
+  await sendLines(["G91", `G0 Z${delta} F600`, "G90", "M400", CMD_QUERY_POSE]);
+  if (session.repliesExpected) {
+    const pose = await session.command(CMD_QUERY_POSE, 4000);
+    if (pose.pose) currentPose = pose.pose;
+  } else {
+    currentPose = { ...currentPose, z: currentPose.z + delta };
+  }
+  focusHandZ = currentPose.z;
+  $("focus-pause-note").textContent = `Z ${focusHandZ.toFixed(2)} mm. Nudge again or Continue.`;
+}
+$("focus-z-up").addEventListener("click", () => void nudgeFocusZ(0.2));
+$("focus-z-down").addEventListener("click", () => void nudgeFocusZ(-0.2));
+$("focus-continue").addEventListener("click", () => {
+  focusPauseWait?.();
+  focusPauseWait = null;
+});
 
 $("grid-generate").addEventListener("click", () => {
   setLaserDialect(currentDialect(), currentScale());
@@ -4645,6 +4929,30 @@ function fitDetectedWorkpiece(): boolean {
   const size = designSize();
   const margin = Math.max(3, num("margin") || 3);
   const fitted = fitDesignToShape(oriented, size.width, size.height, margin, "centroid");
+  const trueSizeJob = focusStripJob || snowFill;
+  if (trueSizeJob) {
+    const scale = fitted && size.width > 0 ? fitted.widthMm / size.width : 0;
+    if (fitted && scale >= 0.98) {
+      writePlacement({ ...fitted, widthMm: size.width, heightMm: size.height });
+      applySurfaceZ({ x: fitted.centerX, y: fitted.centerY });
+      $("work-measure").textContent = workpieceOnMat.label;
+      return true;
+    }
+    workpieceArmOutline = [];
+    const center = matMmToArm(matFit.pose, { x: MAT_WIDTH_MM / 2, y: MAT_HEIGHT_MM / 2 });
+    writePlacement({
+      centerX: center.x,
+      centerY: center.y,
+      widthMm: size.width,
+      heightMm: size.height,
+      rotationDeg: 0,
+    });
+    applySurfaceZ(center);
+    $("work-measure").textContent = focusStripJob
+      ? "Focus strip kept at 1 inch squares on the mat."
+      : "Sheet fill kept at full size on the mat.";
+    return true;
+  }
   if (!fitted) {
     needUser("The design does not fit on this workpiece with the safety margin. Use a larger piece or a smaller design.", "");
     return false;
@@ -5379,6 +5687,132 @@ async function runBurn(): Promise<void> {
   await frameThenBurn();
 }
 
+function renderFocusLegend(plan: FocusStripPlan): void {
+  $("focus-legend").textContent = plan.squares.length
+    ? plan.squares.map((square) => `${square.index}: ${square.label}`).join(" · ")
+    : "No square fits the sheet and the reach at this Z.";
+  const host = $("focus-picks");
+  host.replaceChildren();
+  for (const square of plan.squares) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${square.index} · ${square.label}`;
+    button.addEventListener("click", () => void saveFocusPick(square.index));
+    host.append(button);
+  }
+}
+
+async function saveFocusPick(index: number): Promise<void> {
+  const square = focusPlan?.squares.find((item) => item.index === index);
+  if (!square) return;
+  const savedZ = focusBurnedZ.get(square.index) ?? square.z;
+  if (focusPlan?.variable === "z" || focusBurnedZ.has(square.index)) $<HTMLInputElement>("work-z").value = savedZ.toFixed(2);
+  if (focusPlan?.variable === "power") $<HTMLInputElement>("power").value = String(square.powerPercent);
+  if (focusPlan?.variable === "speed") $<HTMLInputElement>("feed").value = String(square.speedMmMin);
+  const current = findPreset(selectedPresetId, customPresets);
+  const custom = customPresets.find((item) => item.id === selectedPresetId && !item.builtin);
+  const id = custom?.id ?? (current?.builtin ? `tuned-${current.id}` : newPresetId());
+  const name = custom?.name || current?.name || "Tuned material";
+  const preset = currentPresetDraft(name, id);
+  preset.notes = `Saved from the focus test, square ${square.index} (${square.label}).`;
+  await saveCustomPreset(preset);
+  customPresets = await listCustomPresets();
+  selectedPresetId = preset.id;
+  renderPresetSelect();
+  applyPreset(preset);
+  $("focus-status").textContent = `Saved square ${square.index} on ${preset.name}.`;
+}
+
+function prepareFocusStrip(): void {
+  const stepDefault = focusVariable === "z" ? 1 : focusVariable === "power" ? 4 : 80;
+  const plan = planFocusStrip({
+    variable: focusVariable,
+    count: num("focus-count") || 6,
+    step: num("focus-step") || stepDefault,
+    startOffset: Number.isFinite(num("focus-start")) ? num("focus-start") : -2,
+    focusZ: num("work-z") || 0,
+    powerPercent: num("power") || 22,
+    speedMmMin: num("feed") || 780,
+    gapMm: num("focus-gap") || 4,
+    burnLabels: $<HTMLInputElement>("focus-labels").checked,
+    toArm: matFit
+      ? (point) => matMmToArm(matFit!.pose, {
+        x: (MAT_WIDTH_MM - Math.min(planWidthGuess(), MAT_WIDTH_MM)) / 2 + point.x,
+        y: 8 + point.y,
+      })
+      : undefined,
+  });
+  focusPlan = plan;
+  focusStripJob = true;
+  snowFill = false;
+  paperCutJob = true;
+  focusBurnedZ.clear();
+  focusHandZ = currentPose.z;
+  const lines = focusStripLines(plan, $<HTMLInputElement>("focus-labels").checked);
+  setDesignLines(lines, plan.widthMm, plan.heightMm, "focus-strip");
+  writePlacement({ ...placementFromInputs(), widthMm: plan.widthMm, heightMm: plan.heightMm });
+  generateDesign();
+  renderFocusLegend(plan);
+  $("focus-status").textContent = `${plan.squares.length} squares fit. ${plan.skipped ? `${plan.skipped} left out of reach or off the sheet. ` : ""}Confirm the placement, then Burn. The frame traces first. Stay with the arm.`;
+  document.getElementById("paper-safety")?.classList.remove("hidden");
+}
+
+const FOCUS_SHEET_Y = 4;
+
+function planWidthGuess(): number {
+  return Math.min(8.5 * 25.4, MAT_WIDTH_MM);
+}
+
+async function runFocusPause(): Promise<void> {
+  if (!focusPlan) return;
+  focusPauseCancelled = false;
+  const place = placementFromInputs();
+  for (const square of focusPlan.squares) {
+    $("focus-pause-bar").classList.remove("hidden");
+    $("focus-pause-note").textContent = `Square ${square.index} of ${focusPlan.squares.length}. Nudge Z if you want, then Continue.`;
+    showToolsPage("focus");
+    await new Promise<void>((resolve) => {
+      focusPauseWait = resolve;
+    });
+    $("focus-pause-bar").classList.add("hidden");
+    if (focusPauseCancelled || streamer.currentStatus === "stopped") {
+      await laserOff("focus pause stop");
+      $("focus-status").textContent = "Stopped. Laser off.";
+      return;
+    }
+    if (session.repliesExpected) {
+      const pose = await session.command(CMD_QUERY_POSE, 4000);
+      if (pose.pose) currentPose = pose.pose;
+    }
+    const z = currentPose.z;
+    focusBurnedZ.set(square.index, z);
+    const text = [
+      "G21",
+      "G90",
+      "M1601 S-1",
+      "M1601 S0",
+      focusSquareGcode({ ...square, z }, place, focusPlan, {
+        scale: currentScale(),
+        travelFeed: 3000,
+        burnLabels: $<HTMLInputElement>("focus-labels").checked,
+      }),
+      "M1601 S0",
+      "M1601 S-2",
+    ].join("\n");
+    motionBusy = true;
+    updateStopButton();
+    try {
+      await runGuardedStream(splitLongLaserMoves(parseGcode(text).commands, PAPER_LASER_MOVE_MM), { waitForMotion: true }, "burn");
+    } finally {
+      motionBusy = false;
+      await laserOff("focus square");
+      updateStopButton();
+    }
+    if (focusPauseCancelled || String(streamer.currentStatus) === "stopped") return;
+  }
+  $("focus-status").textContent = "Strip finished. Tap the best square to save it on this material.";
+}
+
 function wireSimpleFlow(): void {
   drawDiagram();
   $("to-preview").addEventListener("click", () => {
@@ -5922,6 +6356,10 @@ async function frameThenBurn(): Promise<void> {
     updateStopButton();
   }
   if (streamer.currentStatus === "stopped" || loadInterrupt(sessionStorage)) return;
+  if (focusStripJob && $<HTMLInputElement>("focus-pause").checked) {
+    await runFocusPause();
+    return;
+  }
   ($("run") as HTMLButtonElement).dataset.framed = "1";
   $("run").click();
   delete ($("run") as HTMLButtonElement).dataset.framed;
@@ -6202,8 +6640,8 @@ function wireSetupTransfer(): void {
       });
       const file = new File([JSON.stringify(payload)], SETUP_FILE_NAME, { type: "application/json" });
       try {
-        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "robotdriver setup" });
-        else if (navigator.share) await navigator.share({ title: "robotdriver setup", text: $<HTMLTextAreaElement>("setup-code").value });
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "RobotDriver setup" });
+        else if (navigator.share) await navigator.share({ title: "RobotDriver setup", text: $<HTMLTextAreaElement>("setup-code").value });
         else {
           $("setup-download").click();
           return;
@@ -6277,7 +6715,8 @@ function wireSetupTransfer(): void {
   openHashSetup();
 }
 
-ensureScene();
+document.documentElement.classList.toggle("gpu-low", sceneQuality() === "low");
+ensureHeroScene();
 wireChrome();
 wireSimpleFlow();
 wireHelp();
@@ -6547,33 +6986,38 @@ function wireJobGuard(): void {
   if (saved) showInterruptSheet(saved);
 }
 
+function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tips: ConstructorParameters<typeof Tutorial>[1] } {
+  return {
+    steps: [
+      { id: "status", target: "#status-pill", title: t("tour.statusTitle"), body: t("tour.statusBody"), prepare: () => showTab("connect") },
+      { id: "connect", target: "#connect, #bluetooth, #mock", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showTab("connect") },
+      { id: "jog", target: "[data-root='jog']", title: t("tour.jogTitle"), body: t("tour.jogBody"), prepare: () => showRoot("jog") },
+      { id: "design", target: "#design-card", title: t("tour.designTitle"), body: t("tour.designBody"), prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
+      { id: "preview", target: "#preview-stage", title: t("tour.previewTitle"), body: t("tour.previewBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+      { id: "confirm", target: "#confirm-place", title: t("tour.confirmTitle"), body: t("tour.confirmBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+      { id: "frame", target: "#frame", title: t("tour.frameTitle"), body: t("tour.frameBody"), prepare: () => showTab("run", "burn") },
+      { id: "burn", target: "#run", title: t("tour.burnTitle"), body: t("tour.burnBody"), prepare: () => showTab("run", "burn") },
+      { id: "diagnostics", target: "[data-root='diagnostics']", title: t("tour.diagTitle"), body: t("tour.diagBody"), prepare: () => showRoot("diagnostics") },
+      { id: "help", target: "[data-root='help']", title: t("tour.helpTitle"), body: t("tour.helpBody"), prepare: () => showRoot("help") },
+    ],
+    tips: {
+      connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody") },
+      design: { id: "design", title: t("tour.designTitle"), body: t("tour.designBody") },
+      preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody") },
+      arm: { id: "arm", title: t("tour.jogTitle"), body: t("tour.jogBody") },
+      run: { id: "run", title: t("tour.burnTitle"), body: t("tour.burnBody") },
+      diagnostics: { id: "diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody") },
+      help: { id: "help", title: t("tour.helpTitle"), body: t("tour.helpBody") },
+      tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here." },
+    },
+  };
+}
+
 function wireTutorial(): void {
   loadLang();
   applyI18n();
-  tutorial = new Tutorial(
-    [
-      { id: "status", target: "#status-pill", title: "Connection status", body: "This chip stays at the top. It shows the link and the estimated position.", prepare: () => showTab("connect") },
-      { id: "connect", target: "#connect, #bluetooth, #mock", title: "Connect", body: "Connect USB or Bluetooth, or tap Mock arm to try the flow with no hardware.", prepare: () => showTab("connect") },
-      { id: "jog", target: "[data-root='jog']", title: "Jog", body: "Jog moves the head. Hold to keep moving, then release to stop.", prepare: () => showRoot("jog") },
-      { id: "design", target: "#design-card", title: "Choose a design", body: "Pick a photo, text, shape, or QR. Style cards show your picture in each look.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
-      { id: "preview", target: "#preview-stage", title: "Preview on the mat map", body: "Locate or re-locate the mat, then check the design on the map.", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
-      { id: "confirm", target: "#confirm-place", title: "Confirm or tweak", body: "Drag or rotate the design, then Confirm when the placement looks right.", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
-      { id: "frame", target: "#frame", title: "Frame trace", body: "Frame traces the outline with the pointer so you can check the burn area.", prepare: () => showTab("run", "burn") },
-      { id: "burn", target: "#run", title: "Burn and Stop", body: "Burn starts the job. Stop turns the laser off and stops the arm.", prepare: () => showTab("run", "burn") },
-      { id: "diagnostics", target: "[data-root='diagnostics']", title: "Diagnostics", body: "Diagnostics holds the link test, hardware checks, and the Bluetooth log.", prepare: () => showRoot("diagnostics") },
-      { id: "help", target: "[data-root='help']", title: "Help", body: "Help has the short guide, settings, the tutorial, and credits. Mock arm works without a real arm.", prepare: () => showRoot("help") },
-    ],
-    {
-      connect: { id: "connect", title: "Connect first", body: "Use Mock arm if you want to try the screens with no hardware." },
-      design: { id: "design", title: "Design styles", body: "Line drawing and Solid are the usual starting points for this laser." },
-      preview: { id: "preview", title: "Mat map", body: "Locate the mat for this job, then confirm the placement." },
-      arm: { id: "arm", title: "Jog", body: "Small steps are safer near the workpiece." },
-      run: { id: "run", title: "Burn", body: "Trace the frame before the first burn of a session." },
-      diagnostics: { id: "diagnostics", title: "Diagnostics", body: "These checks do not home the arm." },
-      help: { id: "help", title: "Help", body: "Replay the tutorial from Show tutorial." },
-      tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here." },
-    },
-  );
+  const copy = tutorialCopy();
+  tutorial = new Tutorial(copy.steps, copy.tips);
   $("show-tutorial").addEventListener("click", () => tutorial?.startTour());
   $("reset-tutorial").addEventListener("click", () => {
     resetTutorialState();
@@ -6583,6 +7027,9 @@ function wireTutorial(): void {
     button.addEventListener("click", () => {
       const lang = (button.dataset.lang || "en") as Lang;
       setLang(lang);
+      const next = tutorialCopy();
+      tutorial?.setCopy(next.steps, next.tips);
+      updatePill();
       refreshBlePermissionUi();
       for (const item of document.querySelectorAll<HTMLButtonElement>("#lang-seg button")) {
         item.classList.toggle("active", item.dataset.lang === lang);
@@ -6591,6 +7038,37 @@ function wireTutorial(): void {
   }
   if (!tourSeen()) window.setTimeout(() => tutorial?.startTour(), 400);
 }
+
+function wireBrand(): void {
+  const splash = document.getElementById("splash");
+  const hideSplash = () => {
+    splash?.classList.add("gone");
+    window.setTimeout(() => splash?.remove(), 320);
+  };
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) hideSplash();
+  else window.setTimeout(hideSplash, 700);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#sample-gallery [data-sample]")) {
+    button.addEventListener("click", () => {
+      const sample = button.dataset.sample;
+      if (sample === "hello") {
+        openDesignEditor("text");
+        $<HTMLInputElement>("design-text").value = "Hello";
+        applyTextDesign();
+        return;
+      }
+      if (sample === "square") {
+        openDesignEditor("shape");
+        return;
+      }
+      if (sample === "star") {
+        void fetch("/samples/star.svg")
+          .then((response) => response.text())
+          .then((text) => readFile(new File([text], "star.svg", { type: "image/svg+xml" })));
+      }
+    });
+  }
+}
+wireBrand();
 wireTutorial();
 
 wireJobGuard();

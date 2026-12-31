@@ -48,8 +48,8 @@ export class Tutorial {
   private lastFocus: HTMLElement | null = null;
 
   constructor(
-    private readonly steps: TourStep[],
-    private readonly tips: Record<string, TipSpec>,
+    private steps: TourStep[],
+    private tips: Record<string, TipSpec>,
   ) {
     $("tour-next").addEventListener("click", () => this.next());
     $("tour-back").addEventListener("click", () => this.back());
@@ -58,6 +58,11 @@ export class Tutorial {
     window.addEventListener("keydown", (event) => this.onKey(event));
     window.addEventListener("resize", () => this.place());
     window.addEventListener("scroll", () => this.place(), true);
+  }
+
+  setCopy(steps: TourStep[], tips: Record<string, TipSpec>): void {
+    this.steps = steps;
+    this.tips = tips;
   }
 
   startTour(): void {

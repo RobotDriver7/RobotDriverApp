@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" role="img" aria-label="RobotDriver">
+  <rect width="64" height="64" rx="16" fill="#16181d"/>
+  <circle cx="22" cy="46" r="8" fill="#f4f1ea"/>
+  <circle cx="22" cy="46" r="3.2" fill="#6d5cff"/>
+  <path d="M22 38c0-12 4-20 14-22 7-1.4 12 3 12 9 0 6-5 9-11 9h-5" fill="none" stroke="#f4f1ea" stroke-width="6" stroke-linecap="round"/>
+  <path d="M34 34c6 2 10 8 12 16" fill="none" stroke="#f4f1ea" stroke-width="6" stroke-linecap="round"/>
+  <path d="M46 50v8" stroke="#7b6cff" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="46" cy="59" r="1.8" fill="#9d8cff"/>
+  <text x="78" y="42" fill="#f4f1ea" font-family="ui-sans-serif, system-ui, sans-serif" font-size="28" font-weight="700" letter-spacing="-0.8">RobotDriver</text>
+</svg>
