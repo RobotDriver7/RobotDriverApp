@@ -2,16 +2,26 @@ import type { BytePort } from "./bytes";
 import { CAMERA_BRIDGE_VERSION } from "./camera-bridge";
 import { logBle } from "./bluetooth";
 import {
+  CAMERA_LIST_TIMEOUT_MS,
   CAMERA_REPL_BAUD,
   CAMERA_REPL_BAUDS,
+  CAMERA_RESET_WAIT_MS,
   RawRepl,
+  cameraBackupPaths,
+  cameraFilePath,
+  cameraListScript,
+  chooseCameraRoot,
   downloadText,
   enterRaw,
   execRaw,
+  parseCameraListings,
   pulseCameraReset,
   readCameraFile,
+  relocateCameraSource,
   rememberCameraBackup,
+  rememberCameraRoot,
   rememberedCameraBackup,
+  rememberedCameraRoot,
   sleep,
   verifyCameraFile,
   writeCameraFile,
@@ -38,6 +48,42 @@ interface CameraSession {
 let session: CameraSession | null = null;
 let mockCamera: MockCameraPort | null = null;
 let backedUp = false;
+let cameraRoot = "/flash";
+let backupFiles: string[] = [];
+
+export function cameraBackupListing(): string {
+  return backupFiles.join(", ");
+}
+
+async function discoverCamera(repl: RawRepl): Promise<{ root: string; paths: string[]; listing: string }> {
+  const listing = (await execRaw(repl, cameraListScript(), CAMERA_LIST_TIMEOUT_MS)).trim();
+  logBle(`camera listing\n${listing || "(empty)"}`);
+  const listings = parseCameraListings(listing);
+  const root = chooseCameraRoot(listings);
+  if (!root) throw new Error("Backup failed. The camera did not list /, /flash, or /sd.");
+  cameraRoot = root;
+  rememberCameraRoot(root);
+  return { root, paths: cameraBackupPaths(listings), listing };
+}
+
+async function readExistingFiles(repl: RawRepl, paths: readonly string[]): Promise<{ path: string; text: string }[]> {
+  const files: { path: string; text: string }[] = [];
+  for (const path of paths) {
+    try {
+      const text = await readCameraFile(repl, path);
+      files.push({ path, text });
+      logBle(`camera backup read ${path}: ${text.length} chars`);
+    } catch (error) {
+      logBle(`camera backup skip ${path}: ${error instanceof Error ? error.message : "missing"}`);
+    }
+  }
+  return files;
+}
+
+function mainBackupText(files: readonly { path: string; text: string }[], root: string): string {
+  const mainPath = cameraFilePath(root, "main.py");
+  return files.find((file) => file.path === mainPath)?.text ?? "";
+}
 
 function cameraSerialLabel(info: { usbVendorId?: number; usbProductId?: number; serialNumber?: string; vendorId?: number; productId?: number }): string {
   const vid = (info.usbVendorId ?? info.vendorId ?? 0).toString(16).padStart(4, "0");
@@ -145,7 +191,11 @@ export async function disconnectCameraInstall(): Promise<void> {
   } catch {
     // Port may already be closed.
   }
-  await session.port.close();
+  try {
+    await session.port.close();
+  } catch {
+    // A soft reset can drop the USB port before it is closed.
+  }
   session = null;
 }
 
@@ -184,43 +234,72 @@ async function requireSession(onStatus: (text: string) => void, preferMock: bool
   return session;
 }
 
+async function softResetCamera(active: CameraSession, preferMock: boolean, onStatus: (text: string) => void): Promise<void> {
+  onStatus("Restarting the camera…");
+  try {
+    await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 2000 : 4000);
+  } catch (error) {
+    logBle(`camera soft reset ended the USB reply: ${error instanceof Error ? error.message : "reset"}`);
+    try {
+      await active.repl.write("\x04");
+    } catch {
+      // The camera often drops the port as it restarts.
+    }
+  }
+  await sleep(preferMock ? 20 : CAMERA_RESET_WAIT_MS);
+}
+
 async function loadCameraText(path: string): Promise<string> {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`Could not load ${path}.`);
   return response.text();
 }
 
-async function readBridgeVersion(repl: RawRepl): Promise<number> {
-  const text = (await execRaw(repl, "f=open('/flash/bridge.py')\ns=f.read()\nf.close()\nprint(s.split('BRIDGE_VERSION = ')[1].split()[0] if 'BRIDGE_VERSION = ' in s else '0')", 6000)).trim();
+async function readBridgeVersion(repl: RawRepl, root: string): Promise<number> {
+  const path = cameraFilePath(root, "bridge.py");
+  const text = (await execRaw(repl, `f=open(${JSON.stringify(path)})\ns=f.read()\nf.close()\nprint(s.split('BRIDGE_VERSION = ')[1].split()[0] if 'BRIDGE_VERSION = ' in s else '0')`, CAMERA_LIST_TIMEOUT_MS)).trim();
   const version = Number(text.split(/\s+/).pop());
   return Number.isFinite(version) ? version : 0;
+}
+
+async function backupDiscoveredFiles(repl: RawRepl, onStatus: (text: string) => void): Promise<string> {
+  onStatus("Looking at the camera files…");
+  const found = await discoverCamera(repl);
+  const files = await readExistingFiles(repl, found.paths);
+  if (!files.length) {
+    backedUp = false;
+    backupFiles = [];
+    throw new Error("Backup failed. No camera files could be read.");
+  }
+  const current = mainBackupText(files, found.root);
+  if (current.trim()) {
+    const again = await readCameraFile(repl, cameraFilePath(found.root, "main.py"));
+    if (again !== current) {
+      backedUp = false;
+      throw new Error("Backup failed. The camera file changed while it was being read.");
+    }
+  }
+  backupFiles = files.map((file) => file.path);
+  const saved = current.trim() ? current : files.map((file) => `# ${file.path}\n${file.text}`).join("\n");
+  downloadText("camera-main-backup.py", saved);
+  rememberCameraBackup(current.trim() ? current : saved);
+  rememberCameraRoot(found.root);
+  backedUp = true;
+  onStatus(`Backup saved: ${backupFiles.join(", ")}`);
+  return saved;
 }
 
 export async function backupCameraMain(onStatus: (text: string) => void, preferMock = false): Promise<string> {
   const active = await requireSession(onStatus, preferMock);
   if (!active.replReady) throw new Error("Backup stopped because the camera did not enter raw REPL.");
-  onStatus("Reading the camera’s current main.py…");
-  const current = await readCameraFile(active.repl, "/flash/main.py");
-  if (!current.trim()) {
-    backedUp = false;
-    throw new Error("Backup failed. The camera main.py was empty or unreadable.");
-  }
-  const again = await readCameraFile(active.repl, "/flash/main.py");
-  if (again !== current) {
-    backedUp = false;
-    throw new Error("Backup failed. The camera file changed while it was being read.");
-  }
-  downloadText("camera-main-backup.py", current);
-  rememberCameraBackup(current);
-  backedUp = true;
-  onStatus("Backup saved on this phone and checked against the camera. You can export it.");
-  return current;
+  return backupDiscoveredFiles(active.repl, onStatus);
 }
 
 export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
   try {
-    const bridge = await readCameraFile(active.repl, "/flash/bridge.py");
+    const found = await discoverCamera(active.repl);
+    const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
     const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
     onStatus(version ? `Installed camera bridge version ${version}.` : "No camera bridge version was found.");
     return Number.isFinite(version) ? version : 0;
@@ -232,37 +311,30 @@ export async function readInstalledCameraVersion(onStatus: (text: string) => voi
 
 export async function installCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<{ version: number; backup: string }> {
   const active = await requireSession(onStatus, preferMock);
-  onStatus("Reading the camera’s current main.py…");
-  const current = await readCameraFile(active.repl, "/flash/main.py");
-  if (!current.trim()) {
-    backedUp = false;
-    throw new Error("Backup failed. Install stopped because the camera main.py could not be saved.");
+  const current = await backupDiscoveredFiles(active.repl, onStatus);
+  const root = cameraRoot || rememberedCameraRoot() || "/flash";
+  const mainPath = cameraFilePath(root, "main.py");
+  const looksLikeBridge = current.includes("bridge.py");
+  if (!looksLikeBridge && current.trim() && !current.startsWith("# ")) {
+    onStatus(`Saving ${cameraFilePath(root, "main.py.bak")}…`);
+    await writeCameraFile(active.repl, cameraFilePath(root, "main.py.bak"), current);
+    await verifyCameraFile(active.repl, cameraFilePath(root, "main.py.bak"), current);
   }
-  downloadText("camera-main-backup.py", current);
-  rememberCameraBackup(current);
-  backedUp = true;
-  const looksLikeBridge = current.includes("bridge.py") || current.includes("/flash/bridge.py");
-  if (!looksLikeBridge) {
-    await writeCameraFile(active.repl, "/flash/main.py.bak", current);
-    await verifyCameraFile(active.repl, "/flash/main.py.bak", current);
-  }
-  onStatus("Backup saved. Writing the latest bridge…");
-  const bridge = await loadCameraText("/camera/bridge.py");
-  const main = await loadCameraText("/camera/main.py");
-  await writeCameraFile(active.repl, "/flash/bridge.py", bridge);
-  await verifyCameraFile(active.repl, "/flash/bridge.py", bridge);
+  onStatus(`Backup saved. Writing the latest bridge to ${root}…`);
+  const bridge = relocateCameraSource(await loadCameraText("/camera/bridge.py"), root);
+  const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
+  await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
+    onStatus(`Writing bridge.py, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge);
   onStatus("bridge.py matched on read-back. Writing the launcher…");
-  await writeCameraFile(active.repl, "/flash/main.py", main);
-  await verifyCameraFile(active.repl, "/flash/main.py", main);
-  const version = await readBridgeVersion(active.repl);
+  await writeCameraFile(active.repl, mainPath, main, true, (done, total) => {
+    onStatus(`Writing main.py, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, mainPath, main);
+  const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
-  onStatus("Soft-resetting the camera…");
-  try {
-    await execRaw(active.repl, "import machine\nmachine.reset()", 2000);
-  } catch {
-    await active.repl.write("\x04");
-  }
-  await sleep(preferMock ? 20 : 1200);
+  await softResetCamera(active, preferMock, onStatus);
   await disconnectCameraInstall();
   onStatus(`Bridge files verified. Installed version ${version}. The camera USB cable cannot hear the start reply. Remount the camera, press its button, then check the version over Bluetooth.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
@@ -271,37 +343,38 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
 export async function restoreCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<void> {
   const active = await requireSession(onStatus, preferMock);
   onStatus("Looking for the saved camera backup…");
+  const found = await discoverCamera(active.repl);
+  const root = rememberedCameraRoot() || found.root;
   let backup = rememberedCameraBackup();
-  if (!backup.trim()) {
+  if (!backup.trim() || backup.startsWith("# ")) {
     try {
-      backup = await readCameraFile(active.repl, "/flash/main.py.bak");
+      backup = await readCameraFile(active.repl, cameraFilePath(root, "main.py.bak"));
     } catch {
       backup = "";
     }
   }
   if (!backup.trim()) {
     onStatus("No backup found. Restoring the bundled stock camera script…");
-    backup = await loadCameraText("/camera/stock-main.py");
+    backup = relocateCameraSource(await loadCameraText("/camera/stock-main.py"), root);
   } else {
-    onStatus("Restoring the saved camera main.py…");
+    onStatus(`Restoring the saved camera main.py to ${cameraFilePath(root, "main.py")}…`);
   }
-  await writeCameraFile(active.repl, "/flash/main.py", backup);
-  await verifyCameraFile(active.repl, "/flash/main.py", backup);
-  try {
-    await execRaw(active.repl, "import machine\nmachine.reset()", 2000);
-  } catch {
-    await active.repl.write("\x04");
-  }
+  await writeCameraFile(active.repl, cameraFilePath(root, "main.py"), backup, true, (done, total) => {
+    onStatus(`Restoring main.py, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "main.py"), backup);
+  await softResetCamera(active, preferMock, onStatus);
   await disconnectCameraInstall();
   onStatus("Original camera software restored. Remount the camera on the arm.");
 }
 
 export async function checkCameraBridgeVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
-  const bridge = await readCameraFile(active.repl, "/flash/bridge.py");
+  const found = await discoverCamera(active.repl);
+  const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
   const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
   if (!version) throw new Error("No camera bridge is installed on this camera.");
-  const reported = await readBridgeVersion(active.repl);
+  const reported = await readBridgeVersion(active.repl, found.root);
   if (reported !== version) throw new Error("The camera bridge file and the version reply did not match.");
   onStatus(`Camera bridge version ${version}. This USB check reads the installed file. CAMREADY is confirmed later, after the camera is back on the arm.`);
   return version;

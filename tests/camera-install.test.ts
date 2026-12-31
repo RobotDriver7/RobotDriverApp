@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fnv1a, cameraFileHashScript } from "../src/lib/camera-repl";
+import {
+  cameraBackupPaths,
+  cameraFileHashScript,
+  cameraListScript,
+  chooseCameraRoot,
+  fnv1a,
+  parseCameraListings,
+  relocateCameraSource,
+} from "../src/lib/camera-repl";
 import { MockCameraPort } from "../src/lib/mock-camera";
-import { RawRepl, enterRaw, readCameraFile, verifyCameraFile, writeCameraFile } from "../src/lib/camera-repl";
+import { RawRepl, enterRaw, execRaw, readCameraFile, verifyCameraFile, writeCameraFile } from "../src/lib/camera-repl";
 import { zipStore } from "../src/lib/zip-store";
 import { cameraJobStopLines } from "../src/lib/camera-job";
 
@@ -52,6 +60,29 @@ describe("camera bridge installer", () => {
     expect(port.files.get("/flash/bridge.py")).toBe(bridge);
     expect(fnv1a(bridge)).toHaveLength(8);
     expect(cameraFileHashScript("/flash/bridge.py")).toMatch(/2166136261/);
+    expect(cameraListScript()).toMatch(/\/flash/);
+  }, 40000);
+
+  it("backs up an sd-only camera and skips a missing /flash root", async () => {
+    const listings = parseCameraListings("/|sd\n/flash|ERR [Errno 2] ENOENT\n/sd|main.py,boot.py,notes.txt");
+    expect(chooseCameraRoot(listings)).toBe("/sd");
+    expect(cameraBackupPaths(listings)).toEqual(["/sd/main.py", "/sd/boot.py", "/sd/notes.txt"]);
+    expect(relocateCameraSource("open('/flash/bridge.py')", "/sd")).toBe("open('/sd/bridge.py')");
+
+    const port = new MockCameraPort("print('sd main')\n", true, "/sd");
+    port.files.set("/sd/notes.txt", "keep\n");
+    const repl = new RawRepl(port);
+    await port.start((chunk) => repl.feed(chunk));
+    await enterRaw(repl, { fast: true });
+    await expect(readCameraFile(repl, "/flash/main.py", true)).rejects.toThrow(/ENOENT/);
+    const listing = await execRaw(repl, cameraListScript(), 8000, true);
+    const discovered = parseCameraListings(listing);
+    expect(discovered.find((item) => item.path === "/flash")?.ok).toBe(false);
+    expect(chooseCameraRoot(discovered)).toBe("/sd");
+    const backup = await readCameraFile(repl, "/sd/main.py", true);
+    expect(backup).toContain("sd main");
+    expect(await readCameraFile(repl, "/sd/boot.py", true)).toContain("mock boot");
+    expect(await readCameraFile(repl, "/sd/notes.txt", true)).toContain("keep");
   }, 40000);
 
   it("builds a zip and keeps stop commands aimed at the arm", async () => {

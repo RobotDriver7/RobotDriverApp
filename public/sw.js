@@ -1,4 +1,4 @@
-const CACHE = "huenit-shell-v48";
+const CACHE = "huenit-shell-v49";
 const SHELL = [
   "/",
   "/index.html",

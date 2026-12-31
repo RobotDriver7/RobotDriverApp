@@ -100,6 +100,8 @@ import {
 } from "./lib/camera-job";
 import {
   backupCameraMain,
+  cameraBackupListing,
+  cameraBackupReady,
   checkCameraBridgeVersion,
   connectCameraInstall,
   downloadBridgeZip,
@@ -5024,7 +5026,13 @@ function runInstall(): void {
     refreshCameraPortStatus();
     if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraInstallMock ? "Mock camera HUECAM" : "Camera install finished.";
   }).catch((error: unknown) => {
-    setInstallStatus(error instanceof Error ? error.message : "Camera bridge install failed");
+    const message = error instanceof Error ? error.message : "Camera bridge install failed";
+    setInstallStatus(message);
+    if (!cameraBackupReady()) return;
+    setInstallStatus("Install failed. Restoring the camera backup.");
+    void restoreCameraBridge(setInstallStatus, cameraInstallMock).catch((restoreError: unknown) => {
+      setInstallStatus(restoreError instanceof Error ? restoreError.message : "Camera restore failed");
+    });
   });
 }
 
@@ -9299,6 +9307,10 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     } else {
       setPlugStep("backup", "active");
       await backupCameraMain(plugStatus, mock);
+      const backed = cameraBackupListing().replace(/[^A-Za-z0-9._/, -]/g, "");
+      plugSteps = plugSteps.map((step) => (
+        step.id === "backup" ? { ...step, label: backed ? `Back up the camera software: ${backed}` : step.label } : step
+      ));
       setPlugStep("backup", "done");
       showPlugButton("plug-export", true);
       plugStatus("Backup is saved on this phone. Tap Install update to write the camera.");
@@ -9327,6 +9339,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     offerCalibrationIfBothReady();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Camera setup failed.";
+    const active = plugSteps.find((step) => step.state === "active");
+    if (active) setPlugStep(active.id, "fail");
     plugStatus(message);
     logBle(`setup camera failed: ${message}`);
   } finally {

@@ -14,12 +14,37 @@ export class MockCameraPort implements BytePort {
   private pasteGot = 0;
   private rtsHigh = false;
 
+  private readonly roots = new Set<string>(["/"]);
+
   constructor(
     stockMain = "# stock camera stream\nprint('stock')\n",
     private readonly pasteSupported = true,
+    root: "/" | "/flash" | "/sd" = "/flash",
   ) {
-    this.files.set("/flash/main.py", stockMain);
-    this.files.set("/flash/boot.py", "# mock boot\n");
+    this.roots.add(root);
+    if (root === "/flash") this.roots.add("/sd");
+    const main = root === "/" ? "/main.py" : `${root}/main.py`;
+    const boot = root === "/" ? "/boot.py" : `${root}/boot.py`;
+    this.files.set(main, stockMain);
+    this.files.set(boot, "# mock boot\n");
+  }
+
+  private listDir(path: string): string[] | null {
+    if (path !== "/" && !this.roots.has(path) && ![...this.files.keys()].some((name) => name.startsWith(`${path}/`))) return null;
+    if (path === "/") {
+      const names = new Set<string>();
+      for (const root of this.roots) if (root !== "/") names.add(root.slice(1));
+      for (const file of this.files.keys()) {
+        const rest = file.startsWith("/") ? file.slice(1) : file;
+        if (rest && !rest.includes("/")) names.add(rest);
+      }
+      return [...names];
+    }
+    const prefix = `${path}/`;
+    return [...this.files.keys()]
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => name.slice(prefix.length))
+      .filter((name) => name && !name.includes("/"));
   }
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
@@ -148,13 +173,33 @@ export class MockCameraPort implements BytePort {
       if (/sys\.version/.test(code) || /os\.uname/.test(code)) {
         return { stdout: "3.4.0; MicroPython v1.11 on 2020-01-01\n(sysname='MaixPy', nodename='MaixPy', release='0.5.0', version='v0.5.0 on 2020-01-01', machine='Sipeed_M1 with kendryte-k210')\n", stderr: "" };
       }
-      if (/os\.listdir\('\/'\)/.test(code) || /os\.listdir\("\/"\)/.test(code)) {
-        return { stdout: "['flash', 'sd']\n", stderr: "" };
+      if (/os\.listdir/.test(code) && /\/flash/.test(code) && /\/sd/.test(code) && /try:/.test(code)) {
+        const lines = ["/", "/flash", "/sd"].map((path) => {
+          const names = this.listDir(path);
+          return names ? `${path}|${names.join(",")}` : `${path}|ERR [Errno 2] ENOENT`;
+        });
+        return { stdout: `${lines.join("\n")}\n`, stderr: "" };
       }
-      if (/os\.listdir\('\/sd'\)/.test(code)) return { stdout: "[]\n", stderr: "" };
-      if (/os\.listdir\('\/flash'\)/.test(code)) {
-        const names = [...this.files.keys()].filter((name) => name.startsWith("/flash/")).map((name) => name.slice("/flash/".length));
+      const listed = code.match(/os\.listdir\((['"])(\/[^'"]*)\1\)/);
+      if (listed?.[2]) {
+        const names = this.listDir(listed[2]);
+        if (!names) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${JSON.stringify(names).replace(/"/g, "'")}\n`, stderr: "" };
+      }
+      if (path && /a2b_base64\('([A-Za-z0-9+/=]+)'\)/.test(code)) {
+        const encoded = code.match(/a2b_base64\('([A-Za-z0-9+/=]+)'\)/)![1]!;
+        const chunk = atob(encoded);
+        this.files.set(path, (this.files.get(path) || "") + chunk);
+        if (/print\(len\(d\)\)/.test(code)) {
+          const bytes = Uint8Array.from(chunk, (item) => item.charCodeAt(0));
+          let hash = 0x811c9dc5;
+          for (const value of bytes) {
+            hash ^= value;
+            hash = Math.imul(hash, 0x01000193);
+          }
+          return { stdout: `${bytes.length}\n${(hash >>> 0).toString(16).padStart(8, "0")}\n`, stderr: "" };
+        }
+        return { stdout: "", stderr: "" };
       }
       if (path && /f\.write\(ubinascii\.unhexlify\('([0-9a-f]+)'\)\)/.test(code)) {
         const hex = code.match(/unhexlify\('([0-9a-f]+)'\)/)![1]!;
@@ -167,29 +212,36 @@ export class MockCameraPort implements BytePort {
         this.files.set(path, "");
         return { stdout: "", stderr: "" };
       }
+      if (path && (/hexlify/.test(code) || /b2a_base64/.test(code))) {
+        const data = this.files.get(path);
+        if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
+        const seek = Number(code.match(/seek\((\d+)\)/)?.[1] || 0);
+        const take = Number(code.match(/read\((\d+)\)/)?.[1] || 64);
+        const slice = data.slice(seek, seek + take);
+        if (/b2a_base64/.test(code)) {
+          const bytes = Uint8Array.from(slice, (item) => item.charCodeAt(0));
+          let binary = "";
+          for (const value of bytes) binary += String.fromCharCode(value);
+          return { stdout: `${btoa(binary)}\n${bytes.length}\n`, stderr: "" };
+        }
+        const hex = [...slice].map((item) => item.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+        return { stdout: `${hex}\n`, stderr: "" };
+      }
       if (path && /print\(len\(d\)\)/.test(code) && /2166136261/.test(code)) {
         const data = this.files.get(path);
-        if (data == null) return { stdout: "", stderr: "OSError: no file\n" };
+        if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${new TextEncoder().encode(data).length}\n${fnv1a(data)}\n`, stderr: "" };
       }
       if (path && /print\(len\(d\)\)/.test(code)) {
         const data = this.files.get(path);
-        if (data == null) return { stdout: "", stderr: "OSError: no file\n" };
+        if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${new TextEncoder().encode(data).length}\n`, stderr: "" };
       }
-      if (path && /hexlify/.test(code)) {
-        const data = this.files.get(path);
-        if (data == null) return { stdout: "", stderr: "OSError: no file\n" };
-        const seek = Number(code.match(/seek\((\d+)\)/)?.[1] || 0);
-        const take = Number(code.match(/read\((\d+)\)/)?.[1] || 64);
-        const slice = data.slice(seek, seek + take);
-        const hex = [...slice].map((item) => item.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-        return { stdout: `${hex}\n`, stderr: "" };
-      }
-      if (/open\('\/flash\/bridge\.py'\)/.test(code) || /BRIDGE_VERSION/.test(code)) {
-        const bridge = this.files.get("/flash/bridge.py") || "";
+      if (/BRIDGE_VERSION/.test(code) || /bridge\.py/.test(code)) {
+        const bridgePath = [...this.files.keys()].find((name) => name.endsWith("/bridge.py") || name === "/bridge.py");
+        const bridge = (bridgePath && this.files.get(bridgePath)) || "";
         const version = bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1];
-        if (!version) return { stdout: "", stderr: "OSError: no bridge\n" };
+        if (!version) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${version}\n`, stderr: "" };
       }
       if (/machine\.reset|soft.?reset/i.test(code)) {
