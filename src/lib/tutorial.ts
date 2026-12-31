@@ -97,6 +97,8 @@ export class Tutorial {
   private queued = 0;
   private lockedY = 0;
   private backgroundLocked = false;
+  private miniTour = false;
+  private mainSteps: TourStep[] | null = null;
 
   constructor(
     private steps: TourStep[],
@@ -122,6 +124,11 @@ export class Tutorial {
   }
 
   startTour(): void {
+    this.miniTour = false;
+    if (this.mainSteps) {
+      this.steps = this.mainSteps;
+      this.mainSteps = null;
+    }
     this.lastFocus = document.activeElement as HTMLElement | null;
     this.mode = "tour";
     this.index = 0;
@@ -179,6 +186,21 @@ export class Tutorial {
     this.refreshSpot();
     this.schedulePlace();
     $("tour-next").focus();
+  }
+
+  /** Short coach tour that reuses the docked card, spotlight, and scroll lock. */
+  startMiniTour(steps: TourStep[]): void {
+    if (!steps.length) return;
+    if (!this.mainSteps) this.mainSteps = this.steps;
+    this.miniTour = true;
+    this.steps = steps;
+    this.lastFocus = document.activeElement as HTMLElement | null;
+    this.mode = "tour";
+    this.index = 0;
+    $("tour").classList.remove("hidden");
+    $("tip-card").classList.add("hidden");
+    document.body.classList.add("tour-open");
+    this.showStep();
   }
 
   private lockBackground(): void {
@@ -565,7 +587,8 @@ export class Tutorial {
   }
 
   private close(mark: boolean): void {
-    if (mark) markTourSeen();
+    const mini = this.miniTour;
+    if (mark && !mini) markTourSeen();
     this.mode = null;
     this.placeGen += 1;
     this.clearHot();
@@ -575,7 +598,15 @@ export class Tutorial {
     $("tour").classList.add("hidden");
     document.body.classList.remove("tour-open");
     this.unlockBackground();
-    this.onFinish?.();
+    if (mini) {
+      this.miniTour = false;
+      if (this.mainSteps) {
+        this.steps = this.mainSteps;
+        this.mainSteps = null;
+      }
+    } else {
+      this.onFinish?.();
+    }
     this.lastFocus?.focus();
   }
 

@@ -196,11 +196,12 @@ export class CameraUsbPort implements BytePort {
       { requestType: "class", recipient: "interface", request: 0x20, value: 0, index: interfaceNumber },
       line,
     );
+    // Leave DTR and RTS off so opening the port does not reset the K210.
     await this.device.controlTransferOut({
       requestType: "class",
       recipient: "interface",
       request: 0x22,
-      value: 3,
+      value: 0,
       index: interfaceNumber,
     });
   }
@@ -257,6 +258,25 @@ export class CameraUsbPort implements BytePort {
       }
     }
   }
+}
+
+/** Open the HUENIT camera USB serial port at one baud. DTR and RTS stay off until a caller asks to reset. */
+export async function openCameraUsbPort(baudRate: number): Promise<{
+  port: CameraUsbPort | FtdiPort;
+  label: string;
+  device: { vendorId: number; productId: number; serialNumber?: string };
+}> {
+  const device = await requestCameraUsbDevice();
+  const port = device.vendorId === 0x0403
+    ? new FtdiPort(device as FtdiUsbDevice, baudRate, false)
+    : new CameraUsbPort(device, baudRate);
+  await port.open();
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  } catch {
+    // Some bridges do not expose modem lines.
+  }
+  return { port, label: cameraUsbLabel(device), device };
 }
 
 /** Holds the latest JPEG from the camera's own USB port. */

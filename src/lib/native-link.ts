@@ -12,6 +12,8 @@ interface NativeUsbRow {
   vendorId: number;
   productId: number;
   serialNumber: string;
+  manufacturerName?: string;
+  productName?: string;
 }
 
 interface NativeEndpoint {
@@ -42,6 +44,7 @@ interface RobotDriverLinkPlugin {
   bleWrite(options: { id: string; value: string; withResponse: boolean }): Promise<void>;
   bleSubscribe(options: { id: string; characteristic: string }): Promise<void>;
   usbList(): Promise<{ devices: NativeUsbRow[] }>;
+  usbListAll(): Promise<{ devices: NativeUsbRow[] }>;
   usbRequest(options: { vendorId?: number; productId?: number; acceptAll?: boolean }): Promise<NativeUsbRow>;
   usbOpen(options: { id: string }): Promise<{
     interfaces: Array<{
@@ -64,6 +67,19 @@ const Link = registerPlugin<RobotDriverLinkPlugin>("RobotDriverLink");
 
 export function nativeLinkActive(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+/** Connected USB devices, including ones the app has not opened yet. */
+export async function listNativeUsb(): Promise<NativeUsbRow[]> {
+  if (!nativeLinkActive()) return [];
+  const listed = await Link.usbListAll();
+  return listed.devices;
+}
+
+/** Ask for USB permission so the serial, manufacturer, and product can be read. */
+export async function requestNativeUsbAccess(): Promise<void> {
+  if (!nativeLinkActive()) return;
+  await Link.usbRequest({ acceptAll: true });
 }
 
 export async function markNativeUiReady(): Promise<void> {

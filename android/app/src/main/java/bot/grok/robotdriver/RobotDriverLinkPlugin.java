@@ -269,6 +269,13 @@ public class RobotDriverLinkPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void usbListAll(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("devices", usbRows(null, null, false));
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void usbRequest(PluginCall call) {
         UsbManager manager = usbManager();
         Integer vendor = call.getInt("vendorId");
@@ -709,6 +716,20 @@ public class RobotDriverLinkPlugin extends Plugin {
             serial = "";
         }
         row.put("serialNumber", serial == null ? "" : serial);
+        String manufacturer = "";
+        String product = "";
+        try {
+            manufacturer = device.getManufacturerName();
+        } catch (SecurityException ignored) {
+            manufacturer = "";
+        }
+        try {
+            product = device.getProductName();
+        } catch (SecurityException ignored) {
+            product = "";
+        }
+        row.put("manufacturerName", manufacturer == null ? "" : manufacturer);
+        row.put("productName", product == null ? "" : product);
         return row;
     }
 

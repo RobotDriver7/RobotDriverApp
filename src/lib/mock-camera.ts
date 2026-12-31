@@ -18,6 +18,7 @@ export class MockCameraPort implements BytePort {
     private readonly pasteSupported = true,
   ) {
     this.files.set("/flash/main.py", stockMain);
+    this.files.set("/flash/boot.py", "# mock boot\n");
   }
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
@@ -38,6 +39,15 @@ export class MockCameraPort implements BytePort {
   async close(): Promise<void> {
     this.closed = true;
     this.onChunk = null;
+  }
+
+  async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {
+    if (signals.requestToSend && !signals.dataTerminalReady) {
+      this.emit("[mock reset]\r\n");
+    }
+    if (signals.dataTerminalReady && !signals.requestToSend) {
+      this.emit("MicroPython v1.11 on 2020-01-01; Sipeed_M1 with kendryte-k210\r\n>>> ");
+    }
   }
 
   private emit(text: string): void {
@@ -113,12 +123,29 @@ export class MockCameraPort implements BytePort {
       return;
     }
     if (this.raw) this.pending += char;
+    else if (char === "\r" || char === "\n") {
+      const line = this.pending.trim();
+      this.pending = "";
+      if (line) this.emit(`${line}\r\n>>> `);
+      else this.emit("\r\n>>> ");
+    } else if (!this.raw) this.pending += char;
   }
 
   private exec(code: string): { stdout: string; stderr: string } {
     try {
-      const open = code.match(/open\((['"])(\/flash\/[^'"]+)\1/);
+      const open = code.match(/open\((['"])(\/[^'"]+)\1/);
       const path = open?.[2];
+      if (/sys\.version/.test(code) || /os\.uname/.test(code)) {
+        return { stdout: "3.4.0; MicroPython v1.11 on 2020-01-01\n(sysname='MaixPy', nodename='MaixPy', release='0.5.0', version='v0.5.0 on 2020-01-01', machine='Sipeed_M1 with kendryte-k210')\n", stderr: "" };
+      }
+      if (/os\.listdir\('\/'\)/.test(code) || /os\.listdir\("\/"\)/.test(code)) {
+        return { stdout: "['flash', 'sd']\n", stderr: "" };
+      }
+      if (/os\.listdir\('\/sd'\)/.test(code)) return { stdout: "[]\n", stderr: "" };
+      if (/os\.listdir\('\/flash'\)/.test(code)) {
+        const names = [...this.files.keys()].filter((name) => name.startsWith("/flash/")).map((name) => name.slice("/flash/".length));
+        return { stdout: `${JSON.stringify(names).replace(/"/g, "'")}\n`, stderr: "" };
+      }
       if (path && /f\.write\(ubinascii\.unhexlify\('([0-9a-f]+)'\)\)/.test(code)) {
         const hex = code.match(/unhexlify\('([0-9a-f]+)'\)/)![1]!;
         let chunk = "";

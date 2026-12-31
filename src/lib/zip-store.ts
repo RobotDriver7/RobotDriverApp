@@ -26,13 +26,13 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-export function zipStore(files: Array<{ name: string; text: string }>): Blob {
+export function zipStore(files: Array<{ name: string; text?: string; bytes?: Uint8Array }>): Blob {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   let offset = 0;
   for (const file of files) {
     const name = new TextEncoder().encode(file.name);
-    const data = new TextEncoder().encode(file.text);
+    const data = file.bytes ?? new TextEncoder().encode(file.text ?? "");
     const crc = crc32(data);
     const local = concat([
       u32(0x04034b50),

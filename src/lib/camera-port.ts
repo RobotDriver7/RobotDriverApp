@@ -12,6 +12,11 @@ export class CameraSerialLink {
     const serialPort = await navigator.serial.requestPort();
     const port = new WebSerialPort(serialPort, baudRate);
     await port.open();
+    try {
+      await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    } catch {
+      // Some hosts do not expose modem lines.
+    }
     this.port = port;
     this.assembler = new JpegAssembler();
     await port.start((chunk) => {

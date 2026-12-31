@@ -1,0 +1,69 @@
+import {
+  GUIDED_PROJECTS,
+  TOOL_CARDS,
+  nextToolSuggestion,
+  readRecentTools,
+  readTriedTools,
+  toolById,
+  type ToolCard,
+} from "./tools-catalog";
+
+function icon(name: string): string {
+  const stroke = "fill='none' stroke='#e2c56a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'";
+  if (name === "snowflake") {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><path class="flake-draw" ${stroke} d="M24 6v36M9 15l30 18M9 33l30-18M24 12l-4-4M24 12l4-4M24 36l-4 4M24 36l4 4"/></svg>`;
+  }
+  if (name === "focus") {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="6" height="28" rx="2" fill="#8fd4a8"/><rect class="focus-burn" x="17" y="10" width="6" height="28" rx="2" fill="#e2c56a"/><rect x="26" y="10" width="6" height="28" rx="2" fill="#e7a39c"/><rect x="35" y="10" width="6" height="28" rx="2" fill="#f4f1ea"/></svg>`;
+  }
+  if (name === "live") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="6" ${stroke}/><circle cx="24" cy="24" r="6" ${stroke}/></svg>`;
+  if (name === "teach") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="12" width="28" height="22" rx="4" ${stroke}/><path ${stroke} d="M16 28l6-8 5 5 5-7"/></svg>`;
+  if (name === "photo") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="5" ${stroke}/><circle cx="18" cy="21" r="3" fill="#e2c56a"/><path ${stroke} d="M12 32l8-8 6 6 4-4 6 6"/></svg>`;
+  if (name === "text") return `<svg viewBox="0 0 48 48" aria-hidden="true"><path ${stroke} d="M12 34V14h10M12 24h8M28 34V18h8"/></svg>`;
+  if (name === "array") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" ${stroke}/><rect x="28" y="8" width="12" height="12" rx="2" ${stroke}/><rect x="8" y="28" width="12" height="12" rx="2" ${stroke}/><rect x="28" y="28" width="12" height="12" rx="2" ${stroke}/></svg>`;
+  if (name === "design") return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="32" height="28" rx="6" ${stroke}/><path ${stroke} d="M16 30l8-12 8 12"/></svg>`;
+  return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="12" ${stroke}/><path ${stroke} d="M24 16v8l6 3"/></svg>`;
+}
+
+function cardButton(card: ToolCard): string {
+  return `<button class="tool-card" type="button" data-tool-open="${card.id}">
+    ${icon(card.icon)}
+    <strong>${card.title}</strong>
+    <span class="note">${card.blurb}</span>
+    <span class="tool-chip">${card.chip}</span>
+  </button>`;
+}
+
+export function renderToolsHome(root: HTMLElement = document.getElementById("tools-index")!): void {
+  const tried = readTriedTools();
+  const hero = nextToolSuggestion(tried);
+  const heroButton = root.querySelector<HTMLButtonElement>("#tools-hero");
+  if (heroButton) {
+    heroButton.dataset.toolOpen = hero.id;
+    root.querySelector("#tools-hero-title")!.textContent = hero.title;
+    root.querySelector("#tools-hero-blurb")!.textContent = hero.blurb;
+    root.querySelector("#tools-hero-chip")!.textContent = hero.chip;
+  }
+  const recent = readRecentTools().map((id) => toolById(id)).filter((card): card is ToolCard => !!card);
+  const recentRoot = root.querySelector("#tools-recent");
+  if (recentRoot) {
+    recentRoot.innerHTML = recent.length
+      ? recent.map((card) => `<button type="button" data-tool-open="${card.id}">${card.title}</button>`).join("")
+      : `<p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>`;
+  }
+  const projects = root.querySelector("#tools-projects");
+  if (projects) {
+    projects.innerHTML = GUIDED_PROJECTS.map((project) => `<button class="tools-project" type="button" data-project="${project.id}">
+      <strong>${project.title}</strong>
+      <span class="note">${project.blurb}</span>
+    </button>`).join("");
+  }
+  const sections = root.querySelector("#tools-sections");
+  if (sections) {
+    const names = ["Create", "Dial in", "Camera", "Machine", "More"] as const;
+    sections.innerHTML = names.map((section) => {
+      const cards = TOOL_CARDS.filter((card) => card.section === section);
+      return `<h3 class="tools-heading">${section}</h3><div class="tools-grid">${cards.map(cardButton).join("")}</div>`;
+    }).join("");
+  }
+}

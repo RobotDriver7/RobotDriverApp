@@ -1,4 +1,4 @@
-import { applyHomography, fitHomography, type Homography } from "./calibration";
+import { applyHomography, fitHomography, invertHomography, type Homography } from "./calibration";
 import type { Point2 } from "./contour";
 import {
   fitMatPose,
@@ -165,6 +165,26 @@ export function cameraModelFromCorners(
     captureWristDeg: capture.wristDeg ?? 0,
     homography,
   };
+}
+
+/** Camera pixel to arm millimetres, including yaw and wrist change since the capture pose. */
+export function cameraPixelToArm(pixel: Point2, model: CameraModel, pose: CapturePose): Point2 | null {
+  if (!captureZUsable(model.captureZ, pose.z)) return null;
+  const mapped = applyHomography(model.homography, pixel);
+  if (!mapped) return null;
+  const delta = cameraOrientationDeg(pose) - (model.captureYawDeg + model.captureWristDeg);
+  const offset = rotateOffset(mapped.x - model.captureX, mapped.y - model.captureY, delta);
+  return { x: pose.x + offset.x, y: pose.y + offset.y };
+}
+
+/** Arm millimetres back to a camera pixel at the current pose. */
+export function armToCameraPixel(arm: Point2, model: CameraModel, pose: CapturePose): Point2 | null {
+  if (!captureZUsable(model.captureZ, pose.z)) return null;
+  const delta = cameraOrientationDeg(pose) - (model.captureYawDeg + model.captureWristDeg);
+  const offset = rotateOffset(arm.x - pose.x, arm.y - pose.y, -delta);
+  const inverse = invertHomography(model.homography);
+  if (!inverse) return null;
+  return applyHomography(inverse, { x: model.captureX + offset.x, y: model.captureY + offset.y });
 }
 
 function rotateOffset(dx: number, dy: number, deltaDeg: number): Point2 {

@@ -101,6 +101,8 @@ import {
   installCameraBridge,
   restoreCameraBridge,
   cameraInstallSupported,
+  cameraInstallConnected,
+  disconnectCameraInstall,
 } from "./lib/camera-install";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -275,7 +277,39 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { installNativeLink, markNativeUiReady, nativeLinkActive } from "./lib/native-link";
+import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, requestNativeUsbAccess } from "./lib/native-link";
+import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
+import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
+import { cameraPixelToArm } from "./lib/mat-locate";
+import {
+  CameraConsole,
+  cameraReportZip,
+  captureCameraFrames,
+  formatCameraReport,
+  probeCameraRepl,
+  type CameraReportData,
+} from "./lib/camera-report";
+import { renderToolsHome } from "./lib/tools-ui";
+import {
+  GUIDED_PROJECTS,
+  markToolTourSeen,
+  rememberTool,
+  toolById,
+  toolTourSeen,
+} from "./lib/tools-catalog";
+import {
+  contributionZip,
+  deleteTeachSample,
+  listTeachSamples,
+  loadTeachModelRecord,
+  saveTeachModelRecord,
+  saveTeachSample,
+  teachExportZip,
+  type TeachBox,
+  type TeachSample,
+} from "./lib/teach-dataset";
+import { teachSweepPoses } from "./lib/teach-sweep";
+import { encodeJpeg } from "./lib/jpeg-encode";
 
 installNativeLink();
 
@@ -451,6 +485,29 @@ let capturePose: Pose | null = null;
 let placement: JobPlacement = { centerX: 0, centerY: 200, widthMm: 40, heightMm: 40, rotationDeg: 0 };
 let cameraJobRunning = false;
 let cameraLink: { latestFrame(): Uint8Array | null; close(): Promise<void> } | null = null;
+let liveRunning = false;
+let liveFrozen = false;
+let liveBusy = false;
+let liveTimer = 0;
+let liveWristDeg = 0;
+let liveBitmap: ImageBitmap | null = null;
+let liveDrag: { mode: "move" | "scale" | "rotate"; startArm: Point2; place: JobPlacement } | null = null;
+let usbInfoText = "USB info has not been read yet.";
+let teachClass = "workpiece";
+let teachBoxes: TeachBox[] = [];
+let teachDraft: { x: number; y: number } | null = null;
+let teachJpeg: Uint8Array | null = null;
+let teachSize = { width: 320, height: 240 };
+let teachLiveTest = false;
+const cameraConsole = new CameraConsole();
+let cameraConsoleTimer = 0;
+let cameraBootText = "";
+let cameraReplText = "";
+let cameraReportFiles: Array<{ name: string; text: string }> = [];
+let cameraReportFrames: CameraReportData["frames"] = [];
+let cameraFrameNotes: string[] = [];
+let cameraReportTimings: CameraReportData["timings"] = [];
+let cameraReportText = "";
 let webcamStream: MediaStream | null = null;
 let dragStart: { x: number; y: number; cx: number; cy: number } | null = null;
 let taughtCorners: Point2[] = [];
@@ -3312,6 +3369,7 @@ const TOOL_LABELS: Record<string, string> = {
   commands: "Commands and reference",
   stop: "Corner stop",
   setup: "Move setup",
+  teach: "Teach",
 };
 
 function rootForTab(name: string): typeof navRoot {
@@ -3389,7 +3447,8 @@ function showToolsPage(page: string): void {
   renderNav();
   if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
   tutorial?.dismissTip();
-  tutorial?.maybeTip(page ? "tools" : "tools");
+  if (!page) renderToolsHome();
+  else maybeToolTour(page);
 }
 
 function showRoot(root: typeof navRoot): void {
@@ -3966,6 +4025,498 @@ view.addEventListener("wheel", (event) => {
 }, { passive: false });
 
 $("sample-view").addEventListener("click", () => drawSample());
+
+function livePose(): CapturePose {
+  return { x: currentPose.x, y: currentPose.y, z: currentPose.z, wristDeg: liveWristDeg };
+}
+
+function livePlacement(): JobPlacement {
+  return {
+    centerX: num("place-x"),
+    centerY: num("place-y"),
+    widthMm: Math.max(1, num("place-w") || placement.widthMm),
+    heightMm: Math.max(1, num("place-h") || placement.heightMm),
+    rotationDeg: num("place-r"),
+  };
+}
+
+function liveOverlayInput() {
+  return {
+    model: cameraModel,
+    pose: livePose(),
+    matPose: matFit?.pose ?? null,
+    placement: livePlacement(),
+    designLines: designLines?.lines ?? null,
+    designSize: designLines ? { width: designLines.width, height: designLines.height } : null,
+    workpiece: workpieceArmOutline.length >= 3 ? workpieceArmOutline : null,
+  };
+}
+
+function liveAlignNote(): string {
+  if (!cameraModel) return " Locate the mat once so the overlay can use the camera mapping.";
+  if (!captureZUsable(cameraModel.captureZ, currentPose.z)) return " Move the arm to the camera view so the overlay can line up.";
+  return "";
+}
+
+function drawLiveCanvas(): void {
+  const canvas = document.getElementById("live-canvas") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  if (liveBitmap) {
+    if (canvas.width !== liveBitmap.width || canvas.height !== liveBitmap.height) {
+      canvas.width = liveBitmap.width;
+      canvas.height = liveBitmap.height;
+    }
+    ctx.drawImage(liveBitmap, 0, 0);
+    document.getElementById("live-empty")?.classList.add("hidden");
+  } else {
+    ctx.fillStyle = "#0c0e12";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  drawLiveOverlay(ctx, liveOverlayInput());
+}
+
+async function showLiveFrame(frame: Uint8Array): Promise<void> {
+  if (liveFrozen && liveBitmap) {
+    drawLiveCanvas();
+    return;
+  }
+  const copy = new Uint8Array(frame.byteLength);
+  copy.set(frame);
+  liveBitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
+  drawLiveCanvas();
+}
+
+async function showMockLiveFrame(): Promise<void> {
+  if (liveFrozen && liveBitmap) {
+    drawLiveCanvas();
+    return;
+  }
+  if (!mockPicture) {
+    $("live-status").textContent = "The mock camera has no picture.";
+    return;
+  }
+  const photo = renderPhotoMat();
+  const canvas = document.createElement("canvas");
+  canvas.width = photo.width;
+  canvas.height = photo.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const image = ctx.createImageData(photo.width, photo.height);
+  image.data.set(photo.data);
+  ctx.putImageData(image, 0, 0);
+  liveBitmap = await createImageBitmap(canvas);
+  drawLiveCanvas();
+}
+
+async function ensureLiveSource(): Promise<string> {
+  if (lastLink === "mock") {
+    seedMockCameraModel();
+    if (!matFit) matFit = defaultSampleMatPose();
+    return "Mock HUENIT camera";
+  }
+  if (cameraLink) return "HUENIT camera USB";
+  if (webUsbSupported()) {
+    const link = new CameraUsbLink();
+    const label = await link.connect();
+    cameraLink = link;
+    return label;
+  }
+  if (serialSupported()) {
+    const link = new CameraSerialLink();
+    await link.connect(num("cam-baud") || 1_500_000);
+    cameraLink = link;
+    return "HUENIT camera serial";
+  }
+  if (bridgeEnabled() && session.isOpen) return "Camera bridge";
+  throw new Error("Live view needs the HUENIT camera on USB-C, Chrome on Android, or the camera bridge.");
+}
+
+function stopLiveView(): void {
+  liveRunning = false;
+  liveBusy = false;
+  if (liveTimer) window.clearInterval(liveTimer);
+  liveTimer = 0;
+  $("live-status").textContent = "Live view is off.";
+}
+
+async function releaseCameraUsb(): Promise<void> {
+  stopLiveView();
+  await cameraLink?.close();
+  cameraLink = null;
+  await cameraConsole.close();
+  if (cameraConsoleTimer) window.clearInterval(cameraConsoleTimer);
+  cameraConsoleTimer = 0;
+  if (cameraInstallConnected()) await disconnectCameraInstall();
+}
+
+async function pumpLiveView(): Promise<void> {
+  if (!liveRunning || liveBusy) return;
+  liveBusy = true;
+  try {
+    if (lastLink === "mock") {
+      await showMockLiveFrame();
+      $("live-status").textContent = `${liveFrozen ? "Frozen mock frame." : "Mock live view."} Drag the design on the picture.${liveAlignNote()}`;
+      return;
+    }
+    const frame = cameraLink?.latestFrame();
+    if (frame) {
+      await showLiveFrame(frame);
+      $("live-status").textContent = `${liveFrozen ? "Frozen frame." : "Live HUENIT camera."} Drag the design on the picture.${liveAlignNote()}`;
+      return;
+    }
+    if (bridgeEnabled() && session.isOpen && !cameraJobRunning) {
+      if (lastLink === "ble" && !session.repliesExpected) {
+        $("live-status").textContent = "Bridge frames need USB when Bluetooth sends no replies.";
+        return;
+      }
+      const snap = await snapArmCamera();
+      await showLiveFrame(snap);
+      $("live-status").textContent = `Bridge frame. The next picture arrives after this snapshot.${liveAlignNote()}`;
+      return;
+    }
+    $("live-status").textContent = "Waiting for a HUENIT camera frame. Hold the camera button if the stock screen is showing.";
+  } catch (error) {
+    $("live-status").textContent = error instanceof Error ? error.message : "Live view stopped.";
+  } finally {
+    liveBusy = false;
+  }
+}
+
+$("live-start")?.addEventListener("click", () => {
+  void (async () => {
+    try {
+      const label = await ensureLiveSource();
+      liveRunning = true;
+      liveFrozen = false;
+      $("live-freeze").setAttribute("aria-pressed", "false");
+      $("live-status").textContent = `${label}. Waiting for a picture.`;
+      if (liveTimer) window.clearInterval(liveTimer);
+      liveTimer = window.setInterval(() => { void pumpLiveView(); }, lastLink === "mock" ? 200 : 120);
+      await pumpLiveView();
+    } catch (error) {
+      $("live-status").textContent = error instanceof Error ? error.message : "Could not start live view.";
+    }
+  })();
+});
+$("live-stop")?.addEventListener("click", () => stopLiveView());
+$("live-freeze")?.addEventListener("click", () => {
+  liveFrozen = !liveFrozen;
+  $("live-freeze").setAttribute("aria-pressed", liveFrozen ? "true" : "false");
+  $("live-status").textContent = liveFrozen ? "Frame frozen." : "Live view resumed.";
+});
+$("live-move")?.addEventListener("click", () => {
+  void (async () => {
+    if (!session.isOpen) {
+      $("live-status").textContent = "Connect the arm before moving to the camera view.";
+      return;
+    }
+    const pose = cameraModel
+      ? { x: cameraModel.captureX, y: cameraModel.captureY, z: cameraModel.captureZ }
+      : { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
+    await sendLines(["G90", `G0 X${pose.x} Y${pose.y} Z${pose.z} F2400`, "M400", CMD_QUERY_POSE]);
+    await readCapturePose();
+    $("live-status").textContent = "Arm is at the camera view. The overlay uses this pose.";
+    drawLiveCanvas();
+  })().catch((error: unknown) => {
+    $("live-status").textContent = error instanceof Error ? error.message : "Could not move to the camera view.";
+  });
+});
+
+function liveCanvasPoint(event: PointerEvent): Point2 {
+  const canvas = $<HTMLCanvasElement>("live-canvas");
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+  };
+}
+
+$("live-canvas")?.addEventListener("pointerdown", (event) => {
+  const pixel = liveCanvasPoint(event);
+  const hit = liveHandleHit(pixel, liveOverlayInput());
+  if (!hit || !cameraModel) {
+    $("live-status").textContent = cameraModel ? "Drag inside the design outline." : "Locate the mat once so the camera mapping is saved.";
+    return;
+  }
+  const arm = cameraPixelToArm(pixel, cameraModel, livePose());
+  if (!arm) return;
+  liveDrag = { mode: hit, startArm: arm, place: livePlacement() };
+  $<HTMLCanvasElement>("live-canvas").setPointerCapture(event.pointerId);
+});
+$("live-canvas")?.addEventListener("pointermove", (event) => {
+  if (!liveDrag || !cameraModel) return;
+  const arm = cameraPixelToArm(liveCanvasPoint(event), cameraModel, livePose());
+  if (!arm) return;
+  if (liveDrag.mode === "move") {
+    writePlacement({
+      ...liveDrag.place,
+      centerX: liveDrag.place.centerX + (arm.x - liveDrag.startArm.x),
+      centerY: liveDrag.place.centerY + (arm.y - liveDrag.startArm.y),
+    });
+  } else if (liveDrag.mode === "scale") {
+    const start = Math.hypot(liveDrag.startArm.x - liveDrag.place.centerX, liveDrag.startArm.y - liveDrag.place.centerY) || 1;
+    const now = Math.hypot(arm.x - liveDrag.place.centerX, arm.y - liveDrag.place.centerY);
+    const scale = Math.max(0.2, Math.min(4, now / start));
+    writePlacement({ ...liveDrag.place, widthMm: liveDrag.place.widthMm * scale, heightMm: liveDrag.place.heightMm * scale });
+  } else {
+    const angle = (Math.atan2(arm.y - liveDrag.place.centerY, arm.x - liveDrag.place.centerX) - Math.atan2(liveDrag.startArm.y - liveDrag.place.centerY, liveDrag.startArm.x - liveDrag.place.centerX)) * 180 / Math.PI;
+    writePlacement({ ...liveDrag.place, rotationDeg: liveDrag.place.rotationDeg + angle });
+  }
+  drawLiveCanvas();
+  drawView();
+});
+$("live-canvas")?.addEventListener("pointerup", () => {
+  liveDrag = null;
+});
+$("live-canvas")?.addEventListener("pointercancel", () => {
+  liveDrag = null;
+});
+
+function cameraHostLabel(): string {
+  if (nativeLinkActive()) return "Android app";
+  if (webUsbSupported() || serialSupported()) return "Chrome";
+  return "Browser without camera USB";
+}
+
+function pushUsbRow(rows: UsbInfoRow[], device: { vendorId: number; productId: number; serialNumber?: string; manufacturerName?: string; productName?: string }, source: "usb" | "serial"): void {
+  rows.push({
+    vendorId: device.vendorId,
+    productId: device.productId,
+    manufacturer: device.manufacturerName || "",
+    product: device.productName || "",
+    serial: device.serialNumber || "",
+    source,
+  });
+}
+
+async function collectUsbRows(askPermission: boolean): Promise<UsbInfoRow[]> {
+  const rows: UsbInfoRow[] = [];
+  if (lastLink === "mock") {
+    rows.push({ vendorId: 0x0403, productId: 0x6001, manufacturer: "Mock", product: "HUENIT camera", serial: "HUECAM", source: "usb" });
+    return rows;
+  }
+  if (nativeLinkActive()) {
+    let devices = await listNativeUsb();
+    if (askPermission && devices.some((device) => !device.serialNumber)) {
+      try {
+        await requestNativeUsbAccess();
+        devices = await listNativeUsb();
+      } catch {
+        // The list still shows VID and PID when permission is declined.
+      }
+    }
+    for (const device of devices) pushUsbRow(rows, device, "usb");
+  } else if (navigator.usb) {
+    let devices = await navigator.usb.getDevices();
+    if (askPermission && !devices.length) {
+      try {
+        await navigator.usb.requestDevice({ acceptAllDevices: true });
+        devices = await navigator.usb.getDevices();
+      } catch {
+        // Chrome only lists a device after USB is allowed.
+      }
+    }
+    for (const device of devices) {
+      pushUsbRow(rows, device as { vendorId: number; productId: number; serialNumber?: string; manufacturerName?: string; productName?: string }, "usb");
+    }
+  }
+  if (navigator.serial) {
+    for (const port of await navigator.serial.getPorts()) {
+      const info = port.getInfo();
+      rows.push({
+        vendorId: info.usbVendorId ?? 0,
+        productId: info.usbProductId ?? 0,
+        manufacturer: "",
+        product: "",
+        serial: "",
+        source: "serial",
+      });
+    }
+  }
+  return rows;
+}
+
+async function readUsbInfo(askPermission = false): Promise<void> {
+  const started = Date.now();
+  const host = { installerApi: cameraInstallSupported(), liveApi: webUsbSupported() || serialSupported() || nativeLinkActive() || lastLink === "mock" };
+  const rows = await collectUsbRows(askPermission);
+  usbInfoText = formatUsbInfo(rows.map((row) => describeUsbDevice(row, host)));
+  if (!nativeLinkActive() && lastLink !== "mock") {
+    usbInfoText += "\n\nChrome lists a USB device after this page is allowed to use it. The Android app lists every plugged-in device.";
+  }
+  cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "USB list");
+  cameraReportTimings.push({ name: "USB list", ms: Date.now() - started });
+  $("usb-info-out").textContent = usbInfoText;
+}
+
+function refreshCameraConsole(): void {
+  const text = cameraConsole.text().trim();
+  $("cam-console-out").textContent = text || (cameraConsole.label ? `${cameraConsole.label} is open.` : "Console is closed.");
+}
+
+function currentCameraReport(): CameraReportData {
+  return {
+    createdAt: new Date().toISOString(),
+    host: cameraHostLabel(),
+    usbText: usbInfoText,
+    consoleLog: cameraConsole.text(),
+    bootText: cameraBootText,
+    replText: cameraReplText,
+    frameNotes: cameraFrameNotes,
+    frames: cameraReportFrames,
+    files: cameraReportFiles,
+    timings: cameraReportTimings,
+    notes: [
+      "Read-only report. Camera files were not written.",
+      "Install and restore stay in the camera installer, after a backup.",
+    ],
+  };
+}
+
+async function shareCameraReport(): Promise<void> {
+  $("cam-report-status").textContent = "Collecting a read-only camera report…";
+  await releaseCameraUsb();
+  await readUsbInfo(true);
+  const preferMock = lastLink === "mock";
+  try {
+    const probe = await probeCameraRepl(preferMock);
+    cameraReplText = probe.text;
+    cameraReportFiles = probe.files;
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
+    cameraReportTimings.push({ name: "REPL probe", ms: probe.ms });
+  } catch (error) {
+    cameraReplText = error instanceof Error ? error.message : "REPL probe failed.";
+  }
+  try {
+    const frames = await captureCameraFrames(preferMock, 2);
+    cameraReportFrames = frames.frames;
+    cameraFrameNotes = frames.notes;
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Test frames");
+    cameraReportTimings.push({ name: "Test frames", ms: frames.ms });
+  } catch (error) {
+    cameraFrameNotes = [error instanceof Error ? error.message : "Test frames failed."];
+  }
+  const report = currentCameraReport();
+  cameraReportText = formatCameraReport(report);
+  $("cam-report-out").textContent = cameraReportText;
+  const zip = cameraReportZip(report);
+  const file = new File([zip], "huenit-camera-report.zip", { type: "application/zip" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "HUENIT camera report" });
+    else if (navigator.share) await navigator.share({ title: "HUENIT camera report", text: cameraReportText });
+    else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(zip);
+      link.download = "huenit-camera-report.zip";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+    $("cam-report-status").textContent = "Camera report shared. It did not write camera files.";
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      $("cam-report-status").textContent = "Share cancelled. The report is still on this page.";
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(zip);
+    link.download = "huenit-camera-report.zip";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    $("cam-report-status").textContent = "Share sheet was not available. The report zip was downloaded.";
+  }
+}
+
+$("usb-info-refresh")?.addEventListener("click", () => {
+  void readUsbInfo(true).catch((error: unknown) => {
+    $("usb-info-out").textContent = error instanceof Error ? error.message : "USB info could not be read.";
+  });
+});
+$("usb-info-copy")?.addEventListener("click", () => {
+  void navigator.clipboard?.writeText(usbInfoText).then(() => {
+    $("usb-info-out").textContent = `${usbInfoText}\n\nCopied.`;
+  }).catch(() => {
+    $("usb-info-out").textContent = `${usbInfoText}\n\nCopy failed. Select the text instead.`;
+  });
+});
+$("cam-console-open")?.addEventListener("click", () => {
+  void (async () => {
+    await releaseCameraUsb();
+    const baud = Number($<HTMLSelectElement>("cam-console-baud").value) || 115200;
+    const started = Date.now();
+    const label = await cameraConsole.open(baud, lastLink === "mock");
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Console open");
+    cameraReportTimings.push({ name: "Console open", ms: Date.now() - started });
+    $("cam-report-status").textContent = `${label} console open at ${baud}.`;
+    if (cameraConsoleTimer) window.clearInterval(cameraConsoleTimer);
+    cameraConsoleTimer = window.setInterval(refreshCameraConsole, 250);
+    refreshCameraConsole();
+  })().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "Could not open the camera console.";
+  });
+});
+$("cam-console-send")?.addEventListener("click", () => {
+  void (async () => {
+    const line = $<HTMLInputElement>("cam-console-line").value;
+    await cameraConsole.sendLine(line);
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    refreshCameraConsole();
+  })().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "Could not send that line.";
+  });
+});
+$("cam-boot-capture")?.addEventListener("click", () => {
+  void (async () => {
+    if (!cameraConsole.label) {
+      await releaseCameraUsb();
+      await cameraConsole.open(Number($<HTMLSelectElement>("cam-console-baud").value) || 115200, lastLink === "mock");
+    }
+    const started = Date.now();
+    cameraBootText = await cameraConsole.captureBoot(lastLink === "mock" ? 200 : 2800);
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Boot capture");
+    cameraReportTimings.push({ name: "Boot capture", ms: Date.now() - started });
+    refreshCameraConsole();
+    $("cam-report-status").textContent = "Boot output captured after the DTR/RTS reset. No camera files were written.";
+  })().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "Boot capture failed.";
+  });
+});
+$("cam-repl-probe")?.addEventListener("click", () => {
+  void (async () => {
+    $("cam-report-status").textContent = "Reading the camera REPL…";
+    await releaseCameraUsb();
+    const probe = await probeCameraRepl(lastLink === "mock");
+    cameraReplText = probe.text;
+    cameraReportFiles = probe.files;
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
+    cameraReportTimings.push({ name: "REPL probe", ms: probe.ms });
+    $("cam-report-out").textContent = probe.text;
+    $("cam-report-status").textContent = "REPL probe finished. Camera files were read, not written.";
+  })().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "REPL probe failed.";
+  });
+});
+$("cam-frame-test")?.addEventListener("click", () => {
+  void (async () => {
+    $("cam-report-status").textContent = "Capturing test frames from the HUENIT camera…";
+    await releaseCameraUsb();
+    const frames = await captureCameraFrames(lastLink === "mock", 2);
+    cameraReportFrames = frames.frames;
+    cameraFrameNotes = frames.notes;
+    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Test frames");
+    cameraReportTimings.push({ name: "Test frames", ms: frames.ms });
+    $("cam-report-out").textContent = frames.notes.join("\n");
+    $("cam-report-status").textContent = frames.frames.length ? "Test frames captured." : "No test frame arrived.";
+  })().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "Test frames failed.";
+  });
+});
+$("cam-report-share")?.addEventListener("click", () => {
+  void shareCameraReport().catch((error: unknown) => {
+    $("cam-report-status").textContent = error instanceof Error ? error.message : "Camera report failed.";
+  });
+});
 
 $("move-capture").addEventListener("click", () => {
   void (async () => {
@@ -4849,13 +5400,470 @@ $("focus-prepare").addEventListener("click", () => prepareFocusStrip());
 $("focus-test-link").addEventListener("click", () => showToolsPage("focus"));
 $("snow-focus").addEventListener("click", () => showToolsPage("focus"));
 $("tools-snowflake").addEventListener("click", () => {
+  openTool("snowflake");
+});
+
+function openDesignHome(): void {
   showTab("place", "design");
   $("design-card").classList.remove("hidden");
   $("preview-card").classList.add("hidden");
-  openDesignEditor("snowflake");
-  syncDesignEditors();
-  refreshDesignPreview();
+}
+
+function toolTourSteps(id: string): Array<{ id: string; target: string; title: string; body: string; prepare?: () => void }> {
+  const open = () => openTool(id, false);
+  if (id === "snowflake") {
+    return [
+      { id: "snow-1", target: "#make-snowflake, #snowflake-editor", title: "Make a snowflake", body: "Snowflake builds a six-fold cut. Stay with the arm, because paper can ignite.", prepare: open },
+      { id: "snow-2", target: "#snow-size, #snowflake-editor", title: "Pick a size", body: "Set the size, then preview the cut on the mat map.", prepare: open },
+    ];
+  }
+  if (id === "teach") {
+    return [
+      { id: "teach-1", target: "#teach-live", title: "Use the HUENIT camera", body: "Plug the K210 camera into the phone. Teach does not use the phone camera.", prepare: open },
+      { id: "teach-2", target: "#teach-canvas", title: "Label a frame", body: "Capture a frame, choose a class, and drag a box.", prepare: open },
+      { id: "teach-3", target: "#teach-train", title: "Train on the phone", body: "Train after a few labeled frames. Teach never writes to the camera.", prepare: open },
+    ];
+  }
+  const card = toolById(id);
+  return [
+    { id: `${id}-1`, target: `#tools-hero, #tools-index`, title: card?.title ?? "Tool", body: card?.blurb ?? "Open the tool and follow the controls on the page.", prepare: () => showToolsPage("") },
+    { id: `${id}-2`, target: cardTarget(id), title: "Try the controls", body: "Use the main button on this page. The ? button plays this short guide again.", prepare: open },
+  ];
+}
+
+function cardTarget(id: string): string {
+  if (id === "focus") return "#focus-prepare, #focus-strip-card";
+  if (id === "materials") return "#material-cards, #materials-card";
+  if (id === "camera") return "#camera-connect, #camera-card";
+  if (id === "live") return "#live-start, #live-camera-panel";
+  if (id === "report") return "#cam-report-share, #tab-diagnostics";
+  if (id === "setup") return "#setup-card";
+  if (id === "photo") return "#photo-gallery, #design-card";
+  if (id === "text") return "#make-text, #design-card";
+  if (id === "array") return "#array-apply, #design-tools";
+  if (id === "design") return "#canvas-panel, #design-card";
+  return "#tools-index";
+}
+
+function maybeToolTour(id: string, force = false): void {
+  if (!force && toolTourSeen(id)) return;
+  markToolTourSeen(id);
+  window.setTimeout(() => tutorial?.startMiniTour(toolTourSteps(id)), 240);
+}
+
+function openTool(id: string, tour = true): void {
+  rememberTool(id);
+  if (id === "design") {
+    openDesignHome();
+    $("canvas-panel")?.classList.remove("hidden");
+  } else if (id === "photo") {
+    openDesignHome();
+    $("photo-gallery")?.focus();
+  } else if (id === "text") {
+    openDesignHome();
+    openDesignEditor("text");
+    syncDesignEditors();
+    refreshDesignPreview();
+  } else if (id === "snowflake") {
+    openDesignHome();
+    openDesignEditor("snowflake");
+    syncDesignEditors();
+    refreshDesignPreview();
+  } else if (id === "array") {
+    openDesignHome();
+    const tools = document.getElementById("design-tools") as HTMLDetailsElement | null;
+    if (tools) tools.open = true;
+  } else if (id === "live") {
+    showTab("place", "preview");
+    $("design-card").classList.add("hidden");
+    $("preview-card").classList.remove("hidden");
+    document.getElementById("live-camera-panel")?.scrollIntoView({ block: "center" });
+  } else if (id === "report" || id === "diagnostics") {
+    showRoot("diagnostics");
+    if (id === "report") document.getElementById("cam-report-share")?.scrollIntoView({ block: "center" });
+  } else if (id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
+    showToolsPage(id);
+  }
+  if (tour) maybeToolTour(id);
+}
+
+renderToolsHome();
+$("tools-index").addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-open], [data-project]");
+  if (!button) return;
+  if (button.dataset.project) {
+    const project = GUIDED_PROJECTS.find((item) => item.id === button.dataset.project);
+    if (!project) return;
+    rememberTool(project.tools[0]!);
+    const steps = project.tools.flatMap((tool) => toolTourSteps(tool));
+    tutorial?.startMiniTour(steps);
+    return;
+  }
+  if (button.dataset.toolOpen) openTool(button.dataset.toolOpen);
 });
+$("tools-tour-replay")?.addEventListener("click", () => {
+  tutorial?.startMiniTour([
+    { id: "tools-1", target: "#tools-hero", title: "Try this next", body: "This card suggests a tool you have not opened yet.", prepare: () => showToolsPage("") },
+    { id: "tools-2", target: "#tools-sections", title: "Pick a card", body: "Each card says what the tool does and about how long it takes.", prepare: () => showToolsPage("") },
+    { id: "tools-3", target: "#tools-projects", title: "Guided projects", body: "A project walks through several tools, one step at a time.", prepare: () => showToolsPage("") },
+  ]);
+});
+document.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-tour]");
+  if (button?.dataset.toolTour) maybeToolTour(button.dataset.toolTour, true);
+});
+
+function jpegBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+async function resizeJpeg(jpeg: ArrayBuffer, width: number, height: number): Promise<Uint8Array> {
+  const bitmap = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not resize a calibration image.");
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((next) => next ? resolve(next) : reject(new Error("Could not encode a calibration image.")), "image/jpeg", 0.86);
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function currentHuenitJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: TeachSample["source"] }> {
+  if (lastLink === "mock") {
+    const photo = renderPhotoMat();
+    return { bytes: encodeJpeg(photo, 78), width: photo.width, height: photo.height, source: "mock" };
+  }
+  const frame = cameraLink?.latestFrame();
+  if (frame) {
+    const bitmap = await createImageBitmap(new Blob([frame as BlobPart], { type: "image/jpeg" }));
+    const size = { bytes: frame, width: bitmap.width, height: bitmap.height, source: "huenit-usb" as const };
+    bitmap.close();
+    return size;
+  }
+  if (bridgeEnabled() && session.isOpen) {
+    const snap = await snapArmCamera();
+    const bitmap = await createImageBitmap(new Blob([snap as BlobPart], { type: "image/jpeg" }));
+    const size = { bytes: snap, width: bitmap.width, height: bitmap.height, source: "bridge" as const };
+    bitmap.close();
+    return size;
+  }
+  throw new Error("Start the HUENIT camera first. Teach does not use the phone camera.");
+}
+
+function drawTeachCanvas(): void {
+  const canvas = document.getElementById("teach-canvas") as HTMLCanvasElement | null;
+  if (!canvas || !teachJpeg) return;
+  void createImageBitmap(new Blob([teachJpeg as BlobPart], { type: "image/jpeg" })).then((bitmap) => {
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    ctx.strokeStyle = "#e2c56a";
+    ctx.lineWidth = 2;
+    for (const box of teachBoxes) {
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+      ctx.fillStyle = "#e2c56a";
+      ctx.fillText(box.className, box.x + 4, box.y + 14);
+    }
+    document.getElementById("teach-empty")?.classList.add("hidden");
+  });
+}
+
+async function refreshTeachBrowser(): Promise<void> {
+  const root = document.getElementById("teach-browser");
+  if (!root) return;
+  const samples = await listTeachSamples();
+  if (!samples.length) {
+    root.innerHTML = `<p class="empty-state" id="teach-browser-empty">No labeled frames yet. Capture a HUENIT camera frame and drag a box.</p>`;
+    return;
+  }
+  root.replaceChildren();
+  for (const sample of samples) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const image = document.createElement("img");
+    image.alt = "";
+    image.src = URL.createObjectURL(new Blob([sample.jpeg], { type: "image/jpeg" }));
+    const label = document.createElement("span");
+    label.textContent = `${sample.boxes.length} labels · Z ${sample.pose.z.toFixed(0)} · ${sample.lighting}`;
+    button.append(image, label);
+    button.addEventListener("click", () => {
+      teachJpeg = new Uint8Array(sample.jpeg);
+      teachBoxes = sample.boxes.map((box) => ({ ...box }));
+      teachSize = { width: sample.width, height: sample.height };
+      drawTeachCanvas();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => {
+      void deleteTeachSample(sample.id).then(() => refreshTeachBrowser());
+    });
+    root.append(button, remove);
+  }
+}
+
+function teachPoint(event: PointerEvent): { x: number; y: number } {
+  const canvas = $<HTMLCanvasElement>("teach-canvas");
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+  };
+}
+
+$("teach-live")?.addEventListener("click", () => {
+  void (async () => {
+    await ensureLiveSource();
+    liveRunning = true;
+    await pumpLiveView();
+    const frame = await currentHuenitJpeg();
+    teachJpeg = frame.bytes;
+    teachSize = { width: frame.width, height: frame.height };
+    teachBoxes = [];
+    drawTeachCanvas();
+    $("teach-status").textContent = "HUENIT camera frame ready. Drag a box to label it.";
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not start the HUENIT camera.";
+  });
+});
+$("teach-capture")?.addEventListener("click", () => {
+  void currentHuenitJpeg().then((frame) => {
+    teachJpeg = frame.bytes;
+    teachSize = { width: frame.width, height: frame.height };
+    teachBoxes = [];
+    drawTeachCanvas();
+    $("teach-status").textContent = "Frame captured. Drag a box to label it.";
+  }).catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Capture failed.";
+  });
+});
+$("teach-sweep")?.addEventListener("click", () => {
+  void (async () => {
+    if (!session.isOpen) throw new Error("Connect the arm before an auto-capture sweep.");
+    const poses = teachSweepPoses(matFit?.pose ?? null, num("cap-z") || 60);
+    if (!poses.length) throw new Error("No reachable sweep pose over the mat.");
+    let saved = 0;
+    for (const pose of poses) {
+      $("teach-status").textContent = `Sweep ${saved + 1} of ${poses.length}.`;
+      await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400"]);
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      const frame = await currentHuenitJpeg();
+      const copy = new Uint8Array(frame.bytes.byteLength);
+      copy.set(frame.bytes);
+      await saveTeachSample({
+        id: `${Date.now()}-${saved}`,
+        createdAt: Date.now(),
+        width: frame.width,
+        height: frame.height,
+        jpeg: copy.buffer,
+        boxes: [],
+        pose,
+        wristDeg: liveWristDeg,
+        lighting: $<HTMLInputElement>("teach-lighting").value || "room",
+        source: frame.source,
+      });
+      saved += 1;
+    }
+    await refreshTeachBrowser();
+    $("teach-status").textContent = `Saved ${saved} sweep frames. Open one and drag boxes to label it.`;
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Sweep failed.";
+  });
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>("#teach-class-seg button")) {
+  button.addEventListener("click", () => {
+    teachClass = button.dataset.class || "workpiece";
+    for (const item of document.querySelectorAll<HTMLButtonElement>("#teach-class-seg button")) item.classList.toggle("active", item === button);
+  });
+}
+$("teach-canvas")?.addEventListener("pointerdown", (event) => {
+  teachDraft = teachPoint(event);
+  $<HTMLCanvasElement>("teach-canvas").setPointerCapture(event.pointerId);
+});
+$("teach-canvas")?.addEventListener("pointerup", (event) => {
+  if (!teachDraft) return;
+  const end = teachPoint(event);
+  const custom = $<HTMLInputElement>("teach-custom-class").value.trim();
+  const className = teachClass === "custom" ? (custom || "custom") : teachClass;
+  const box = {
+    className,
+    x: Math.min(teachDraft.x, end.x),
+    y: Math.min(teachDraft.y, end.y),
+    w: Math.abs(end.x - teachDraft.x),
+    h: Math.abs(end.y - teachDraft.y),
+  };
+  teachDraft = null;
+  if (box.w < 4 || box.h < 4) return;
+  teachBoxes.push(box);
+  drawTeachCanvas();
+});
+$("teach-save")?.addEventListener("click", () => {
+  void (async () => {
+    if (!teachJpeg) throw new Error("Capture a HUENIT camera frame first.");
+    if (!teachBoxes.length) throw new Error("Drag at least one box before saving.");
+    const copy = new Uint8Array(teachJpeg.byteLength);
+    copy.set(teachJpeg);
+    await saveTeachSample({
+      id: `${Date.now()}`,
+      createdAt: Date.now(),
+      width: teachSize.width,
+      height: teachSize.height,
+      jpeg: copy.buffer,
+      boxes: teachBoxes,
+      pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
+      wristDeg: liveWristDeg,
+      lighting: $<HTMLInputElement>("teach-lighting").value || "room",
+      source: lastLink === "mock" ? "mock" : bridgeEnabled() ? "bridge" : "huenit-usb",
+    });
+    await refreshTeachBrowser();
+    $("teach-status").textContent = "Labeled frame saved on this device.";
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not save the frame.";
+  });
+});
+$("teach-export")?.addEventListener("click", () => {
+  void listTeachSamples().then((samples) => {
+    const zip = teachExportZip(samples, "both");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(zip);
+    link.download = "huenit-teach-dataset.zip";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    $("teach-status").textContent = "Dataset zip saved with YOLO, Pascal VOC, and a manifest.";
+  });
+});
+$("teach-train")?.addEventListener("click", () => {
+  void (async () => {
+    const samples = await listTeachSamples();
+    const model = await import("./lib/teach-model");
+    $("teach-train-status").textContent = "Training…";
+    const result = await model.trainTeachModel(samples, (progress) => {
+      $("teach-train-status").textContent = `Epoch ${progress.epoch} of ${progress.epochs}. Accuracy ${(progress.accuracy * 100).toFixed(0)}%.`;
+    });
+    await saveTeachModelRecord({ id: "latest", classes: result.classes, weights: result.weights, accuracy: result.accuracy, trainedAt: Date.now() });
+    $("teach-train-status").textContent = `Trained. Accuracy ${(result.accuracy * 100).toFixed(0)}%.`;
+  })().catch((error: unknown) => {
+    $("teach-train-status").textContent = error instanceof Error ? error.message : "Training failed.";
+  });
+});
+$("teach-test-live")?.addEventListener("click", () => {
+  teachLiveTest = !teachLiveTest;
+  $("teach-status").textContent = teachLiveTest ? "Live test is on. Predictions draw on the Teach frame." : "Live test is off.";
+  if (teachLiveTest) void runTeachLiveTest();
+});
+async function runTeachLiveTest(): Promise<void> {
+  if (!teachLiveTest) return;
+  try {
+    const frame = await currentHuenitJpeg();
+    const model = await import("./lib/teach-model");
+    if (!model.taughtModelReady()) {
+      const saved = await loadTeachModelRecord();
+      if (saved) await model.restoreTeachModel(saved.classes, saved.weights);
+    }
+    const guesses = await model.detectWithTeachModel(jpegBuffer(frame.bytes), frame.width, frame.height);
+    teachJpeg = frame.bytes;
+    teachBoxes = guesses.map((guess) => guess.box);
+    drawTeachCanvas();
+    $("teach-train-status").textContent = guesses.length
+      ? guesses.map((guess) => `${guess.className} ${(guess.confidence * 100).toFixed(0)}%`).join(" · ")
+      : "No confident prediction on this frame.";
+  } catch (error) {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Live test failed.";
+  }
+  if (teachLiveTest) window.setTimeout(() => { void runTeachLiveTest(); }, 900);
+}
+$("teach-kmodel")?.addEventListener("click", () => {
+  void (async () => {
+    const saved = await loadTeachModelRecord();
+    if (!saved) throw new Error("Train a model before exporting the K210 package.");
+    const samples = (await listTeachSamples()).slice(0, 8);
+    const model = await import("./lib/teach-model");
+    const calibration224: Uint8Array[] = [];
+    const calibration320: Uint8Array[] = [];
+    for (const sample of samples) {
+      calibration224.push(await resizeJpeg(sample.jpeg, 224, 224));
+      calibration320.push(await resizeJpeg(sample.jpeg, 320, 240));
+    }
+    const zip = model.kmodelPackage({
+      classes: saved.classes,
+      weights: saved.weights,
+      calibration224,
+      calibration320,
+      readme: "Convert with the notes in RobotDriver. Teach does not write to the camera. Use the camera installer and a backup before any camera write.",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(zip);
+    link.download = "huenit-k210-package.zip";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    $("teach-status").textContent = "K210 conversion package saved. It was not written to the camera.";
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Export failed.";
+  });
+});
+$("teach-share")?.addEventListener("click", () => {
+  void (async () => {
+    if (!$<HTMLInputElement>("teach-share-optin").checked) {
+      $("teach-status").textContent = "Turn on sharing first. It stays off until you choose it.";
+      return;
+    }
+    const samples = await listTeachSamples();
+    const zip = contributionZip(samples);
+    const file = new File([zip], "huenit-community-labels.zip", { type: "application/zip" });
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "RobotDriver labeled images" });
+    else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(zip);
+      link.download = "huenit-community-labels.zip";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+    $("teach-status").textContent = "Labeled images are ready to share. Nothing was uploaded.";
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Share failed.";
+  });
+});
+$("teach-suggest")?.addEventListener("click", () => {
+  void (async () => {
+    if (!$<HTMLInputElement>("teach-assist").checked) {
+      $("teach-assist-status").textContent = "Turn on the taught model assist first. Existing detection stays available.";
+      return;
+    }
+    const frame = await currentHuenitJpeg();
+    const model = await import("./lib/teach-model");
+    if (!model.taughtModelReady()) {
+      const saved = await loadTeachModelRecord();
+      if (!saved) throw new Error("Train a model in Teach first.");
+      await model.restoreTeachModel(saved.classes, saved.weights);
+    }
+    const guesses = await model.detectWithTeachModel(jpegBuffer(frame.bytes), frame.width, frame.height);
+    const piece = guesses.find((guess) => guess.className === "workpiece") ?? guesses[0];
+    if (!piece) throw new Error("The taught model did not find a workpiece. Use the existing detection as well.");
+    if (!cameraModel) throw new Error("Locate the mat once so the camera mapping can place the suggestion.");
+    const center = cameraPixelToArm({ x: piece.box.x + piece.box.w / 2, y: piece.box.y + piece.box.h / 2 }, cameraModel, livePose());
+    if (!center) throw new Error("Move the arm to the camera view before using the suggestion.");
+    writePlacement({ ...livePlacement(), centerX: center.x, centerY: center.y });
+    $("teach-assist-status").textContent = `Suggested ${piece.className} at ${center.x.toFixed(1)}, ${center.y.toFixed(1)} mm. Check it, then confirm.`;
+  })().catch((error: unknown) => {
+    $("teach-assist-status").textContent = error instanceof Error ? error.message : "Suggestion failed.";
+  });
+});
+void refreshTeachBrowser().catch(() => undefined);
+void loadTeachModelRecord().then(async (saved) => {
+  if (!saved) return;
+  const model = await import("./lib/teach-model");
+  await model.restoreTeachModel(saved.classes, saved.weights);
+  $("teach-train-status").textContent = `Loaded saved model. Accuracy ${(saved.accuracy * 100).toFixed(0)}%.`;
+}).catch(() => undefined);
 for (const button of document.querySelectorAll<HTMLButtonElement>("#focus-var-seg button")) {
   button.addEventListener("click", () => {
     focusVariable = button.dataset.value === "power" || button.dataset.value === "speed" ? button.dataset.value : "z";
@@ -5457,6 +6465,7 @@ async function readCapturePose(): Promise<CapturePose> {
   const captured = { x: pose.x, y: pose.y, z: pose.z, wristDeg };
   capturePose = { x: pose.x, y: pose.y, z: pose.z };
   currentPose = { x: pose.x, y: pose.y, z: pose.z };
+  liveWristDeg = wristDeg;
   return captured;
 }
 

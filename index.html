@@ -500,11 +500,29 @@
             <video id="video" playsinline muted hidden></video>
             <button id="rotate-handle" class="rotate-handle" type="button" aria-label="Rotate design">↻</button>
           </div>
+          <div id="live-camera-panel" class="live-camera-panel">
+            <div class="title-row">
+              <strong>Live camera</strong>
+              <button class="help-btn" type="button" data-help="Plug the HUENIT K210 camera into the phone with USB-C. This is not the phone camera. Start live view, then move the arm to the camera view. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame." aria-label="About the live camera">?</button>
+            </div>
+            <canvas id="live-canvas" width="320" height="240" aria-label="Live camera with the design overlay"></canvas>
+            <p id="live-empty" class="note">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This view does not use the phone camera.</p>
+            <div class="row">
+              <button id="live-start" class="primary" type="button">Start live view</button>
+              <button id="live-move" type="button">Move arm to camera view</button>
+              <button id="live-freeze" type="button" aria-pressed="false">Freeze frame</button>
+              <button id="live-stop" type="button">Stop live view</button>
+            </div>
+            <p id="live-status" class="note" role="status">Live view is off.</p>
+          </div>
           <p id="no-camera-picture" class="note">No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map.</p>
           <p id="mat-locate-note" class="note" aria-live="polite"></p>
           <p id="map-readout" class="readout" aria-live="polite">Object position appears after the mat is read.</p>
           <p id="work-measure" class="note"></p>
           <p id="reach-readout" class="note"></p>
+          <label class="check"><input id="teach-assist" type="checkbox" /> Use taught model to suggest placement</label>
+          <button id="teach-suggest" type="button">Suggest placement from taught model</button>
+          <p id="teach-assist-status" class="note"></p>
           <div class="row" id="preview-actions">
             <button id="confirm-place" class="primary" type="button">Confirm</button>
             <button id="preview-rot-left" type="button">−5°</button>
@@ -565,24 +583,73 @@
       </section>
 
       <section id="tab-tools" class="tab hidden">
-        <div class="card" id="tools-index">
-          <h2>Tools</h2>
-          <p class="note">Material, calibration, history, and manual controls. The main job flow does not need these.</p>
-          <div class="tools-list">
-            <button type="button" data-tools="materials">Materials</button>
-            <button type="button" id="tools-snowflake">Snowflake</button>
-            <button type="button" data-tools="focus">Focus test</button>
-            <button type="button" data-tools="camera">Camera</button>
-            <button type="button" data-tools="mat">Mat setup</button>
-            <button type="button" data-tools="lineup">Line up</button>
-            <button type="button" data-tools="placement">Placement</button>
-            <button type="button" data-tools="grid">Test grid</button>
-            <button type="button" data-tools="jobs">Jobs</button>
-            <button type="button" data-tools="path">3D path</button>
-            <button type="button" data-tools="commands">Commands and reference</button>
-            <button type="button" data-tools="stop">Corner stop</button>
-            <button type="button" data-tools="setup">Move setup</button>
+        <div class="card tools-home" id="tools-index">
+          <div class="title-row">
+            <h2>Tools</h2>
+            <button class="help-btn" id="tools-tour-replay" type="button" aria-label="Replay the Tools tour">?</button>
           </div>
+          <button class="tools-hero" id="tools-hero" type="button">
+            <span class="tools-kicker">Try this next</span>
+            <strong id="tools-hero-title">Snowflake maker</strong>
+            <span id="tools-hero-blurb" class="note">A six-fold paper cut from one seed.</span>
+            <span id="tools-hero-chip" class="tool-chip">Easy · 3 min</span>
+          </button>
+          <h3 class="tools-heading">Recently used</h3>
+          <div class="tools-recent" id="tools-recent">
+            <p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>
+          </div>
+          <h3 class="tools-heading">Guided projects</h3>
+          <div class="tools-projects" id="tools-projects"></div>
+          <div id="tools-sections"></div>
+          <button type="button" id="tools-snowflake" class="hidden">Snowflake</button>
+          <button type="button" class="hidden" data-tools="camera">Camera installer</button>
+          <button type="button" class="hidden" data-tools="materials">Materials</button>
+          <button type="button" class="hidden" data-tools="focus">Focus test</button>
+          <button type="button" class="hidden" data-tools="setup">Move setup</button>
+        </div>
+        <div class="card hidden" id="teach-card" data-tools-page="teach">
+          <div class="title-row">
+            <h2>Teach</h2>
+            <button class="help-btn" type="button" data-tool-tour="teach" aria-label="Replay the Teach tutorial">?</button>
+          </div>
+          <p class="note">Capture frames from the HUENIT camera on USB-C. This does not use the phone camera, and Teach does not write to the camera.</p>
+          <canvas id="teach-canvas" width="320" height="240" aria-label="HUENIT camera frame for labeling"></canvas>
+          <p id="teach-empty" class="note">No frame yet. Start the HUENIT camera, then capture.</p>
+          <div class="row">
+            <button id="teach-live" class="primary" type="button">Start camera</button>
+            <button id="teach-capture" type="button">Capture frame</button>
+            <button id="teach-sweep" type="button">Auto-capture sweep</button>
+          </div>
+          <label>Lighting <input id="teach-lighting" type="text" value="room" /></label>
+          <div class="seg" id="teach-class-seg" role="group" aria-label="Label class">
+            <button type="button" data-class="workpiece" class="active">Workpiece</button>
+            <button type="button" data-class="mat corner">Mat corner</button>
+            <button type="button" data-class="burned mark">Burned mark</button>
+            <button type="button" data-class="custom">Custom</button>
+          </div>
+          <label>Custom class <input id="teach-custom-class" type="text" placeholder="clip" /></label>
+          <p class="note">Drag a box on the frame to label it.</p>
+          <div class="row">
+            <button id="teach-save" class="primary" type="button">Save labeled frame</button>
+            <button id="teach-export" type="button">Export dataset</button>
+          </div>
+          <h3>Dataset</h3>
+          <div id="teach-browser" class="teach-browser">
+            <p class="empty-state" id="teach-browser-empty">No labeled frames yet. Capture a HUENIT camera frame and drag a box.</p>
+          </div>
+          <h3>Train on this phone</h3>
+          <div class="row">
+            <button id="teach-train" class="primary" type="button">Train model</button>
+            <button id="teach-test-live" type="button">Test on live view</button>
+          </div>
+          <p id="teach-train-status" class="note" role="status">No model trained yet.</p>
+          <h3>K210 package</h3>
+          <p class="note">Export a conversion package. Putting a model on the camera stays in the camera installer, after a backup. <a href="/k210-model-conversion.md">Conversion notes</a></p>
+          <button id="teach-kmodel" type="button">Export K210 package</button>
+          <label class="check"><input id="teach-share-optin" type="checkbox" /> Share my labeled images with the RobotDriver community model</label>
+          <p class="note">Off by default. Nothing is uploaded. Sharing only opens the share sheet with a zip you choose to send. Leave out frames that show people or private details.</p>
+          <button id="teach-share" type="button">Share labeled images</button>
+          <p id="teach-status" class="note" role="status">Teach is ready.</p>
         </div>
         <div class="card hidden" id="camera-card" data-tools-page="camera">
           <div class="title-row">
@@ -1086,6 +1153,43 @@
           <h2>Diagnostics</h2>
           <p class="note">Test the link, run hardware checks, and copy the Bluetooth log. These tools do not move the arm unless a check says so.</p>
           <button id="camera-open-diag" type="button">Camera installer</button>
+          <div class="title-row">
+            <h2>Camera report</h2>
+            <button class="help-btn" type="button" data-help="This report is for the HUENIT K210 camera on the phone USB-C port. It lists USB details, a serial console, boot output after a DTR/RTS reset, a read-only MicroPython probe, and test frames. It does not write camera files. Install and restore stay in the camera installer after a backup. Refresh does not move the arm." aria-label="About the camera report">?</button>
+          </div>
+          <p class="note">Read-only check of the HUENIT camera plugged into the phone. Writing camera files stays in the camera installer, and only after a backup.</p>
+          <div class="row">
+            <button id="usb-info-refresh" class="primary" type="button">Refresh USB info</button>
+            <button id="usb-info-copy" type="button">Copy</button>
+          </div>
+          <pre id="usb-info-out" class="code">USB info has not been read yet.</pre>
+          <div class="grid2">
+            <label>Console baud
+              <select id="cam-console-baud">
+                <option value="115200" selected>115200</option>
+                <option value="1500000">1500000</option>
+                <option value="921600">921600</option>
+                <option value="460800">460800</option>
+                <option value="230400">230400</option>
+              </select>
+            </label>
+            <label>Send line
+              <input id="cam-console-line" type="text" autocomplete="off" placeholder="help" />
+            </label>
+          </div>
+          <div class="row">
+            <button id="cam-console-open" type="button">Open console</button>
+            <button id="cam-console-send" type="button">Send line</button>
+            <button id="cam-boot-capture" type="button">Capture boot output</button>
+            <button id="cam-repl-probe" type="button">Probe REPL</button>
+            <button id="cam-frame-test" type="button">Capture test frames</button>
+          </div>
+          <pre id="cam-console-out" class="code">Console is closed.</pre>
+          <div class="row">
+            <button id="cam-report-share" class="primary" type="button">Share camera report</button>
+          </div>
+          <p id="cam-report-status" class="note" role="status">Camera report has not been shared yet.</p>
+          <pre id="cam-report-out" class="code">Share builds a report from the USB list, console, REPL probe, and test frames.</pre>
           <button id="test-connection-diag" class="primary" type="button">Test connection</button>
           <p id="diag-test-status" class="note"></p>
         </div>
@@ -1150,6 +1254,7 @@
           <p class="note">Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
           <p class="note">A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
           <p class="note">The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced. Mount the arm base and the mat on a shared baseboard so they move together.</p>
+          <p class="note">Teach trains on HUENIT camera frames on this phone. Converting that model for the K210 is explained in <a href="/k210-model-conversion.md">the conversion notes</a>. Teach does not write to the camera.</p>
         </div>
         <div class="card">
           <h2>Settings</h2>

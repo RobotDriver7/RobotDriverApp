@@ -1,0 +1,93 @@
+export interface ToolCard {
+  id: string;
+  section: "Create" | "Dial in" | "Camera" | "Machine" | "More";
+  title: string;
+  blurb: string;
+  chip: string;
+  icon: string;
+}
+
+export interface GuidedProject {
+  id: string;
+  title: string;
+  blurb: string;
+  tools: string[];
+}
+
+export const TOOL_CARDS: ToolCard[] = [
+  { id: "design", section: "Create", title: "Design editor", blurb: "Arrange drawings, text, and shapes on one canvas.", chip: "Easy · 3 min", icon: "design" },
+  { id: "photo", section: "Create", title: "Photo to laser", blurb: "Turn a photo into a burn with tone and trace.", chip: "Easy · 4 min", icon: "photo" },
+  { id: "text", section: "Create", title: "Text", blurb: "Outline or filled letters, including arc text.", chip: "Easy · 2 min", icon: "text" },
+  { id: "snowflake", section: "Create", title: "Snowflake maker", blurb: "A six-fold paper cut from one seed.", chip: "Easy · 3 min", icon: "snowflake" },
+  { id: "array", section: "Create", title: "Array", blurb: "Repeat the current drawing in rows and columns.", chip: "Easy · 2 min", icon: "array" },
+  { id: "focus", section: "Dial in", title: "Focus test strip", blurb: "Burn a strip and pick the sharpest height.", chip: "Careful · 8 min", icon: "focus" },
+  { id: "materials", section: "Dial in", title: "Material library", blurb: "Start from a saved power and speed.", chip: "Easy · 2 min", icon: "materials" },
+  { id: "live", section: "Camera", title: "Live view", blurb: "Watch the HUENIT camera and place the design on it.", chip: "Easy · 3 min", icon: "live" },
+  { id: "teach", section: "Camera", title: "Teach (AI)", blurb: "Capture labeled camera frames and train a small model.", chip: "New · 10 min", icon: "teach" },
+  { id: "camera", section: "Camera", title: "Camera installer", blurb: "Back up the camera, then install the bridge.", chip: "Careful · 6 min", icon: "installer" },
+  { id: "report", section: "Camera", title: "Camera report", blurb: "Share USB details, boot text, and test frames.", chip: "Easy · 4 min", icon: "report" },
+  { id: "diagnostics", section: "Machine", title: "Diagnostics", blurb: "Test the link and copy a report.", chip: "Easy · 2 min", icon: "diagnostics" },
+  { id: "setup", section: "Machine", title: "Move setup", blurb: "Carry calibration and settings to another phone.", chip: "Easy · 3 min", icon: "setup" },
+  { id: "mat", section: "More", title: "Mat setup", blurb: "Teach the four ruler corners.", chip: "Careful · 5 min", icon: "mat" },
+  { id: "lineup", section: "More", title: "Line up", blurb: "Find the workpiece and fit the design.", chip: "Easy · 3 min", icon: "lineup" },
+  { id: "placement", section: "More", title: "Placement", blurb: "Frame the job before the burn.", chip: "Easy · 2 min", icon: "placement" },
+  { id: "grid", section: "More", title: "Test grid", blurb: "Burn a small power and speed grid.", chip: "Careful · 6 min", icon: "grid" },
+  { id: "jobs", section: "More", title: "Jobs", blurb: "Open a saved job.", chip: "Easy · 1 min", icon: "jobs" },
+  { id: "path", section: "More", title: "3D path", blurb: "Watch the planned arm path.", chip: "Easy · 2 min", icon: "path" },
+  { id: "commands", section: "More", title: "Commands", blurb: "Send a manual command.", chip: "Careful · 2 min", icon: "commands" },
+  { id: "stop", section: "More", title: "Corner stop", blurb: "Print or place a corner stop.", chip: "Easy · 4 min", icon: "stop" },
+];
+
+export const GUIDED_PROJECTS: GuidedProject[] = [
+  { id: "snowflake", title: "Your first snowflake", blurb: "Make a snowflake, check the size, then preview it.", tools: ["snowflake", "design", "placement"] },
+  { id: "paper", title: "Dial in copy paper", blurb: "Pick paper in the library, then run a focus strip.", tools: ["materials", "focus"] },
+  { id: "photo-wood", title: "Engrave a photo on wood", blurb: "Load a photo, choose wood, then place it on the mat.", tools: ["photo", "materials", "live"] },
+];
+
+const RECENT_KEY = "robotdriver-tools-recent";
+const TRIED_KEY = "robotdriver-tools-tried";
+
+export function toolById(id: string): ToolCard | undefined {
+  return TOOL_CARDS.find((card) => card.id === id);
+}
+
+export function readRecentTools(storage: Pick<Storage, "getItem"> = localStorage): string[] {
+  try {
+    const parsed = JSON.parse(storage.getItem(RECENT_KEY) || "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string").slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberTool(id: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage): string[] {
+  const recent = [id, ...readRecentTools(storage).filter((item) => item !== id)].slice(0, 6);
+  const tried = new Set(readTriedTools(storage));
+  tried.add(id);
+  storage.setItem(RECENT_KEY, JSON.stringify(recent));
+  storage.setItem(TRIED_KEY, JSON.stringify([...tried]));
+  return recent;
+}
+
+export function readTriedTools(storage: Pick<Storage, "getItem"> = localStorage): string[] {
+  try {
+    const parsed = JSON.parse(storage.getItem(TRIED_KEY) || "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Suggest a tool the person has not opened yet. */
+export function nextToolSuggestion(tried: readonly string[], featured = ["snowflake", "focus", "photo", "live", "teach", "materials"]): ToolCard {
+  const id = featured.find((item) => !tried.includes(item)) ?? featured[tried.length % featured.length]!;
+  return toolById(id) ?? TOOL_CARDS[0]!;
+}
+
+export function toolTourSeen(id: string, storage: Pick<Storage, "getItem"> = localStorage): boolean {
+  return storage.getItem(`robotdriver-tool-tour-${id}`) === "1";
+}
+
+export function markToolTourSeen(id: string, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(`robotdriver-tool-tour-${id}`, "1");
+}

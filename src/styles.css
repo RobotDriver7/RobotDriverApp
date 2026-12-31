@@ -264,6 +264,66 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .home-flow button.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .tools-list { display: grid; gap: 8px; }
 .tools-list button { width: 100%; text-align: left; }
+.tools-home { display: grid; gap: 12px; }
+.tools-heading { margin: 8px 0 0; font-size: 0.95rem; }
+.tools-hero, .tool-card, .tools-project, .tools-recent button {
+  min-height: 44px;
+  text-align: left;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.tools-hero {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 16px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  background:
+    radial-gradient(120px 80px at 90% 10%, color-mix(in srgb, var(--accent) 42%, transparent), transparent 70%),
+    color-mix(in srgb, var(--accent) 14%, var(--card));
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.tools-kicker { color: var(--accent); font-weight: 700; font-size: 0.82rem; letter-spacing: 0.02em; }
+.tool-chip {
+  justify-self: start;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 22%, var(--card));
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.tools-grid, .tools-projects, .tools-recent { display: grid; gap: 10px; }
+.tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tool-card, .tools-project {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 18px;
+  animation: tool-reveal 280ms ease both;
+}
+.tool-card svg, .tools-hero svg { width: 42px; height: 42px; }
+.tool-card strong, .tools-project strong { font-size: 0.98rem; }
+.tool-card .note, .tools-project .note { margin: 0; font-size: 0.86rem; }
+.tools-hero:active, .tool-card:active, .tools-project:active, .tools-recent button:active { transform: scale(0.98); }
+.tools-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.teach-browser { display: grid; gap: 8px; }
+.teach-browser button { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: center; min-height: 44px; text-align: left; }
+.teach-browser img { width: 72px; height: 54px; object-fit: cover; border-radius: 10px; }
+#teach-canvas { width: 100%; height: auto; border-radius: 16px; background: #0c0e12; touch-action: none; }
+.flake-draw { stroke-dasharray: 80; stroke-dashoffset: 80; animation: flake-draw 2.4s ease infinite; }
+.focus-burn { animation: focus-burn 2.2s ease infinite; }
+@keyframes flake-draw { 50% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; opacity: 0.35; } }
+@keyframes focus-burn { 0% { opacity: 0.25; } 50% { opacity: 1; } 100% { opacity: 0.25; } }
+@keyframes tool-reveal { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (min-width: 800px) {
+  .tools-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tools-recent { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flake-draw, .focus-burn, .tool-card, .tools-project { animation: none; }
+  .tools-hero, .tool-card, .tools-project, .tools-recent button { transition: none; }
+}
 .reach-map { display: block; width: min(320px, 100%); height: auto; margin: 8px 0 12px; border-radius: 16px; background: #1c2822; }
 #reset-estimate { width: 100%; margin-top: 4px; }
 #link-quality { grid-column: 1 / -1; margin: 0; }
@@ -305,6 +365,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 36px
 #manual-error { margin: 6px 0; }
 .stage, .sim { width: 100%; background: #0c0e12; border-radius: 18px; }
 #view { width: auto; max-width: 100%; max-height: min(34vh, 380px); height: auto; display: block; margin: 0 auto; border-radius: 18px; touch-action: none; }
+#live-canvas { width: 100%; height: auto; display: block; margin: 8px 0; border-radius: 16px; background: #0c0e12; touch-action: none; }
+.live-camera-panel { margin: 12px 0; }
+.live-camera-panel .row button { min-height: 44px; }
 .sim { height: min(62vh, 420px); display: block; touch-action: none; }
 .hero-card { padding: 10px; }
 .view-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
