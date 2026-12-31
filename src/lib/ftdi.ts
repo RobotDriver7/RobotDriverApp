@@ -151,6 +151,14 @@ export class FtdiPort implements BytePort {
     await this.control(SIO_MODEM_CTRL, this.modemLines ? 0x0303 : 0x0300);
   }
 
+  /** FTDI modem lines. High byte is the mask, low byte is DTR bit 0 and RTS bit 1. */
+  async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {
+    let value = 0x0300;
+    if (signals.dataTerminalReady) value |= 0x0001;
+    if (signals.requestToSend) value |= 0x0002;
+    await this.control(SIO_MODEM_CTRL, value);
+  }
+
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
     this.reading = true;
     void this.pump(onChunk, onClose);

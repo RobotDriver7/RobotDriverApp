@@ -11,9 +11,19 @@ export interface RasterOptions {
   threshold: number;
   /** Contrast from -100 to 100. Zero leaves the photo unchanged. */
   contrast?: number;
+  /** Gamma above 1 darkens midtones. 1 leaves the photo unchanged. */
+  gamma?: number;
+  /** Unsharp amount from 0 to 2. */
+  sharpen?: number;
+  /** Extra travel past each burned segment, in millimeters, so the ends stay dark. */
+  overscanMm?: number;
   mode: "threshold" | "dither" | "grayscale";
   /** Raster line spacing in millimeters. */
   lineIntervalMm?: number;
+  /** Scan direction in degrees. Zero keeps the usual left-to-right rows. */
+  scanAngleDeg?: number;
+  /** Alternate scan direction on each row. Default true. */
+  bidirectional?: boolean;
   passes?: number;
   /** Optional Z drop after each pass, in millimeters. */
   zStepMm?: number;
@@ -25,6 +35,47 @@ export interface Polyline {
 
 function fmt(value: number): string {
   return value.toFixed(2);
+}
+
+/** Contrast, gamma, and sharpen, returned as opaque gray pixels for tracing and preview. */
+export function tonePhotoPixels(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: { contrast?: number; gamma?: number; sharpen?: number },
+): Uint8ClampedArray {
+  const gray = new Float32Array(width * height);
+  const contrast = Math.max(-100, Math.min(100, options.contrast ?? 0));
+  const factor = contrast ? (259 * (contrast + 255)) / (255 * (259 - contrast)) : 1;
+  for (let i = 0; i < width * height; i++) {
+    const o = i * 4;
+    const alpha = pixels[o + 3]! / 255;
+    let value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
+    if (contrast) value = Math.max(0, Math.min(255, factor * (value - 128) + 128));
+    const gamma = options.gamma && options.gamma > 0 ? options.gamma : 1;
+    if (gamma !== 1) value = 255 * Math.pow(Math.max(0, value) / 255, gamma);
+    gray[i] = value;
+  }
+  const sharpen = Math.max(0, Math.min(2, options.sharpen ?? 0));
+  if (sharpen) {
+    const copy = Float32Array.from(gray);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = y * width + x;
+        const blur = (copy[i - 1]! + copy[i + 1]! + copy[i - width]! + copy[i + width]!) / 4;
+        gray[i] = Math.max(0, Math.min(255, copy[i]! + (copy[i]! - blur) * sharpen));
+      }
+    }
+  }
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < gray.length; i++) {
+    const value = Math.max(0, Math.min(255, Math.round(gray[i]!)));
+    out[i * 4] = value;
+    out[i * 4 + 1] = value;
+    out[i * 4 + 2] = value;
+    out[i * 4 + 3] = 255;
+  }
+  return out;
 }
 
 export function polylinesToGcode(
@@ -95,7 +146,20 @@ export function rasterToGcode(
     const alpha = pixels[o + 3]! / 255;
     let value = (0.299 * pixels[o]! + 0.587 * pixels[o + 1]! + 0.114 * pixels[o + 2]!) * alpha + 255 * (1 - alpha);
     if (contrast) value = Math.max(0, Math.min(255, factor * (value - 128) + 128));
+    const gamma = options.gamma && options.gamma > 0 ? options.gamma : 1;
+    if (gamma !== 1) value = 255 * Math.pow(Math.max(0, value) / 255, gamma);
     gray[i] = value;
+  }
+  const sharpen = Math.max(0, Math.min(2, options.sharpen ?? 0));
+  if (sharpen) {
+    const copy = Float32Array.from(gray);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = y * width + x;
+        const blur = (copy[i - 1]! + copy[i + 1]! + copy[i - width]! + copy[i + width]!) / 4;
+        gray[i] = Math.max(0, Math.min(255, copy[i]! + (copy[i]! - blur) * sharpen));
+      }
+    }
   }
 
   const ink = new Uint8Array(width * height);
@@ -136,11 +200,16 @@ export function rasterToGcode(
   for (let pass = 0; pass < passes; pass++) {
     out.push(`; PASS ${pass + 1}/${passes}`);
     out.push(`G0 Z${(options.z - pass * zStep).toFixed(2)} F${options.travelFeed}`);
+    const angled = Math.abs(options.scanAngleDeg ?? 0) > 0.5;
+    if (angled) {
+      burnAngledRaster(out, gray, ink, width, height, options, interval);
+      continue;
+    }
     for (let line = 0; line < lineCount; line++) {
       const row = lineCount === 1 ? 0 : line / (lineCount - 1);
       const y = Math.min(height - 1, Math.round(row * (height - 1)));
       let x = 0;
-      const leftToRight = line % 2 === 0;
+      const leftToRight = options.bidirectional === false ? true : line % 2 === 0;
       const xs = leftToRight ? [...Array(width).keys()] : [...Array(width).keys()].reverse();
       while (x < xs.length) {
         if (options.mode === "grayscale") {
@@ -152,9 +221,13 @@ export function rasterToGcode(
           const endX = xs[x - 1]!;
           const a = designPointToArm((startX / Math.max(1, width - 1)) * options.placement.widthMm, (1 - row) * options.placement.heightMm, options.placement);
           const b = designPointToArm((endX / Math.max(1, width - 1)) * options.placement.widthMm, (1 - row) * options.placement.heightMm, options.placement);
-          out.push(`G0 X${a.x.toFixed(2)} Y${a.y.toFixed(2)} F${options.travelFeed}`);
+          const shadeOverscan = Math.max(0, options.overscanMm ?? 0);
+          const shadeSpan = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const shadeOx = ((b.x - a.x) / shadeSpan) * shadeOverscan;
+          const shadeOy = ((b.y - a.y) / shadeSpan) * shadeOverscan;
+          out.push(`G0 X${(a.x - shadeOx).toFixed(2)} Y${(a.y - shadeOy).toFixed(2)} F${options.travelFeed}`);
           out.push(laserOnCommand(options.power * Math.max(0.05, darkness), options.scale));
-          out.push(`G1 X${b.x.toFixed(2)} Y${b.y.toFixed(2)} F${options.feed}`);
+          out.push(`G1 X${(b.x + shadeOx).toFixed(2)} Y${(b.y + shadeOy).toFixed(2)} F${options.feed}`);
           out.push(LASER_OFF_COMMAND);
           continue;
         }
@@ -173,9 +246,15 @@ export function rasterToGcode(
           (1 - row) * options.placement.heightMm,
           options.placement,
         );
-        out.push(`G0 X${a.x.toFixed(2)} Y${a.y.toFixed(2)} F${options.travelFeed}`);
+        const overscan = Math.max(0, options.overscanMm ?? 0);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const span = Math.hypot(dx, dy) || 1;
+        const ox = (dx / span) * overscan;
+        const oy = (dy / span) * overscan;
+        out.push(`G0 X${(a.x - ox).toFixed(2)} Y${(a.y - oy).toFixed(2)} F${options.travelFeed}`);
         out.push(laserOnCommand(options.power, options.scale));
-        out.push(`G1 X${b.x.toFixed(2)} Y${b.y.toFixed(2)} F${options.feed}`);
+        out.push(`G1 X${(b.x + ox).toFixed(2)} Y${(b.y + oy).toFixed(2)} F${options.feed}`);
         out.push(LASER_OFF_COMMAND);
       }
     }
@@ -183,6 +262,83 @@ export function rasterToGcode(
   out.push(LASER_OFF_COMMAND);
   if (laserDialect() === "huenit") out.push(LASER_DISARM_COMMAND);
   return out.join("\n") + "\n";
+}
+
+function sampleGray(gray: Float32Array, width: number, height: number, x: number, y: number): number {
+  const ix = Math.max(0, Math.min(width - 1, Math.round(x)));
+  const iy = Math.max(0, Math.min(height - 1, Math.round(y)));
+  return gray[iy * width + ix]!;
+}
+
+/** Scan the photo along a rotated line so fill angle is not limited to horizontal rows. */
+function burnAngledRaster(
+  out: string[],
+  gray: Float32Array,
+  ink: Uint8Array,
+  width: number,
+  height: number,
+  options: RasterOptions,
+  interval: number,
+): void {
+  const rad = ((options.scanAngleDeg ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const w = options.placement.widthMm;
+  const h = options.placement.heightMm;
+  const corners = [
+    { x: 0, y: 0 },
+    { x: w, y: 0 },
+    { x: w, y: h },
+    { x: 0, y: h },
+  ].map((point) => ({ x: point.x * cos + point.y * sin, y: -point.x * sin + point.y * cos }));
+  const minV = Math.min(...corners.map((point) => point.y));
+  const maxV = Math.max(...corners.map((point) => point.y));
+  const minU = Math.min(...corners.map((point) => point.x));
+  const maxU = Math.max(...corners.map((point) => point.x));
+  const overscan = Math.max(0, options.overscanMm ?? 0);
+  let row = 0;
+  for (let v = minV + interval / 2; v < maxV; v += interval) {
+    const reverse = options.bidirectional !== false && row % 2 === 1;
+    const steps = Math.max(2, Math.ceil((maxU - minU) / Math.max(0.2, w / Math.max(1, width))));
+    let burning = false;
+    let startU = 0;
+    const flush = (endU: number) => {
+      if (!burning) return;
+      const aU = reverse ? endU : startU;
+      const bU = reverse ? startU : endU;
+      const ax = aU * cos - v * sin;
+      const ay = aU * sin + v * cos;
+      const bx = bU * cos - v * sin;
+      const by = bU * sin + v * cos;
+      const a = designPointToArm(ax, ay, options.placement);
+      const b = designPointToArm(bx, by, options.placement);
+      const span = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ox = ((b.x - a.x) / span) * overscan;
+      const oy = ((b.y - a.y) / span) * overscan;
+      out.push(`G0 X${(a.x - ox).toFixed(2)} Y${(a.y - oy).toFixed(2)} F${options.travelFeed}`);
+      out.push(laserOnCommand(options.power, options.scale));
+      out.push(`G1 X${(b.x + ox).toFixed(2)} Y${(b.y + oy).toFixed(2)} F${options.feed}`);
+      out.push(LASER_OFF_COMMAND);
+      burning = false;
+    };
+    for (let step = 0; step <= steps; step++) {
+      const u = minU + ((maxU - minU) * step) / steps;
+      const dx = u * cos - v * sin;
+      const dy = u * sin + v * cos;
+      const inside = dx >= 0 && dy >= 0 && dx <= w && dy <= h;
+      const px = (dx / Math.max(0.001, w)) * (width - 1);
+      const py = (1 - dy / Math.max(0.001, h)) * (height - 1);
+      const dark = inside && (options.mode === "grayscale" ? sampleGray(gray, width, height, px, py) < 245 : ink[Math.round(py) * width + Math.round(px)] === 1);
+      if (dark && !burning) {
+        burning = true;
+        startU = u;
+      } else if (!dark && burning) {
+        flush(u);
+      }
+    }
+    if (burning) flush(maxU);
+    row += 1;
+  }
 }
 
 export function frameGcode(

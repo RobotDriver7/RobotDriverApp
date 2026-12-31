@@ -18,11 +18,36 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <title>RobotDriver</title>
+    <style>
+      html, body { margin: 0; background: #121418; }
+      html[data-theme="light"] , html[data-theme="light"] body { background: #f6f3ec; }
+      .splash { position: fixed; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 10px; background: #121418; color: #f4f1ea; font-family: sans-serif; }
+      html[data-theme="light"] .splash { background: #f6f3ec; color: #1c2128; }
+      .splash svg { width: 72px; height: 72px; border-radius: 18px; }
+      .splash strong { font-size: 1.6rem; }
+      .splash p { margin: 0; color: #a7b0b8; }
+      html[data-theme="light"] .splash p { color: #5e6872; }
+      .splash.gone { opacity: 0; }
+    </style>
+    <script>
+      try {
+        if (localStorage.getItem("huenit-theme") === "light") document.documentElement.dataset.theme = "light";
+        if (sessionStorage.getItem("rd-booted") === "1") document.documentElement.dataset.splash = "skip";
+      } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="splash" class="splash" role="status">
-      <img src="/logo.svg" width="72" height="72" alt="" />
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="16" fill="#16181d"/>
+        <circle cx="22" cy="46" r="8" fill="#f4f1ea"/>
+        <circle cx="22" cy="46" r="3.2" fill="#6d5cff"/>
+        <path d="M22 38c0-12 4-20 14-22 7-1.4 12 3 12 9 0 6-5 9-11 9h-5" fill="none" stroke="#f4f1ea" stroke-width="6" stroke-linecap="round"/>
+        <path d="M34 34c6 2 10 8 12 16" fill="none" stroke="#f4f1ea" stroke-width="6" stroke-linecap="round"/>
+        <path d="M46 50v8" stroke="#7b6cff" stroke-width="2.4" stroke-linecap="round"/>
+        <circle cx="46" cy="59" r="1.8" fill="#9d8cff"/>
+      </svg>
       <strong data-i18n="app.name">RobotDriver</strong>
       <p data-i18n="splash.ready">Ready to make something?</p>
     </div>
@@ -160,7 +185,7 @@
           <div class="source-row">
             <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" capture="environment" /></label>
             <label class="filebtn">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
-            <label class="filebtn">File <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" /></label>
+            <label class="filebtn">File <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.dxf,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" /></label>
           </div>
           <div class="row">
             <button id="make-text" type="button">Text</button>
@@ -221,6 +246,7 @@
                   <option value="sans">Sans</option>
                   <option value="serif">Serif</option>
                   <option value="mono">Mono</option>
+                  <option value="display">Display</option>
                 </select>
                 <div class="seg" id="filled-font-seg" role="group" aria-label="Font"></div>
               </label>
@@ -323,13 +349,88 @@
             <label class="slider">Contrast <output id="photo-contrast-out">0</output>
               <input id="photo-contrast" type="range" min="-80" max="80" value="0" />
             </label>
+            <label class="slider">Gamma <output id="photo-gamma-out">1.0</output>
+              <input id="photo-gamma" type="range" min="0.4" max="2.4" step="0.1" value="1" />
+            </label>
+            <label class="slider">Sharpen <output id="photo-sharpen-out">0</output>
+              <input id="photo-sharpen" type="range" min="0" max="2" step="0.1" value="0" />
+            </label>
+            <label class="slider">Trace smoothing <output id="photo-smooth-out">1.6</output>
+              <input id="photo-smooth" type="range" min="0.4" max="4" step="0.1" value="1.6" />
+            </label>
           </div>
           <div id="design-preview-stage" class="design-preview-stage hidden">
             <canvas id="design-preview" class="design-preview" width="640" height="360" aria-label="Engraving preview"></canvas>
           </div>
+          <div id="canvas-panel" class="canvas-panel hidden">
+            <div class="title-row">
+              <strong>Layout</strong>
+              <button class="help-btn" type="button" data-help="Drag an object to move it. The gold corner scales it. The gold dot above rotates it. Moves snap to the inch grid. Each object can use its own line, fill, power, speed, and passes." aria-label="About the layout canvas">?</button>
+            </div>
+            <canvas id="layout-canvas" width="640" height="420" aria-label="Layout canvas"></canvas>
+            <p id="canvas-empty" class="note">Add a drawing, text, or shape. Then add another object to arrange them together.</p>
+            <div class="row">
+              <button id="canvas-add" type="button">Add another</button>
+              <button id="canvas-undo" type="button">Undo</button>
+              <button id="canvas-redo" type="button">Redo</button>
+              <button id="canvas-delete" type="button">Delete</button>
+            </div>
+            <div class="row" id="canvas-align">
+              <button type="button" data-align="left">Left</button>
+              <button type="button" data-align="center">Center</button>
+              <button type="button" data-align="right">Right</button>
+              <button type="button" data-align="bottom">Bottom</button>
+              <button type="button" data-align="middle">Middle</button>
+              <button type="button" data-align="top">Top</button>
+              <button id="canvas-spread-x" type="button">Space across</button>
+              <button id="canvas-spread-y" type="button">Space down</button>
+            </div>
+            <div id="layer-editor" class="hidden">
+              <div class="seg" id="layer-mode-seg" role="group" aria-label="Layer mode">
+                <button type="button" data-mode="line" class="active">Line</button>
+                <button type="button" data-mode="fill">Fill</button>
+                <button type="button" data-mode="image">Image</button>
+              </div>
+              <div class="grid2">
+                <label>Layer power % <input id="layer-power" type="number" min="1" max="100" value="70" /></label>
+                <label>Layer speed <input id="layer-speed" type="number" min="60" max="6000" step="20" value="1800" /></label>
+                <label>Layer passes <input id="layer-passes" type="number" min="1" max="8" value="1" /></label>
+                <label>Fill interval mm <input id="layer-interval" type="number" min="0.1" max="4" step="0.05" value="0.4" /></label>
+                <label>Fill angle <input id="layer-angle" type="number" min="0" max="180" step="5" value="0" /></label>
+                <label>Fill overscan mm <input id="layer-overscan" type="number" min="0" max="4" step="0.1" value="0" /></label>
+              </div>
+              <label class="check"><input id="layer-bidir" type="checkbox" checked /> Fill both directions</label>
+            </div>
+            <p id="canvas-status" class="note" role="status"></p>
+          </div>
           <label class="slider hidden" id="preview-zoom-wrap">Preview zoom <output id="preview-zoom-out">1×</output>
             <input id="preview-zoom" type="range" min="1" max="4" step="0.25" value="1" />
           </label>
+          <details id="design-tools">
+            <summary>More design tools</summary>
+            <button class="help-btn" type="button" data-help="Arc text bends outline letters. Array repeats the current drawing. Kerf grows or shrinks a closed cut so the finished size stays true. Save keeps this drawing on this device." aria-label="About the extra design tools">?</button>
+            <label class="check"><input id="text-arc" type="checkbox" /> Arc text</label>
+            <label class="slider">Arc radius <output id="text-arc-out">40 mm</output>
+              <input id="text-arc-radius" type="range" min="16" max="120" value="40" />
+            </label>
+            <div class="grid2">
+              <label>Array columns <input id="array-cols" type="number" min="1" max="8" value="2" /></label>
+              <label>Array rows <input id="array-rows" type="number" min="1" max="8" value="1" /></label>
+              <label>Array gap mm <input id="array-gap" type="number" min="0" max="40" step="0.5" value="3" /></label>
+              <label>Kerf mm <input id="kerf" type="number" min="-2" max="2" step="0.05" value="0" /></label>
+              <label>Overscan mm <input id="overscan" type="number" min="0" max="8" step="0.1" value="0" /></label>
+            </div>
+            <div class="row">
+              <button id="array-apply" type="button">Make array</button>
+              <button id="project-save" type="button">Save project</button>
+              <button id="project-open" type="button">Open project</button>
+              <button id="project-share" type="button">Share project</button>
+              <button id="project-duplicate" type="button">Duplicate project</button>
+            </div>
+            <label>Saved projects <select id="project-list"></select></label>
+            <label class="filebtn">Open project file <input id="project-file" type="file" accept=".json,application/json" /></label>
+            <p id="project-status" class="note"></p>
+          </details>
           <p id="file-meta" class="note" role="status">Choose a photo, text, shape, or QR code.</p>
           <button id="to-preview" class="primary" type="button" disabled>See placement</button>
         </div>
@@ -511,6 +612,7 @@
                 <button class="help-btn" type="button" data-help="Desktop Chrome or Edge uses the serial picker. Android Chrome uses USB if the camera chip is supported. The camera is often named HUECAM. The installer saves the current camera software first and stops if that backup fails." aria-label="About connecting the camera">?</button>
               </div>
               <p class="note">Pick the camera port by name or USB id. It is often named HUECAM. Do not pick the arm.</p>
+              <p id="camera-phone-note" class="note hidden">Use the Android app or a PC. This browser cannot open the camera USB connection.</p>
               <div class="row">
                 <button id="camera-connect" class="primary" type="button" data-i18n="camera.connect">Connect camera</button>
                 <button id="camera-mock" type="button" data-i18n="camera.mock">Try mock camera</button>
@@ -707,6 +809,8 @@
             </label>
             <label>Z step per pass <input id="z-step" type="number" min="0" max="2" step="0.05" value="0" /></label>
             <label>Line interval mm <input id="interval" type="number" min="0.05" max="1" step="0.01" value="0.15" /></label>
+            <label>Scan angle <input id="scan-angle" type="number" min="0" max="180" step="5" value="0" /></label>
+            <label class="check"><input id="scan-bidir" type="checkbox" checked /> Scan both directions</label>
             <label>Thickness mm <input id="thickness" type="number" min="0" max="40" step="0.1" value="3" /></label>
             <label>Focus Z <input id="work-z" type="number" value="0" step="0.1" /></label>
             <label>Workpiece height <input id="work-height" type="number" min="0" max="80" step="0.1" value="3" /></label>

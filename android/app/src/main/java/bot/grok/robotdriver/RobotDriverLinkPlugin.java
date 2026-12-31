@@ -69,8 +69,10 @@ public class RobotDriverLinkPlugin extends Plugin {
     private volatile int subscribeStatus = BluetoothGatt.GATT_FAILURE;
     private UsbDeviceConnection usbConnection;
     private UsbInterface usbInterface;
+    private final List<UsbInterface> claimedUsb = new ArrayList<>();
     private String usbOpenId;
     private PluginCall pendingUsb;
+    private boolean pendingUsbCamera;
     private BroadcastReceiver usbReceiver;
 
     @PluginMethod
@@ -272,26 +274,62 @@ public class RobotDriverLinkPlugin extends Plugin {
         Integer vendor = call.getInt("vendorId");
         Integer product = call.getInt("productId");
         boolean acceptAll = Boolean.TRUE.equals(call.getBoolean("acceptAll", false));
-        UsbDevice match = null;
+        List<UsbDevice> matches = new ArrayList<>();
         for (UsbDevice device : manager.getDeviceList().values()) {
             if (!acceptAll && vendor != null && device.getVendorId() != vendor) continue;
             if (!acceptAll && product != null && device.getProductId() != product) continue;
-            match = device;
-            break;
+            matches.add(device);
         }
-        if (match == null) {
-            call.reject("No USB arm found. Plug in the arm with a USB-C cable.");
+        if (matches.isEmpty()) {
+            call.reject(acceptAll
+                ? "No USB camera found. Plug the camera into the phone with a USB-C cable."
+                : "No USB arm found. Plug in the arm with a USB-C cable.");
             return;
         }
+        if (matches.size() == 1 || !acceptAll) {
+            requestUsb(call, matches.get(0), acceptAll);
+            return;
+        }
+        String[] labels = new String[matches.size()];
+        for (int i = 0; i < matches.size(); i++) {
+            UsbDevice device = matches.get(i);
+            labels[i] = String.format("%04x:%04x", device.getVendorId(), device.getProductId());
+        }
+        main.post(() -> new AlertDialog.Builder(getActivity())
+            .setTitle("Pick the camera")
+            .setItems(labels, (dialog, which) -> requestUsb(call, matches.get(which), true))
+            .setNegativeButton("Cancel", (dialog, which) -> call.reject("No camera was picked."))
+            .show());
+    }
+
+    private void requestUsb(PluginCall call, UsbDevice match, boolean cameraPick) {
+        UsbManager manager = usbManager();
         if (manager.hasPermission(match)) {
-            call.resolve(usbRow(match));
+            finishUsbPick(call, match, cameraPick);
             return;
         }
         pendingUsb = call;
+        pendingUsbCamera = cameraPick;
         ensureUsbReceiver();
         int flags = Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
         android.app.PendingIntent permission = android.app.PendingIntent.getBroadcast(getContext(), 0, new Intent(ACTION_USB), flags);
         manager.requestPermission(match, permission);
+    }
+
+    private void finishUsbPick(PluginCall call, UsbDevice device, boolean cameraPick) {
+        JSObject row = usbRow(device);
+        String serial = row.optString("serialNumber", "");
+        if (cameraPick && serial.toUpperCase().contains("HUEARM")) {
+            call.reject("That USB device is the arm. Pick the camera, often named HUECAM.");
+            return;
+        }
+        call.resolve(row);
+    }
+
+    @PluginMethod
+    public void uiReady(PluginCall call) {
+        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).markUiReady();
+        call.resolve();
     }
 
     @PluginMethod
@@ -364,13 +402,23 @@ public class RobotDriverLinkPlugin extends Plugin {
             return;
         }
         usbInterface = iface;
+        if (!claimedUsb.contains(iface)) claimedUsb.add(iface);
         call.resolve();
     }
 
     @PluginMethod
     public void usbRelease(PluginCall call) {
-        if (usbConnection != null && usbInterface != null) usbConnection.releaseInterface(usbInterface);
-        usbInterface = null;
+        int number = call.getInt("interfaceNumber", -1);
+        if (usbConnection != null) {
+            for (int i = claimedUsb.size() - 1; i >= 0; i--) {
+                UsbInterface claimed = claimedUsb.get(i);
+                if (number < 0 || claimed.getId() == number) {
+                    usbConnection.releaseInterface(claimed);
+                    claimedUsb.remove(i);
+                }
+            }
+        }
+        usbInterface = claimedUsb.isEmpty() ? null : claimedUsb.get(claimedUsb.size() - 1);
         call.resolve();
     }
 
@@ -380,12 +428,13 @@ public class RobotDriverLinkPlugin extends Plugin {
             call.reject("USB is not open.");
             return;
         }
+        int requestType = call.getInt("requestType", 0x40);
         int request = call.getInt("request", 0);
         int value = call.getInt("value", 0);
         int index = call.getInt("index", 0);
         String encoded = call.getString("data");
         byte[] bytes = encoded == null ? new byte[0] : Base64.decode(encoded, Base64.DEFAULT);
-        int wrote = usbConnection.controlTransfer(0x40, request, value, index, bytes, bytes.length, 1000);
+        int wrote = usbConnection.controlTransfer(requestType, request, value, index, bytes, bytes.length, 1000);
         if (wrote < 0) {
             call.reject("The USB arm rejected a setup command.");
             return;
@@ -664,22 +713,31 @@ public class RobotDriverLinkPlugin extends Plugin {
     }
 
     private UsbEndpoint endpoint(int number, boolean inbound) {
-        if (usbInterface == null) return null;
         int direction = inbound ? UsbConstants.USB_DIR_IN : UsbConstants.USB_DIR_OUT;
-        for (int i = 0; i < usbInterface.getEndpointCount(); i++) {
-            UsbEndpoint endpoint = usbInterface.getEndpoint(i);
-            if (endpoint.getEndpointNumber() == number && endpoint.getDirection() == direction) return endpoint;
+        List<UsbInterface> search = claimedUsb;
+        if (search.isEmpty() && usbInterface != null) {
+            search = new ArrayList<>();
+            search.add(usbInterface);
+        }
+        for (UsbInterface iface : search) {
+            for (int i = 0; i < iface.getEndpointCount(); i++) {
+                UsbEndpoint endpoint = iface.getEndpoint(i);
+                if (endpoint.getEndpointNumber() == number && endpoint.getDirection() == direction) return endpoint;
+            }
         }
         return null;
     }
 
     private void closeUsb() {
-        if (usbConnection != null && usbInterface != null) {
-            try {
-                usbConnection.releaseInterface(usbInterface);
-            } catch (Exception ignored) {
+        if (usbConnection != null) {
+            for (UsbInterface claimed : claimedUsb) {
+                try {
+                    usbConnection.releaseInterface(claimed);
+                } catch (Exception ignored) {
+                }
             }
         }
+        claimedUsb.clear();
         if (usbConnection != null) usbConnection.close();
         usbConnection = null;
         usbInterface = null;
@@ -700,7 +758,7 @@ public class RobotDriverLinkPlugin extends Plugin {
                     call.reject("USB permission was not granted.");
                     return;
                 }
-                call.resolve(usbRow(device));
+                finishUsbPick(call, device, pendingUsbCamera);
             }
         };
         IntentFilter filter = new IntentFilter(ACTION_USB);

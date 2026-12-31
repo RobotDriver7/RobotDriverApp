@@ -100,6 +100,7 @@ import {
   downloadBridgeZip,
   installCameraBridge,
   restoreCameraBridge,
+  cameraInstallSupported,
 } from "./lib/camera-install";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -109,6 +110,13 @@ import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
 import { fitDesignToCorners } from "./lib/corners";
 import { circleOutline, qrRaster, rectangleBorder, textDesign, triangleOutline } from "./lib/designs";
+import { dxfToPolylines } from "./lib/dxf";
+import { arcPolylines, arcTextPolylines, arrayPolylines, loadProject, offsetClosedPolylines, saveProject } from "./lib/design-tools";
+import { CanvasHistory, cloneDoc, emptyCanvas, flattenCanvas, makeObject, type CanvasDoc, type LayerMode } from "./lib/canvas-doc";
+import { canvasToGcode } from "./lib/canvas-job";
+import { alignCanvas, bindCanvasPanel, distributeCanvas } from "./lib/canvas-panel";
+import { duplicateLibraryProject, listProjects, loadLibraryProject, parseProjectFile, projectFile, saveLibraryProject } from "./lib/project-library";
+import { tonePhotoPixels } from "./lib/image-gcode";
 import {
   EMPTY_QR_PROMPT,
   EMPTY_TEXT_PROMPT,
@@ -267,7 +275,7 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { installNativeLink, nativeLinkActive } from "./lib/native-link";
+import { installNativeLink, markNativeUiReady, nativeLinkActive } from "./lib/native-link";
 
 installNativeLink();
 
@@ -414,6 +422,11 @@ let photoCropDrag: { mode: "move" | "nw" | "ne" | "sw" | "se"; start: { x: numbe
 let photoPinch = 0;
 let photoCropStart: PhotoCrop | null = null;
 let designLines: { lines: Polyline[]; width: number; height: number } | null = null;
+let layoutDoc: CanvasDoc = emptyCanvas();
+const layoutHistory = new CanvasHistory();
+let addingAnother = false;
+let syncingLayout = false;
+let layoutPanel: { draw: () => void } | null = null;
 let designEditor: "none" | "text" | "shape" | "qr" | "snowflake" | "photo" | "art" = "none";
 let snowUnit: "mm" | "in" = "mm";
 let snowFill = false;
@@ -829,11 +842,26 @@ function photoIsVector(style = photoStyle()): boolean {
   return style === "outline" || style === "sketch";
 }
 
+function tonedDesignImage(): { data: Uint8ClampedArray; width: number; height: number } | null {
+  if (!designImage) return null;
+  return {
+    data: tonePhotoPixels(designImage.data, designImage.width, designImage.height, {
+      contrast: photoContrast(),
+      gamma: num("photo-gamma") || 1,
+      sharpen: num("photo-sharpen") || 0,
+    }),
+    width: designImage.width,
+    height: designImage.height,
+  };
+}
+
 function tracePhotoLines(): Polyline[] {
-  if (!designImage) return [];
+  const toned = tonedDesignImage();
+  if (!toned) return [];
+  const smooth = num("photo-smooth") || 1.6;
   return photoStyle() === "sketch"
-    ? traceSketch(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast())
-    : traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+    ? traceSketch(toned.data, toned.width, toned.height, photoThreshold(), 0, { simplifyPx: smooth })
+    : traceOutline(toned.data, toned.width, toned.height, photoThreshold(), 0, { simplifyPx: smooth });
 }
 
 function displaySize(mm: number): string {
@@ -933,6 +961,12 @@ function syncDesignEditors(): void {
   $("shape-size-out").textContent = `${Math.round(num("shape-size") || 40)} mm`;
   $("photo-threshold-out").textContent = String(Math.round(photoThreshold()));
   $("photo-contrast-out").textContent = String(Math.round(photoContrast()));
+  const gammaOut = document.getElementById("photo-gamma-out");
+  if (gammaOut) gammaOut.textContent = (num("photo-gamma") || 1).toFixed(1);
+  const sharpenOut = document.getElementById("photo-sharpen-out");
+  if (sharpenOut) sharpenOut.textContent = (num("photo-sharpen") || 0).toFixed(1);
+  const smoothOut = document.getElementById("photo-smooth-out");
+  if (smoothOut) smoothOut.textContent = (num("photo-smooth") || 1.6).toFixed(1);
 }
 
 function noteDesignEdited(): void {
@@ -2007,9 +2041,92 @@ function loadGcode(text: string, name: string): void {
   refreshPreview();
 }
 
+function layerDefaults(): { powerPercent: number; speedMmMin: number; passes: number } {
+  return { powerPercent: num("power") || 70, speedMmMin: num("feed") || 1800, passes: num("passes") || 1 };
+}
+
+function refreshProjectList(): void {
+  const select = document.getElementById("project-list") as HTMLSelectElement | null;
+  if (!select) return;
+  const projects = listProjects();
+  select.innerHTML = projects.length
+    ? projects.map((project) => `<option value="${project.id}">${project.name}</option>`).join("")
+    : `<option value="">No saved projects</option>`;
+}
+
+function syncLayoutPreview(): void {
+  const panel = document.getElementById("canvas-panel");
+  panel?.classList.toggle("hidden", layoutDoc.objects.length === 0);
+  document.getElementById("canvas-empty")?.classList.toggle("hidden", layoutDoc.objects.length > 0);
+  const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId) ?? null;
+  document.getElementById("layer-editor")?.classList.toggle("hidden", !selected);
+  if (selected) {
+    $<HTMLInputElement>("layer-power").value = String(selected.powerPercent);
+    $<HTMLInputElement>("layer-speed").value = String(selected.speedMmMin);
+    $<HTMLInputElement>("layer-passes").value = String(selected.passes);
+    $<HTMLInputElement>("layer-interval").value = String(selected.fillIntervalMm);
+    $<HTMLInputElement>("layer-angle").value = String(selected.fillAngleDeg);
+    $<HTMLInputElement>("layer-overscan").value = String(selected.overscanMm);
+    $<HTMLInputElement>("layer-bidir").checked = selected.bidirectional;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#layer-mode-seg button")) {
+      button.classList.toggle("active", button.dataset.mode === selected.mode);
+    }
+  }
+  layoutPanel?.draw();
+}
+
+function adoptVector(lines: Polyline[], width: number, height: number, name: string): void {
+  if (syncingLayout || name === "focus-strip") return;
+  const defaults = layerDefaults();
+  if (addingAnother && layoutDoc.objects.length) {
+    layoutHistory.push(layoutDoc);
+    const object = makeObject(name, lines, width, height, { ...defaults, x: 8 * layoutDoc.objects.length, y: 0 });
+    layoutDoc.objects.push(object);
+    layoutDoc.selectedId = object.id;
+    addingAnother = false;
+  } else if (layoutDoc.objects.length === 1 && layoutDoc.objects[0]) {
+    const current = layoutDoc.objects[0];
+    current.name = name;
+    current.lines = lines;
+    current.width = width;
+    current.height = height;
+  } else if (layoutDoc.objects.length > 1 && layoutDoc.selectedId) {
+    const current = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId);
+    if (current) {
+      current.lines = lines;
+      current.width = width;
+      current.height = height;
+      current.name = name;
+    }
+  } else {
+    layoutDoc = { objects: [makeObject(name, lines, width, height, defaults)], selectedId: null };
+    layoutDoc.selectedId = layoutDoc.objects[0]!.id;
+  }
+  if (layoutDoc.objects.length > 1) {
+    syncingLayout = true;
+    const flat = flattenCanvas(layoutDoc);
+    designLines = flat;
+    syncingLayout = false;
+  }
+  syncLayoutPreview();
+}
+
 function setDesignImage(image: { data: Uint8ClampedArray; width: number; height: number }, name: string): void {
   focusStripJob = false;
   if (!name.startsWith("qr:")) paperCutJob = false;
+  if (addingAnother && layoutDoc.objects.length) {
+    const traced = traceOutline(image.data, image.width, image.height, 150, 0);
+    adoptVector(traced, image.width, image.height, name);
+    designImage = null;
+    designLines = flattenCanvas(layoutDoc);
+    sourceKind = "svg";
+    sourceName = name;
+    noteDesignEdited();
+    markDesignReady();
+    drawView();
+    return;
+  }
+  layoutDoc = emptyCanvas();
   designImage = image;
   designLines = null;
   gcodePreview = null;
@@ -2034,6 +2151,7 @@ function setDesignLines(lines: Polyline[], width: number, height: number, name: 
   sourceName = name;
   sourceText = name;
   if (!name.startsWith("text:") && !name.startsWith("snowflake:") && name !== "circle" && name !== "triangle" && name !== "border" && name !== "paper-test-square") designEditor = "art";
+  adoptVector(lines, width, height, name);
   noteDesignEdited();
   markDesignReady();
   drawView();
@@ -2054,6 +2172,13 @@ async function readFile(file: File): Promise<void> {
       sourceKind = "gcode";
       noteDesignEdited();
       loadGcode(text, name);
+      return;
+    }
+    if (/\.dxf$/i.test(name)) {
+      sourceText = await file.text();
+      const dxf = dxfToPolylines(sourceText);
+      if (!dxf.lines.length) throw new Error("That drawing could not be opened. Try another DXF file.");
+      setDesignLines(dxf.lines, dxf.width, dxf.height, name);
       return;
     }
     if (/\.svg$/i.test(name) || file.type === "image/svg+xml") {
@@ -2122,6 +2247,10 @@ function applyTextDesign(): void {
       await ensureFilledFonts();
       if ($<HTMLInputElement>("design-text").value.trim() !== text) return;
       const font = $<HTMLSelectElement>("filled-font").value as FilledFontId;
+      if ($<HTMLInputElement>("text-arc")?.checked) {
+        applyFilledArc(text, font);
+        return;
+      }
       setDesignImage(renderFilledText(text, font, Math.max(48, (num("text-size") || 8) * 10)), `filled:${text}`);
       $<HTMLSelectElement>("raster-mode").value = "threshold";
       for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='raster-mode'] button")) {
@@ -2130,8 +2259,18 @@ function applyTextDesign(): void {
     })();
     return;
   }
-  const design = textDesign(text, num("text-size") || 8);
+  const size = num("text-size") || 8;
+  const design = $<HTMLInputElement>("text-arc")?.checked
+    ? arcTextPolylines(text, size, num("text-arc-radius") || 40)
+    : textDesign(text, size);
   setDesignLines(design.lines, design.width, design.height, `text:${text}`);
+}
+
+function applyFilledArc(text: string, font: FilledFontId): void {
+  const image = renderFilledText(text, font, Math.max(48, (num("text-size") || 8) * 10));
+  const traced = traceOutline(image.data, image.width, image.height, 160, 0, { simplifyPx: 1.2 });
+  const bent = arcPolylines(traced, image.width, image.height, num("text-arc-radius") || 40);
+  setDesignLines(bent.lines, bent.width, bent.height, `text:${text}`);
 }
 
 function applyQrDesign(): void {
@@ -2357,7 +2496,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seg='qu
     }
   });
 }
-for (const id of ["photo-threshold", "photo-contrast"]) {
+for (const id of ["photo-threshold", "photo-contrast", "photo-gamma", "photo-sharpen", "photo-smooth"]) {
   $(id).addEventListener("input", () => {
     syncDesignEditors();
     if (designImage) {
@@ -4056,8 +4195,14 @@ $("camera-mock").addEventListener("click", () => {
     setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
   });
 });
+if (!cameraInstallSupported()) $("camera-phone-note").classList.remove("hidden");
 $("camera-connect").addEventListener("click", () => {
   cameraInstallMock = false;
+  if (!cameraInstallSupported()) {
+    $("camera-phone-note").classList.remove("hidden");
+    setInstallStatus("Use the Android app or a PC. This browser cannot open the camera USB connection.");
+    return;
+  }
   $("camera-port-status").textContent = "Pick the camera port. It is often named HUECAM.";
   void connectCameraInstall(setInstallStatus, false).then((info) => {
     $("camera-port-status").textContent = info.label;
@@ -4421,9 +4566,26 @@ function generateDesign(): void {
   const passes = num("passes");
   const z = num("work-z");
   const zStepMm = num("z-step");
+  if (layoutDoc.objects.length > 1 || layoutDoc.objects.some((object) => object.mode !== "line")) {
+    const kerf = num("kerf") || 0;
+    const jobDoc = cloneDoc(layoutDoc);
+    if (kerf) {
+      for (const object of jobDoc.objects) object.lines = offsetClosedPolylines(object.lines, kerf);
+    }
+    loadGcode(
+      canvasToGcode(jobDoc, place, {
+        scale: currentScale(),
+        travelFeed: 3000,
+        z,
+        zStepMm,
+      }),
+      sourceName.endsWith(" placed") ? sourceName : `${sourceName} placed`,
+    );
+    return;
+  }
   if (designLines) {
     loadGcode(
-      polylinesToGcode(designLines.lines, place, {
+      polylinesToGcode(offsetClosedPolylines(designLines.lines, num("kerf") || 0), place, {
         power,
         scale: currentScale(),
         feed,
@@ -4441,9 +4603,7 @@ function generateDesign(): void {
   if (designImage) {
     const mode = $<HTMLSelectElement>("raster-mode").value;
     if (mode === "outline" || mode === "sketch") {
-      const traced = mode === "sketch"
-        ? traceSketch(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast())
-        : traceOutline(designImage.data, designImage.width, designImage.height, photoThreshold(), photoContrast());
+      const traced = tracePhotoLines();
       if (traced.length) {
         loadGcode(
           polylinesToGcode(traced, place, {
@@ -4472,8 +4632,13 @@ function generateDesign(): void {
         z,
         threshold: photoThreshold(),
         contrast: photoContrast(),
+        gamma: num("photo-gamma") || 1,
+        sharpen: num("photo-sharpen") || 0,
+        overscanMm: num("overscan") || 0,
         mode: mode === "outline" || mode === "sketch" ? "threshold" : (mode as "threshold" | "dither" | "grayscale"),
         lineIntervalMm: num("interval"),
+        scanAngleDeg: num("scan-angle") || 0,
+        bidirectional: $<HTMLInputElement>("scan-bidir")?.checked !== false,
         passes,
         zStepMm,
       }),
@@ -4485,6 +4650,200 @@ function generateDesign(): void {
 }
 
 $("generate").addEventListener("click", () => generateDesign());
+$("text-arc")?.addEventListener("change", () => applyTextDesign());
+$("text-arc-radius")?.addEventListener("input", () => {
+  $("text-arc-out").textContent = `${num("text-arc-radius")} mm`;
+  if ($<HTMLInputElement>("text-arc").checked) applyTextDesign();
+});
+$("array-apply")?.addEventListener("click", () => {
+  if (!designLines) {
+    $("project-status").textContent = "Open a drawing, text, or shape before making an array.";
+    return;
+  }
+  const grid = arrayPolylines(designLines.lines, num("array-cols") || 1, num("array-rows") || 1, num("array-gap") || 0);
+  setDesignLines(grid.lines, grid.width, grid.height, `${sourceName} array`);
+  $("project-status").textContent = "Array ready.";
+});
+$("project-save")?.addEventListener("click", () => {
+  if (!designLines) {
+    $("project-status").textContent = "Save works for drawings, text, and shapes. Reload a photo from the gallery.";
+    return;
+  }
+  saveProject({
+    name: sourceName,
+    savedAt: Date.now(),
+    sourceKind,
+    sourceName,
+    sourceText,
+    lines: designLines.lines,
+    width: designLines.width,
+    height: designLines.height,
+  });
+  const id = `project-${Date.now()}`;
+  saveLibraryProject({ id, name: sourceName || "Project", savedAt: Date.now(), objects: cloneDoc(layoutDoc).objects });
+  refreshProjectList();
+  $("project-status").textContent = "Project saved on this device.";
+});
+$("project-open")?.addEventListener("click", () => {
+  const picked = ($("project-list") as HTMLSelectElement | null)?.value;
+  const library = picked ? loadLibraryProject(picked) : null;
+  if (library?.objects.length) {
+    layoutDoc = { objects: library.objects, selectedId: library.objects[0]?.id ?? null };
+    const flat = flattenCanvas(layoutDoc);
+    syncingLayout = true;
+    setDesignLines(flat.lines, flat.width, flat.height, library.name);
+    syncingLayout = false;
+    layoutDoc = { objects: library.objects, selectedId: library.objects[0]?.id ?? null };
+    syncLayoutPreview();
+    $("project-status").textContent = `Opened ${library.name}.`;
+    return;
+  }
+  const project = loadProject();
+  if (!project?.lines?.length) {
+    $("project-status").textContent = "No saved project on this device.";
+    return;
+  }
+  setDesignLines(project.lines, project.width, project.height, project.sourceName || project.name);
+  $("project-status").textContent = `Opened ${project.name}.`;
+});
+$("project-duplicate")?.addEventListener("click", () => {
+  const picked = ($("project-list") as HTMLSelectElement | null)?.value;
+  const copy = picked ? duplicateLibraryProject(picked) : null;
+  refreshProjectList();
+  $("project-status").textContent = copy ? `Duplicated ${copy.name}.` : "Save a project before duplicating it.";
+});
+$("project-file")?.addEventListener("change", (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  void file.text().then((text) => {
+    const project = parseProjectFile(text);
+    if (!project) {
+      $("project-status").textContent = "That project file could not be opened.";
+      return;
+    }
+    saveLibraryProject(project);
+    refreshProjectList();
+    layoutDoc = { objects: project.objects, selectedId: project.objects[0]?.id ?? null };
+    const flat = flattenCanvas(layoutDoc);
+    syncingLayout = true;
+    setDesignLines(flat.lines, flat.width, flat.height, project.name);
+    syncingLayout = false;
+    layoutDoc = { objects: project.objects, selectedId: project.objects[0]?.id ?? null };
+    syncLayoutPreview();
+    $("project-status").textContent = `Opened ${project.name}.`;
+  });
+});
+$("project-share")?.addEventListener("click", () => {
+  if (!layoutDoc.objects.length) {
+    $("project-status").textContent = "Save the project before sharing it.";
+    return;
+  }
+  const project = { id: `share-${Date.now()}`, name: sourceName || "Project", savedAt: Date.now(), objects: cloneDoc(layoutDoc).objects };
+  const blob = new Blob([projectFile(project)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${project.name || "robotdriver-project"}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  $("project-status").textContent = "Project file downloaded.";
+});
+
+function commitLayout(): void {
+  layoutHistory.push(layoutDoc);
+}
+
+function applyLayoutChange(): void {
+  if (!layoutDoc.objects.length) return;
+  syncingLayout = true;
+  const flat = flattenCanvas(layoutDoc);
+  designLines = flat;
+  designImage = null;
+  syncingLayout = false;
+  syncLayoutPreview();
+  refreshDesignPreview();
+}
+
+$("canvas-add")?.addEventListener("click", () => {
+  addingAnother = true;
+  $("canvas-status").textContent = "Choose the next drawing, text, or shape.";
+});
+$("canvas-undo")?.addEventListener("click", () => {
+  const previous = layoutHistory.undo(layoutDoc);
+  if (!previous) {
+    $("canvas-status").textContent = "Nothing to undo.";
+    return;
+  }
+  layoutDoc = previous;
+  applyLayoutChange();
+});
+$("canvas-redo")?.addEventListener("click", () => {
+  const next = layoutHistory.redo(layoutDoc);
+  if (!next) {
+    $("canvas-status").textContent = "Nothing to redo.";
+    return;
+  }
+  layoutDoc = next;
+  applyLayoutChange();
+});
+$("canvas-delete")?.addEventListener("click", () => {
+  if (!layoutDoc.selectedId) {
+    $("canvas-status").textContent = "Tap an object, then delete it.";
+    return;
+  }
+  commitLayout();
+  layoutDoc.objects = layoutDoc.objects.filter((object) => object.id !== layoutDoc.selectedId);
+  layoutDoc.selectedId = layoutDoc.objects[0]?.id ?? null;
+  applyLayoutChange();
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>("#canvas-align [data-align]")) {
+  button.addEventListener("click", () => {
+    commitLayout();
+    alignCanvas(layoutDoc, button.dataset.align as "left" | "center" | "right" | "top" | "middle" | "bottom");
+    applyLayoutChange();
+  });
+}
+$("canvas-spread-x")?.addEventListener("click", () => {
+  commitLayout();
+  distributeCanvas(layoutDoc, "x");
+  applyLayoutChange();
+});
+$("canvas-spread-y")?.addEventListener("click", () => {
+  commitLayout();
+  distributeCanvas(layoutDoc, "y");
+  applyLayoutChange();
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>("#layer-mode-seg button")) {
+  button.addEventListener("click", () => {
+    const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId);
+    if (!selected) return;
+    commitLayout();
+    selected.mode = (button.dataset.mode as LayerMode) || "line";
+    applyLayoutChange();
+  });
+}
+for (const id of ["layer-power", "layer-speed", "layer-passes", "layer-interval", "layer-angle", "layer-overscan", "layer-bidir"]) {
+  $(id)?.addEventListener("change", () => {
+    const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId);
+    if (!selected) return;
+    commitLayout();
+    selected.powerPercent = num("layer-power") || selected.powerPercent;
+    selected.speedMmMin = num("layer-speed") || selected.speedMmMin;
+    selected.passes = num("layer-passes") || selected.passes;
+    selected.fillIntervalMm = num("layer-interval") || selected.fillIntervalMm;
+    selected.fillAngleDeg = num("layer-angle") || 0;
+    selected.overscanMm = num("layer-overscan") || 0;
+    selected.bidirectional = $<HTMLInputElement>("layer-bidir").checked;
+    applyLayoutChange();
+  });
+}
+if (document.getElementById("layout-canvas")) {
+  layoutPanel = bindCanvasPanel($<HTMLCanvasElement>("layout-canvas"), () => layoutDoc, {
+    onChange: () => applyLayoutChange(),
+    onCommit: () => commitLayout(),
+  });
+}
+refreshProjectList();
 
 $("focus-prepare").addEventListener("click", () => prepareFocusStrip());
 $("focus-test-link").addEventListener("click", () => showToolsPage("focus"));
@@ -7083,8 +7442,11 @@ function wireBrand(): void {
   const hideSplash = () => {
     splash?.classList.add("gone");
     window.setTimeout(() => splash?.remove(), 320);
+    try { sessionStorage.setItem("rd-booted", "1"); } catch { /* Session storage can be blocked. */ }
+    if (nativeLinkActive()) void markNativeUiReady();
   };
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) hideSplash();
+  const skip = document.documentElement.dataset.splash === "skip" || nativeLinkActive();
+  if (skip || window.matchMedia("(prefers-reduced-motion: reduce)").matches) hideSplash();
   else window.setTimeout(hideSplash, 700);
   for (const button of document.querySelectorAll<HTMLButtonElement>("#sample-gallery [data-sample]")) {
     button.addEventListener("click", () => {
@@ -7129,6 +7491,9 @@ if ("serviceWorker" in navigator && !nativeLinkActive()) {
       reloadWhenIdle = true;
       return;
     }
-    if (reloadWhenIdle || pendingWorker) location.reload();
+    if (reloadWhenIdle || pendingWorker) {
+      try { sessionStorage.setItem("rd-booted", "1"); } catch { /* Session storage can be blocked. */ }
+      location.reload();
+    }
   });
 }

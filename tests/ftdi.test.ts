@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ch341BaudRegisters } from "../src/lib/camera-usb";
+import { readFileSync } from "node:fs";
 import { ftdiBaudDivisor, isArmUsbSerial, isCameraUsbSerial, stripFtdiStatus } from "../src/lib/ftdi";
 import { taughtBandAt, upsertTaughtBand } from "../src/lib/teach-limits";
 import { officialReachable, reachable, radiusBandAt, setTaughtBands } from "../src/lib/envelope";
@@ -18,6 +19,14 @@ describe("FTDI phone USB", () => {
   it("drops the two FTDI status bytes from each packet", () => {
     expect(Array.from(stripFtdiStatus(Uint8Array.of(1, 2, 79, 75)))).toEqual([79, 75]);
     expect(stripFtdiStatus(Uint8Array.of(1, 2)).byteLength).toBe(0);
+  });
+
+  it("exposes modem-line control for the camera reset pulse", () => {
+    const ftdi = readFileSync(new URL("../src/lib/ftdi.ts", import.meta.url), "utf8");
+    const camera = readFileSync(new URL("../src/lib/camera-usb.ts", import.meta.url), "utf8");
+    expect(ftdi).toMatch(/async setSignals/);
+    expect(camera).toMatch(/async setSignals/);
+    expect(camera).toMatch(/0x10c4/);
   });
 
   it("encodes the camera stream baud for a CH340-style bridge", () => {

@@ -23,7 +23,7 @@ export class ArmScene {
   private readonly shoulder = new THREE.Group();
   private readonly elbow = new THREE.Group();
   private readonly head = new THREE.Group();
-  private readonly lift = new THREE.Group();
+  private readonly wrist = new THREE.Group();
   private readonly beam: THREE.Mesh;
   private readonly pathGroup = new THREE.Group();
   private readonly burnGroup = new THREE.Group();
@@ -95,7 +95,7 @@ export class ArmScene {
     const arm = attachArm(this.scene, this.yaw, this.shoulder, this.elbow);
     this.beam = arm.beam;
     this.head = arm.head;
-    this.lift = arm.lift;
+    this.wrist = arm.wrist;
 
     this.scene.add(this.matGroup);
     this.setMatPose(-80, 160, 0);
@@ -245,7 +245,7 @@ export class ArmScene {
   }
 
   setPose(pose: Pose, laserOn: boolean, power: number): void {
-    this.restYaw = applyArmPose(this.lift, this.yaw, this.shoulder, this.elbow, pose);
+    this.restYaw = applyArmPose(this.yaw, this.shoulder, this.elbow, this.wrist, pose);
     const material = this.beam.material as THREE.MeshBasicMaterial;
     material.opacity = laserOn ? 0.25 + power * 0.7 : 0;
     this.beam.visible = laserOn;

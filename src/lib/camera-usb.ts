@@ -69,6 +69,7 @@ export function cameraUsbLabel(device: { vendorId: number; productId: number; se
   const serial = device.serialNumber ? ` ${device.serialNumber}` : "";
   if (isCameraUsbSerial(device) || device.vendorId === 0x0403) return `Camera USB ${vid}:${pid}${serial}, FTDI`;
   if (device.vendorId === 0x1a86) return `Camera USB ${vid}:${pid}${serial}, CH340-style bridge`;
+  if (device.vendorId === 0x10c4) return `Camera USB ${vid}:${pid}${serial}, CP210x bridge`;
   return `Camera USB ${vid}:${pid}${serial}`;
 }
 
@@ -123,7 +124,37 @@ export class CameraUsbPort implements BytePort {
     this.inEndpoint = inbound.endpointNumber;
     this.outEndpoint = outbound.endpointNumber;
     if (this.device.vendorId === 0x1a86 && this.device.productId !== 0x55d4) await this.initCh340();
+    else if (this.device.vendorId === 0x10c4) await this.initCp210x(data.interfaceNumber);
     else await this.initCdc(data.interfaceNumber);
+  }
+
+  async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void> {
+    const dtr = signals.dataTerminalReady === true;
+    const rts = signals.requestToSend === true;
+    if (this.device.vendorId === 0x1a86 && this.device.productId !== 0x55d4) {
+      // CH340 control lines are active low. DTR is bit 5, RTS is bit 6.
+      const value = (~((dtr ? 0x20 : 0) | (rts ? 0x40 : 0))) & 0xffff;
+      await this.device.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xa4, value, index: 0 });
+      return;
+    }
+    if (this.device.vendorId === 0x10c4) {
+      const value = (dtr ? 0x0001 : 0) | (rts ? 0x0002 : 0) | 0x0300;
+      await this.device.controlTransferOut({
+        requestType: "vendor",
+        recipient: "interface",
+        request: 0x07,
+        value,
+        index: this.claimed[0] ?? 0,
+      });
+      return;
+    }
+    await this.device.controlTransferOut({
+      requestType: "class",
+      recipient: "interface",
+      request: 0x22,
+      value: (dtr ? 1 : 0) | (rts ? 2 : 0),
+      index: this.claimed[0] ?? 0,
+    });
   }
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
@@ -172,6 +203,27 @@ export class CameraUsbPort implements BytePort {
       value: 3,
       index: interfaceNumber,
     });
+  }
+
+  private async initCp210x(interfaceNumber: number): Promise<void> {
+    const vendor = async (request: number, value: number) => {
+      await this.device.controlTransferOut({
+        requestType: "vendor",
+        recipient: "interface",
+        request,
+        value,
+        index: interfaceNumber,
+      });
+    };
+    await vendor(0x00, 0x0001);
+    const baud = new Uint8Array(4);
+    new DataView(baud.buffer).setUint32(0, this.baudRate, true);
+    await this.device.controlTransferOut(
+      { requestType: "vendor", recipient: "interface", request: 0x1e, value: 0, index: interfaceNumber },
+      baud,
+    );
+    await vendor(0x03, 0x0800);
+    await vendor(0x07, 0x0300);
   }
 
   private async initCh340(): Promise<void> {

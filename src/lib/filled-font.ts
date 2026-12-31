@@ -1,9 +1,10 @@
-export type FilledFontId = "sans" | "serif" | "mono";
+export type FilledFontId = "sans" | "serif" | "mono" | "display";
 
 export const FILLED_FONTS: Record<FilledFontId, { label: string; family: string; file: string }> = {
   sans: { label: "Sans", family: "Huenit Sans", file: "/fonts/HuenitSans.ttf" },
   serif: { label: "Serif", family: "Huenit Serif", file: "/fonts/HuenitSerif.ttf" },
   mono: { label: "Mono", family: "Huenit Mono", file: "/fonts/HuenitMono.ttf" },
+  display: { label: "Display", family: "Inter", file: "/fonts/Inter-SemiBold.ttf" },
 };
 
 export async function ensureFilledFonts(): Promise<void> {

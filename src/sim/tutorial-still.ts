@@ -203,18 +203,18 @@ export function renderTutorialStill(canvas: HTMLCanvasElement): void {
   const shoulder = new THREE.Group();
   const elbow = new THREE.Group();
   const arm = attachArm(scene, yaw, shoulder, elbow);
-  applyArmPose(arm.lift, yaw, shoulder, elbow, { x: 18, y: 214, z: 28 });
+  applyArmPose(yaw, shoulder, elbow, arm.wrist, { x: 18, y: 214, z: 28 });
 
   const angle = new URLSearchParams(location.search).get("angle") || "hero";
   if (angle === "side") {
-    camera.position.set(560, 200, 160);
-    camera.lookAt(0, 55, 140);
+    camera.position.set(640, 210, 170);
+    camera.lookAt(0, 90, 130);
   } else if (angle === "high") {
-    camera.position.set(-320, 420, 480);
-    camera.lookAt(10, 50, 140);
+    camera.position.set(-360, 500, 520);
+    camera.lookAt(8, 80, 140);
   } else {
-    camera.position.set(350, 290, 580);
-    camera.lookAt(4, 40, 150);
+    camera.position.set(360, 280, 580);
+    camera.lookAt(6, 80, 145);
   }
 
   renderer.render(scene, camera);

@@ -52,7 +52,8 @@ interface RobotDriverLinkPlugin {
   usbClose(options: { id: string }): Promise<void>;
   usbClaim(options: { id: string; interfaceNumber: number }): Promise<void>;
   usbRelease(options: { id: string; interfaceNumber: number }): Promise<void>;
-  usbControlOut(options: { id: string; request: number; value: number; index: number; data?: string }): Promise<void>;
+  usbControlOut(options: { id: string; requestType?: number; request: number; value: number; index: number; data?: string }): Promise<void>;
+  uiReady(): Promise<void>;
   usbBulkOut(options: { id: string; endpoint: number; data: string }): Promise<void>;
   usbBulkIn(options: { id: string; endpoint: number; length: number; timeoutMs: number }): Promise<{ data: string }>;
   addListener(event: "bleNotify", listener: (event: { id: string; characteristic: string; value: string }) => void): Promise<PluginListenerHandle>;
@@ -63,6 +64,15 @@ const Link = registerPlugin<RobotDriverLinkPlugin>("RobotDriverLink");
 
 export function nativeLinkActive(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+export async function markNativeUiReady(): Promise<void> {
+  if (!nativeLinkActive()) return;
+  try {
+    await Link.uiReady();
+  } catch {
+    // Older shells ignore the splash handoff.
+  }
 }
 
 function bytesOf(value: BufferSource): Uint8Array {
@@ -251,9 +261,13 @@ class NativeUsbDevice implements FtdiUsbDevice {
     await Link.usbRelease({ id: this.id, interfaceNumber });
   }
 
-  async controlTransferOut(setup: { request: number; value: number; index: number }, data?: BufferSource): Promise<{ status: string }> {
+  async controlTransferOut(setup: { requestType?: string; recipient?: string; request: number; value: number; index: number }, data?: BufferSource): Promise<{ status: string }> {
+    const vendor = setup.requestType !== "class";
+    const iface = setup.recipient === "interface";
+    const requestType = (vendor ? 0x40 : 0x20) | (iface ? 0x01 : 0x00);
     await Link.usbControlOut({
       id: this.id,
+      requestType,
       request: setup.request,
       value: setup.value,
       index: setup.index,

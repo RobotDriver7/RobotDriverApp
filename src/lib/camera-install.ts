@@ -79,7 +79,7 @@ async function openCameraPort(preferMock: boolean): Promise<{ port: BytePort; in
     await port.open();
     return { port, info: { label: cameraSerialLabel(device), mock: false } };
   }
-  throw new Error("Camera install needs desktop Chrome or Edge, or Chrome on Android with a supported camera USB chip.");
+  throw new Error("Use the Android app or a PC. This browser cannot open the camera USB connection.");
 }
 
 export async function disconnectCameraInstall(): Promise<void> {

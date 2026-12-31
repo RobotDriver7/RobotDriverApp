@@ -24,6 +24,7 @@ describe("camera bridge installer", () => {
     expect(html).toMatch(/id="show-tutorial"/);
     expect(html).toMatch(/About & credits/);
     expect(html).toMatch(/HUECAM/);
+    expect(html).toMatch(/Use the Android app or a PC/);
     expect(html).toMatch(/watch the frame trace/);
     expect(html).not.toMatch(/<p class="eyebrow">HUENIT<\/p>/);
     expect(bridge).toMatch(/CAMFIND/);
