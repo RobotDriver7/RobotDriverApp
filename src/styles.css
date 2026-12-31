@@ -94,7 +94,7 @@ h2 { font-size: 1.28rem; font-weight: 750; letter-spacing: -0.02em; }
   top: 0;
   z-index: 3;
   padding: var(--space-2) 0 var(--space-2);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 96%, transparent);
   backdrop-filter: blur(18px);
 }
 .status-pill {
@@ -392,6 +392,11 @@ dialog { border-radius: 22px; }
 .style-card span { color: var(--muted); font-size: 0.92rem; font-weight: 550; }
 .credit-list { margin: 8px 0 8px 18px; padding: 0; }
 .credit-list a { color: var(--accent); }
+#bluetooth.connect-pulse { animation: connect-pulse 1.15s ease-out 2; }
+@keyframes connect-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  45% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 42%, transparent); }
+}
 html.tour-lock, body.tour-lock { overflow: hidden; overscroll-behavior: none; touch-action: none; }
 body.tour-lock { position: fixed; width: 100%; }
 .tour { position: fixed; inset: 0; z-index: 20; touch-action: none; overscroll-behavior: none; }

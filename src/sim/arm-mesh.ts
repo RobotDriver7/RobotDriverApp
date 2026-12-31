@@ -1,11 +1,16 @@
 import * as THREE from "three";
 import { ARM_MODEL } from "../lib/kinematics";
+import type { Pose } from "../lib/protocol";
 
 /** Mid/light gray covers with darker joint and foot accents. Shared by the live view and the tutorial still. */
 export const ARM_COVER = 0xc3c7cd;
 export const ARM_JOINT = 0x8d939b;
 export const ARM_ACCENT = 0x5e646c;
 export const ARM_FOOT = 0x4e545c;
+
+/** Link plane height at Z0. The column lifts this plane with the commanded Z. */
+export const ARM_PLANE_Z0 = 88;
+const TOOL_HANG = ARM_PLANE_Z0;
 
 export function matTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -41,99 +46,160 @@ export function matTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+function shadow(mesh: THREE.Mesh): THREE.Mesh {
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Horizontal link cover with a flat top, spanning from this joint to the next. */
+function linkCover(length: number, width: number, height: number, material: THREE.Material): THREE.Mesh {
+  const mesh = shadow(new THREE.Mesh(new THREE.BoxGeometry(width, height, Math.max(16, length - 18)), material));
+  mesh.position.z = length / 2;
+  return mesh;
+}
+
+function jointCover(radius: number, height: number, material: THREE.Material): THREE.Mesh {
+  return shadow(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 32), material));
+}
+
+export interface ArmRig {
+  beam: THREE.Mesh;
+  wrist: THREE.Group;
+  head: THREE.Group;
+  lift: THREE.Group;
+}
+
 export function attachArm(
   scene: THREE.Scene,
   yaw: THREE.Group,
   shoulder: THREE.Group,
   elbow: THREE.Group,
-): { beam: THREE.Mesh; wrist: THREE.Group } {
-  const cover = new THREE.MeshStandardMaterial({ color: ARM_COVER, roughness: 0.52, metalness: 0.06 });
+): ArmRig {
+  const cover = new THREE.MeshStandardMaterial({ color: ARM_COVER, roughness: 0.5, metalness: 0.06 });
   const joint = new THREE.MeshStandardMaterial({ color: ARM_JOINT, roughness: 0.38, metalness: 0.14 });
   const accent = new THREE.MeshStandardMaterial({ color: ARM_ACCENT, roughness: 0.42, metalness: 0.12 });
   const footMat = new THREE.MeshStandardMaterial({ color: ARM_FOOT, roughness: 0.5, metalness: 0.1 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.48, metalness: 0.08 });
   const lens = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.22, metalness: 0.2 });
 
-  const foot = new THREE.Mesh(new THREE.CylinderGeometry(90, 94, 10, 48), footMat);
-  foot.position.y = 5;
-  foot.castShadow = true;
-  foot.receiveShadow = true;
+  const foot = shadow(new THREE.Mesh(new THREE.CylinderGeometry(92, 96, 12, 48), footMat));
+  foot.position.y = 6;
   scene.add(foot);
 
-  const base = new THREE.Mesh(new THREE.SphereGeometry(78, 40, 24), cover);
-  base.scale.set(1.12, 0.38, 1.02);
-  base.position.y = 24;
-  base.castShadow = true;
-  base.receiveShadow = true;
+  const base = shadow(new THREE.Mesh(new THREE.SphereGeometry(80, 40, 24), cover));
+  base.scale.set(1.14, 0.36, 1.04);
+  base.position.y = 26;
   scene.add(base);
 
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(52, 62, 22, 40), cover);
-  collar.position.y = 46;
-  collar.castShadow = true;
-  scene.add(collar);
+  const baseRing = shadow(new THREE.Mesh(new THREE.TorusGeometry(78, 3.4, 10, 48), accent));
+  baseRing.rotation.x = Math.PI / 2;
+  baseRing.position.y = 16;
+  scene.add(baseRing);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(58, 3.2, 10, 40), accent);
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 36;
-  ring.castShadow = true;
-  scene.add(ring);
-
-  const button = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 6, 32), joint);
-  button.position.y = 62;
-  button.castShadow = true;
+  const button = shadow(new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 5, 28), joint));
+  button.rotation.x = Math.PI / 2;
+  button.position.set(0, 28, 78);
   scene.add(button);
 
-  yaw.position.y = 62;
-  scene.add(yaw);
-  const shoulderHousing = new THREE.Mesh(new THREE.SphereGeometry(30, 24, 16), joint);
-  shoulderHousing.castShadow = true;
-  yaw.add(shoulderHousing);
+  const sleeve = shadow(new THREE.Mesh(new THREE.CylinderGeometry(36, 40, 36, 36), cover));
+  sleeve.position.y = 48;
+  scene.add(sleeve);
 
-  shoulder.position.set(0, ARM_MODEL.shoulderHeight - 62, ARM_MODEL.shoulderRadial);
+  const lift = new THREE.Group();
+  scene.add(lift);
+  const column = shadow(new THREE.Mesh(new THREE.CylinderGeometry(28, 30, ARM_PLANE_Z0 - 36, 36), cover));
+  column.position.y = (ARM_PLANE_Z0 + 36) / 2;
+  lift.add(column);
+
+  yaw.position.y = ARM_PLANE_Z0;
+  lift.add(yaw);
+
+  shoulder.position.set(0, 0, 0);
   yaw.add(shoulder);
-  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(17, ARM_MODEL.upper - 22, 8, 14), cover);
-  upper.position.y = ARM_MODEL.upper / 2;
-  upper.castShadow = true;
-  shoulder.add(upper);
+  shoulder.add(jointCover(26, 28, joint));
+  shoulder.add(linkCover(ARM_MODEL.upper, 36, 22, cover));
+  const shoulderCap = shadow(new THREE.Mesh(new THREE.BoxGeometry(36, 8, ARM_MODEL.upper - 28), cover));
+  shoulderCap.position.set(0, 12, ARM_MODEL.upper / 2);
+  shoulder.add(shoulderCap);
 
-  elbow.position.y = ARM_MODEL.upper;
+  elbow.position.z = ARM_MODEL.upper;
   shoulder.add(elbow);
-  const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(20, 22, 16), joint);
-  elbowJoint.castShadow = true;
-  elbow.add(elbowJoint);
-  const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(15, ARM_MODEL.forearm - 20, 8, 14), cover);
-  forearm.position.y = ARM_MODEL.forearm / 2;
-  forearm.castShadow = true;
-  elbow.add(forearm);
+  elbow.add(jointCover(22, 26, joint));
+  elbow.add(linkCover(ARM_MODEL.forearm, 32, 20, cover));
+  const forearmCap = shadow(new THREE.Mesh(new THREE.BoxGeometry(32, 8, ARM_MODEL.forearm - 28), cover));
+  forearmCap.position.set(0, 11, ARM_MODEL.forearm / 2);
+  elbow.add(forearmCap);
 
   const wrist = new THREE.Group();
-  wrist.position.y = ARM_MODEL.forearm;
+  wrist.position.z = ARM_MODEL.forearm;
   elbow.add(wrist);
-  const wristHousing = new THREE.Mesh(new THREE.SphereGeometry(16, 20, 14), joint);
-  wristHousing.castShadow = true;
-  wrist.add(wristHousing);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(30, 24, 36), cover);
-  head.position.y = -10;
-  head.castShadow = true;
+  wrist.add(jointCover(18, 24, joint));
+
+  const head = new THREE.Group();
   wrist.add(head);
-  const camera = new THREE.Mesh(new THREE.BoxGeometry(18, 10, 16), dark);
-  camera.position.set(0, 8, 0);
-  camera.castShadow = true;
-  wrist.add(camera);
-  const cameraLens = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 4, 16), lens);
+  const neck = shadow(new THREE.Mesh(new THREE.CylinderGeometry(13, 15, 18, 24), joint));
+  neck.position.y = -9;
+  head.add(neck);
+  const headShell = shadow(new THREE.Mesh(new THREE.BoxGeometry(34, 28, 38), cover));
+  headShell.position.y = -32;
+  head.add(headShell);
+  const camera = shadow(new THREE.Mesh(new THREE.BoxGeometry(20, 12, 8), dark));
+  camera.position.set(0, -30, 20);
+  head.add(camera);
+  const cameraLens = shadow(new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 4, 16), lens));
   cameraLens.rotation.x = Math.PI / 2;
-  cameraLens.position.set(0, 8, 9);
-  wrist.add(cameraLens);
-  const laser = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 28, 20), dark);
-  laser.position.y = -28;
-  laser.castShadow = true;
-  wrist.add(laser);
+  cameraLens.position.set(0, -30, 25);
+  head.add(cameraLens);
+  const laserLength = TOOL_HANG - 46;
+  const laser = shadow(new THREE.Mesh(new THREE.CylinderGeometry(8, 11, laserLength, 20), dark));
+  laser.position.y = -46 - laserLength / 2;
+  head.add(laser);
 
   const beam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.6, 1.4, ARM_MODEL.toolDrop, 8),
     new THREE.MeshBasicMaterial({ color: 0x7b6cff, transparent: true, opacity: 0 }),
   );
-  beam.position.y = -ARM_MODEL.toolDrop / 2 - 28;
-  wrist.add(beam);
-  return { beam, wrist };
+  beam.position.y = -TOOL_HANG - ARM_MODEL.toolDrop / 2;
+  head.add(beam);
+  return { beam, wrist, head, lift };
+}
+
+/**
+ * Place the tool tip on the commanded pose.
+ * Z lifts the column. The two links stay horizontal and fold in the plane, and the head hangs straight down.
+ */
+export function applyArmPose(
+  lift: THREE.Group,
+  yaw: THREE.Group,
+  shoulder: THREE.Group,
+  elbow: THREE.Group,
+  pose: Pose,
+): number {
+  const L1 = ARM_MODEL.upper;
+  const L2 = ARM_MODEL.forearm;
+  const radial = Math.hypot(pose.x, pose.y);
+  const maxReach = L1 + L2 - 0.5;
+  const minReach = Math.abs(L1 - L2) + 0.5;
+  const reach = Math.min(maxReach, Math.max(minReach, radial || minReach));
+  const cosElbow = (L1 * L1 + L2 * L2 - reach * reach) / (2 * L1 * L2);
+  const elbowInterior = Math.acos(Math.min(1, Math.max(-1, cosElbow)));
+  const cosShoulder = (L1 * L1 + reach * reach - L2 * L2) / (2 * L1 * reach);
+  const shoulderOffset = Math.acos(Math.min(1, Math.max(-1, cosShoulder)));
+  const yawAngle = Math.atan2(pose.x, pose.y);
+
+  lift.position.y = pose.z;
+  yaw.rotation.y = yawAngle;
+  shoulder.rotation.y = -shoulderOffset;
+  elbow.rotation.y = Math.PI - elbowInterior;
+  shoulder.rotation.x = 0;
+  elbow.rotation.x = 0;
+  return yawAngle;
+}
+
+export function toolTipPosition(head: THREE.Group): THREE.Vector3 {
+  head.updateMatrixWorld(true);
+  const tip = new THREE.Vector3(0, -TOOL_HANG, 0);
+  head.localToWorld(tip);
+  return tip;
 }

@@ -104,7 +104,7 @@ import {
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
 import { styleName } from "./lib/style-cards";
-import { resetTutorialState, tourSeen, Tutorial } from "./lib/tutorial";
+import { markTipSeen, resetTutorialState, tourSeen, Tutorial } from "./lib/tutorial";
 import { CameraSerialLink } from "./lib/camera-port";
 import { detectWorkpieceBorder, type Point2 } from "./lib/contour";
 import { fitDesignToCorners } from "./lib/corners";
@@ -4491,7 +4491,11 @@ $("focus-test-link").addEventListener("click", () => showToolsPage("focus"));
 $("snow-focus").addEventListener("click", () => showToolsPage("focus"));
 $("tools-snowflake").addEventListener("click", () => {
   showTab("place", "design");
+  $("design-card").classList.remove("hidden");
+  $("preview-card").classList.add("hidden");
   openDesignEditor("snowflake");
+  syncDesignEditors();
+  refreshDesignPreview();
 });
 for (const button of document.querySelectorAll<HTMLButtonElement>("#focus-var-seg button")) {
   button.addEventListener("click", () => {
@@ -5149,12 +5153,14 @@ async function autoRelocateMat(): Promise<boolean> {
     if (!(await captureForLocate()) || !viewImage) return false;
     let pose = await readCapturePose();
     if (!captureZUsable(cameraModel.captureZ, pose.z)) {
-      const bridge = bridgeEnabled() && !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS;
-      if (!bridge || lastLink === "mock") return false;
+      if (!session.isOpen) return false;
       try {
+        const travelZ = Math.max(pose.z, cameraModel.captureZ, 30);
         await sendLines([
           "G90",
-          `G0 X${cameraModel.captureX.toFixed(2)} Y${cameraModel.captureY.toFixed(2)} Z${cameraModel.captureZ.toFixed(2)} F2400`,
+          `G1 Z${travelZ.toFixed(2)} F1200`,
+          `G1 X${cameraModel.captureX.toFixed(2)} Y${cameraModel.captureY.toFixed(2)} F2400`,
+          `G1 Z${cameraModel.captureZ.toFixed(2)} F1200`,
           "M400",
           CMD_QUERY_POSE,
         ]);
@@ -7019,11 +7025,38 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
   };
 }
 
+function finishTutorialOnHome(): void {
+  markTipSeen("connect");
+  showTab("connect");
+  const settle = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    const card = document.querySelector<HTMLElement>("#tab-connect .card.connect");
+    const bluetooth = document.getElementById("bluetooth");
+    const cardBox = card?.getBoundingClientRect();
+    const bleBox = bluetooth?.getBoundingClientRect();
+    const cardInView = !!cardBox && cardBox.top < window.innerHeight - 80 && cardBox.bottom > 80;
+    const bleInView = !!bleBox && bleBox.top >= 0 && bleBox.bottom <= window.innerHeight - 64;
+    if (card && (!cardInView || !bleInView)) {
+      card.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
+    }
+  };
+  settle();
+  window.setTimeout(settle, 80);
+  window.setTimeout(settle, 720);
+  const bluetooth = document.getElementById("bluetooth");
+  if (bluetooth) {
+    bluetooth.classList.remove("connect-pulse");
+    void bluetooth.offsetWidth;
+    bluetooth.classList.add("connect-pulse");
+    window.setTimeout(() => bluetooth.classList.remove("connect-pulse"), 2400);
+  }
+}
+
 function wireTutorial(): void {
   loadLang();
   applyI18n();
   const copy = tutorialCopy();
-  tutorial = new Tutorial(copy.steps, copy.tips);
+  tutorial = new Tutorial(copy.steps, copy.tips, () => finishTutorialOnHome());
   $("show-tutorial").addEventListener("click", () => tutorial?.startTour());
   $("reset-tutorial").addEventListener("click", () => {
     resetTutorialState();

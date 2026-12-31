@@ -1,11 +1,10 @@
 import * as THREE from "three";
 import { sampleEnvelope } from "../lib/envelope";
-import { inverseKinematics } from "../lib/kinematics";
 import { MAT_HEIGHT_MM, MAT_WIDTH_MM } from "../lib/mat-synth";
 import type { Pose } from "../lib/protocol";
 import { sceneQuality } from "../lib/scene-quality";
 import type { SimulatedPath } from "../lib/toolpath";
-import { attachArm, matTexture } from "./arm-mesh";
+import { applyArmPose, attachArm, matTexture } from "./arm-mesh";
 
 export { sceneQuality } from "../lib/scene-quality";
 
@@ -23,6 +22,8 @@ export class ArmScene {
   private readonly yaw = new THREE.Group();
   private readonly shoulder = new THREE.Group();
   private readonly elbow = new THREE.Group();
+  private readonly head = new THREE.Group();
+  private readonly lift = new THREE.Group();
   private readonly beam: THREE.Mesh;
   private readonly pathGroup = new THREE.Group();
   private readonly burnGroup = new THREE.Group();
@@ -91,7 +92,10 @@ export class ArmScene {
     contact.position.y = 0.02;
     this.scene.add(contact);
 
-    this.beam = attachArm(this.scene, this.yaw, this.shoulder, this.elbow).beam;
+    const arm = attachArm(this.scene, this.yaw, this.shoulder, this.elbow);
+    this.beam = arm.beam;
+    this.head = arm.head;
+    this.lift = arm.lift;
 
     this.scene.add(this.matGroup);
     this.setMatPose(-80, 160, 0);
@@ -241,11 +245,7 @@ export class ArmScene {
   }
 
   setPose(pose: Pose, laserOn: boolean, power: number): void {
-    const joints = inverseKinematics(pose);
-    this.restYaw = joints.yaw;
-    this.yaw.rotation.y = joints.yaw;
-    this.shoulder.rotation.x = joints.shoulder - Math.PI / 2;
-    this.elbow.rotation.x = joints.elbow;
+    this.restYaw = applyArmPose(this.lift, this.yaw, this.shoulder, this.elbow, pose);
     const material = this.beam.material as THREE.MeshBasicMaterial;
     material.opacity = laserOn ? 0.25 + power * 0.7 : 0;
     this.beam.visible = laserOn;

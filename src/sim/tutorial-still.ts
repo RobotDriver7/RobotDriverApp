@@ -1,8 +1,6 @@
 import * as THREE from "three";
-import { ARM_MODEL } from "../lib/kinematics";
 import { MAT_HEIGHT_MM, MAT_WIDTH_MM } from "../lib/mat-synth";
-import type { Pose } from "../lib/protocol";
-import { attachArm, matTexture } from "./arm-mesh";
+import { applyArmPose, attachArm, matTexture } from "./arm-mesh";
 
 function woodTexture(base: string, grain: string): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -86,19 +84,19 @@ export function renderTutorialStill(canvas: HTMLCanvasElement): void {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.22;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xf4f0e8);
-  scene.fog = new THREE.Fog(0xf4f0e8, 1400, 2600);
+  scene.background = new THREE.Color(0xfbf8f3);
+  scene.fog = new THREE.Fog(0xfbf8f3, 1600, 2800);
 
   const camera = new THREE.PerspectiveCamera(36, width / height, 1, 4000);
   camera.position.set(360, 268, 590);
   camera.lookAt(4, 70, 150);
 
-  scene.add(new THREE.HemisphereLight(0xfffaf2, 0xcbb79a, 0.95));
-  const key = new THREE.DirectionalLight(0xfff6ea, 1.35);
+  scene.add(new THREE.HemisphereLight(0xfffdf8, 0xe4d3bc, 1.35));
+  const key = new THREE.DirectionalLight(0xfff8ee, 1.85);
   key.position.set(220, 420, 260);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -111,10 +109,10 @@ export function renderTutorialStill(canvas: HTMLCanvasElement): void {
   key.shadow.bias = -0.0004;
   key.shadow.radius = 4;
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0xe7f0ff, 0.45);
+  const fill = new THREE.DirectionalLight(0xf2f6ff, 0.7);
   fill.position.set(-260, 180, 120);
   scene.add(fill);
-  const windowLight = new THREE.DirectionalLight(0xfff1d2, 0.35);
+  const windowLight = new THREE.DirectionalLight(0xfff6e4, 0.55);
   windowLight.position.set(-80, 260, -220);
   scene.add(windowLight);
 
@@ -205,42 +203,19 @@ export function renderTutorialStill(canvas: HTMLCanvasElement): void {
   const shoulder = new THREE.Group();
   const elbow = new THREE.Group();
   const arm = attachArm(scene, yaw, shoulder, elbow);
-  poseArmOver(yaw, shoulder, elbow, arm.wrist, { x: 18, y: 214, z: 34 });
+  applyArmPose(arm.lift, yaw, shoulder, elbow, { x: 18, y: 214, z: 28 });
+
+  const angle = new URLSearchParams(location.search).get("angle") || "hero";
+  if (angle === "side") {
+    camera.position.set(560, 200, 160);
+    camera.lookAt(0, 55, 140);
+  } else if (angle === "high") {
+    camera.position.set(-320, 420, 480);
+    camera.lookAt(10, 50, 140);
+  } else {
+    camera.position.set(350, 290, 580);
+    camera.lookAt(4, 40, 150);
+  }
 
   renderer.render(scene, camera);
-}
-
-function poseArmOver(
-  yaw: THREE.Group,
-  shoulder: THREE.Group,
-  elbow: THREE.Group,
-  wrist: THREE.Group,
-  pose: Pose,
-): void {
-  yaw.rotation.y = Math.atan2(pose.x, pose.y);
-  let best = { err: Infinity, shoulder: 1.4, elbow: 2 };
-  const consider = (shoulderAngle: number, elbowAngle: number) => {
-    shoulder.rotation.x = shoulderAngle;
-    elbow.rotation.x = elbowAngle;
-    yaw.updateMatrixWorld(true);
-    const tip = new THREE.Vector3(0, -ARM_MODEL.toolDrop, 0);
-    wrist.localToWorld(tip);
-    const wristPos = new THREE.Vector3();
-    wrist.getWorldPosition(wristPos);
-    const elbowPos = new THREE.Vector3();
-    elbow.getWorldPosition(elbowPos);
-    if (wristPos.y < 52 || elbowPos.y < 88 || tip.y < 14) return;
-    const err = Math.hypot(tip.x - pose.x, tip.y - pose.z, tip.z - pose.y) + Math.max(0, 70 - elbowPos.y) * 0.15;
-    if (err < best.err) best = { err, shoulder: shoulderAngle, elbow: elbowAngle };
-  };
-  for (let shoulderAngle = -0.4; shoulderAngle <= 1.8; shoulderAngle += 0.02) {
-    for (let elbowAngle = -2.6; elbowAngle <= 2.6; elbowAngle += 0.02) consider(shoulderAngle, elbowAngle);
-  }
-  const shoulder0 = best.shoulder;
-  const elbow0 = best.elbow;
-  for (let shoulderAngle = shoulder0 - 0.03; shoulderAngle <= shoulder0 + 0.03; shoulderAngle += 0.004) {
-    for (let elbowAngle = elbow0 - 0.03; elbowAngle <= elbow0 + 0.03; elbowAngle += 0.004) consider(shoulderAngle, elbowAngle);
-  }
-  shoulder.rotation.x = best.shoulder;
-  elbow.rotation.x = best.elbow;
 }

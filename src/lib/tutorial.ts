@@ -101,6 +101,7 @@ export class Tutorial {
   constructor(
     private steps: TourStep[],
     private tips: Record<string, TipSpec>,
+    private onFinish?: () => void,
   ) {
     $("tour-next").addEventListener("click", () => this.next());
     $("tour-back").addEventListener("click", () => this.back());
@@ -574,6 +575,7 @@ export class Tutorial {
     $("tour").classList.add("hidden");
     document.body.classList.remove("tour-open");
     this.unlockBackground();
+    this.onFinish?.();
     this.lastFocus?.focus();
   }
 
