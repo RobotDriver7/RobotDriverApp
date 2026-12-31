@@ -141,9 +141,9 @@ describe("serialized absolute motion", () => {
     await Promise.all([tap("Y-"), tap("Y-"), tap("Y-")]);
     const moves = server.written.filter((line) => /^G1\b/.test(line));
     expect(moves.map((line) => line.replace(/ F\d+$/, ""))).toEqual([
-      "G1 X0 Y170 Z30",
-      "G1 X0 Y160 Z30",
-      "G1 X0 Y150 Z30",
+      "G1 Y170",
+      "G1 Y160",
+      "G1 Y150",
     ]);
     expect(server.written.filter((line) => line === "G90")).toHaveLength(3);
     assertAbsoluteMotion(server.written);

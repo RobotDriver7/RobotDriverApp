@@ -122,15 +122,23 @@ function axisWord(axis: "X" | "Y" | "Z", value: number): string {
 
 /**
  * Absolute G1 to the pose this jog step should reach.
- * The target is computed from the tracked pose at send time, so a later G90
- * cannot turn a relative step into a move toward the origin.
+ * A single-axis jog names only that axis, so a Z move cannot rewrite X or Y
+ * from a stale estimate. The target is computed from the tracked pose at send
+ * time, so a later G90 cannot turn a relative step into a move toward the origin.
  */
 export function jogMoveCommand(pose: Pose, vector: JogVector, distanceMm: number, feed: number): string {
   const length = jogVectorLength(vector);
   if (!(length > 0) || !(distanceMm > 0)) throw new Error("Jog move needs a direction and a distance.");
   const next = nextJogPose(pose, vector, distanceMm);
-  return `G1 ${axisWord("X", next.x)} ${axisWord("Y", next.y)} ${axisWord("Z", next.z)} F${Math.max(1, Math.round(feed))}`;
+  const words: string[] = [];
+  if (vector.dx !== 0) words.push(axisWord("X", next.x));
+  if (vector.dy !== 0) words.push(axisWord("Y", next.y));
+  if (vector.dz !== 0) words.push(axisWord("Z", next.z));
+  return `G1 ${words.join(" ")} F${Math.max(1, Math.round(feed))}`;
 }
+
+export const POSE_UNCERTAIN_MESSAGE =
+  "Position is not confirmed after Home or reconnect. Jogs stay blocked until the arm reports XYZ, or you confirm the shown position matches the arm.";
 
 export function jogTapCommands(
   vector: JogVector,

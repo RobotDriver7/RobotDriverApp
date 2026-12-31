@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { homeCommands } from "../src/lib/protocol";
+import { GcodeSession } from "../src/lib/session";
+import { MockArmPort } from "../src/lib/mock-arm";
 import {
   BURN_MOTION_COMMANDS,
   SMOOTH_JOG_MOTION_COMMANDS,
@@ -29,7 +32,8 @@ describe("jog command generation", () => {
     expect(isDiagonal(vector)).toBe(true);
     const lines = jogTapCommands(vector, 1, "smooth", home);
     expect(lines[0]).toBe("G90");
-    expect(lines[1]).toMatch(/^G1 X0\.707 Y180\.707 Z0 F\d+$/);
+    expect(lines[1]).toMatch(/^G1 X0\.707 Y180\.707 F\d+$/);
+    expect(lines[1]).not.toMatch(/\bZ/);
     expect(lines[1]).not.toMatch(/G0/);
     expect(lines).toContain("M400");
     expect(jogTapCommands(vector, 1, "smooth", home, false)).not.toContain("M400");
@@ -108,6 +112,55 @@ describe("jog command generation", () => {
   });
 
   it("does not treat a straight move as a diagonal", () => {
-    expect(jogMoveCommand(home, parseJogSpec("X-"), 2, 90)).toBe("G1 X-2 Y180 Z0 F90");
+    expect(jogMoveCommand(home, parseJogSpec("X-"), 2, 90)).toBe("G1 X-2 F90");
+  });
+
+  it("sends a Z jog after Home as only a higher Z, with X and Y unchanged", () => {
+    const afterHome = { x: 0, y: 180, z: 30 };
+    const line = jogMoveCommand(afterHome, parseJogSpec("Z+"), 10, 90);
+    expect(line).toBe("G1 Z40 F90");
+    expect(line).not.toMatch(/\b[XY]/);
+    expect(jogTapCommands(parseJogSpec("Z+"), 10, "smooth", afterHome)[1]).toMatch(/^G1 Z40 F\d+$/);
+    expect(jogMoveCommand(afterHome, parseJogSpec("Z-"), 10, 90)).toBe("G1 Z20 F90");
+  });
+
+  it("after Home and M114, a 10 mm Z+ jog raises only Z", async () => {
+    const port = new MockArmPort("stock", true);
+    const session = new GcodeSession();
+    await session.attach(port);
+    let pose = { x: 0, y: 180, z: 0 };
+    for (const line of ["G21", "G90", "M115", "M1008 A3"]) {
+      const result = await session.command(line, 1000);
+      if (result.pose) pose = result.pose;
+    }
+    for (const line of homeCommands(pose, true)) await session.command(line, 2000);
+    const synced = await session.command("M114", 1000);
+    expect(synced.pose).toBeTruthy();
+    pose = synced.pose!;
+    const move = jogMoveCommand(pose, parseJogSpec("Z+"), 10, 90);
+    expect(move).toMatch(/^G1 Z-?\d+(\.\d+)? F90$/);
+    expect(move).not.toMatch(/\b[XY]/);
+    expect(Number(move.match(/Z(-?\d+(?:\.\d+)?)/)?.[1])).toBeGreaterThan(pose.z);
+    await session.command("G90", 1000);
+    await session.command(move, 1000);
+    const after = await session.command("M114", 1000);
+    expect(after.pose?.x).toBeCloseTo(pose.x, 2);
+    expect(after.pose?.y).toBeCloseTo(pose.y, 2);
+    expect(after.pose!.z).toBeGreaterThan(pose.z);
+    expect(port.log.some((line) => line === move)).toBe(true);
+    await session.detach();
+  });
+
+  it("does not treat a joint-angle reply as a confirmed XYZ pose", async () => {
+    const port = new MockArmPort("stock", true);
+    const poses: string[] = [];
+    const session = new GcodeSession({ onPose: (pose) => poses.push(`${pose.x},${pose.y},${pose.z}`) });
+    await session.attach(port);
+    await session.command("M1008 A2", 1000);
+    expect(poses).toEqual([]);
+    const pose = await session.command("M114", 1000);
+    expect(pose.pose).toBeTruthy();
+    expect(poses.length).toBe(1);
+    await session.detach();
   });
 });

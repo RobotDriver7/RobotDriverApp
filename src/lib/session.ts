@@ -39,6 +39,7 @@ export class CommandError extends Error {
 interface Pending {
   lines: string[];
   pose: Pose | null;
+  poseQuery: boolean;
   resolve: (result: CommandResult) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -239,6 +240,7 @@ export class GcodeSession {
       const pending: Pending = {
         lines: [],
         pose: null,
+        poseQuery: /^(M114|M1008\s+A3)\b/i.test(command),
         resolve,
         reject,
         timeoutMs,
@@ -329,9 +331,10 @@ export class GcodeSession {
     this.onLog({ kind: "rx", text });
     for (const listener of this.lineListeners) listener(text);
     const pose = parsePose(text);
-    if (pose) {
+    // Joint-angle replies can also contain X/Y/Z labels. Only a pose query updates the tracked pose.
+    if (pose && this.pending?.poseQuery) {
       this.poseHint = pose;
-      if (this.pending) this.pending.pose = pose;
+      this.pending.pose = pose;
       this.onPose(pose);
     }
 
