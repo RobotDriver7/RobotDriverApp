@@ -267,6 +267,9 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
+import { installNativeLink, nativeLinkActive } from "./lib/native-link";
+
+installNativeLink();
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -7072,7 +7075,7 @@ wireBrand();
 wireTutorial();
 
 wireJobGuard();
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !nativeLinkActive()) {
   void navigator.serviceWorker.register("/sw.js").then((registration) => {
     registration.addEventListener("updatefound", () => {
       const worker = registration.installing;

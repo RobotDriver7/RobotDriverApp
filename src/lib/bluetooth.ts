@@ -145,6 +145,7 @@ export async function bluetoothAdapterAvailable(): Promise<boolean | null> {
 
 /** Chrome requires a tap, click, or key press before the Bluetooth chooser can open. */
 export function bluetoothChooserNeedsGesture(): boolean {
+  if ((navigator as Navigator & { robotDriverNative?: boolean }).robotDriverNative) return false;
   const activation = (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation;
   return !!activation && activation.isActive === false;
 }

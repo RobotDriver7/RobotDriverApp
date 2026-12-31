@@ -1,0 +1,713 @@
+package bot.grok.robotdriver;
+
+import android.Manifest;
+import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
+import android.hardware.usb.UsbManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+@CapacitorPlugin(name = "RobotDriverLink")
+public class RobotDriverLinkPlugin extends Plugin {
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final String PREFS = "robotdriver-link";
+    private static final int REQ_BLE = 7101;
+    private static final String ACTION_USB = "bot.grok.robotdriver.USB_PERMISSION";
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Map<String, BluetoothDevice> seenBle = new LinkedHashMap<>();
+    private BluetoothGatt gatt;
+    private String connectedId;
+    private PluginCall pendingBlePermission;
+    private PluginCall connectCall;
+    private CountDownLatch writeLatch;
+    private volatile int writeStatus = BluetoothGatt.GATT_FAILURE;
+    private CountDownLatch subscribeLatch;
+    private volatile int subscribeStatus = BluetoothGatt.GATT_FAILURE;
+    private UsbDeviceConnection usbConnection;
+    private UsbInterface usbInterface;
+    private String usbOpenId;
+    private PluginCall pendingUsb;
+    private BroadcastReceiver usbReceiver;
+
+    @PluginMethod
+    public void bleAvailable(PluginCall call) {
+        BluetoothAdapter adapter = adapter();
+        JSObject result = new JSObject();
+        result.put("available", adapter != null && adapter.isEnabled());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void blePick(PluginCall call) {
+        if (!ensureBlePermissions(call)) return;
+        startScan(call);
+    }
+
+    @PluginMethod
+    public void bleRemembered(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        JSArray devices = new JSArray();
+        String id = prefs.getString("ble-id", "");
+        if (!id.isEmpty()) {
+            JSObject row = new JSObject();
+            row.put("id", id);
+            row.put("name", prefs.getString("ble-name", "HUENIT"));
+            devices.put(row);
+        }
+        JSObject result = new JSObject();
+        result.put("devices", devices);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void bleConnect(PluginCall call) {
+        if (!ensureBlePermissions(call)) return;
+        String id = call.getString("id", "");
+        BluetoothAdapter adapter = adapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            call.reject("Bluetooth is off.");
+            return;
+        }
+        BluetoothDevice device = seenBle.get(id);
+        if (device == null) {
+            try {
+                device = adapter.getRemoteDevice(id);
+            } catch (IllegalArgumentException error) {
+                call.reject("That Bluetooth arm is no longer available.");
+                return;
+            }
+        }
+        closeGatt();
+        connectCall = call;
+        BluetoothDevice target = device;
+        main.post(() -> {
+            gatt = target.connectGatt(getContext(), false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+            main.postDelayed(() -> {
+                if (connectCall == call) {
+                    connectCall = null;
+                    call.reject("Bluetooth connect timed out.");
+                    closeGatt();
+                }
+            }, 12000);
+        });
+    }
+
+    @PluginMethod
+    public void bleDisconnect(PluginCall call) {
+        closeGatt();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void bleServices(PluginCall call) {
+        if (gatt == null) {
+            call.reject("Bluetooth is not connected.");
+            return;
+        }
+        JSArray services = new JSArray();
+        for (BluetoothGattService service : gatt.getServices()) {
+            JSObject row = new JSObject();
+            row.put("uuid", service.getUuid().toString());
+            JSArray characteristics = new JSArray();
+            for (BluetoothGattCharacteristic characteristic : service.getCharacteristics()) {
+                int props = characteristic.getProperties();
+                JSObject item = new JSObject();
+                item.put("uuid", characteristic.getUuid().toString());
+                item.put("read", (props & BluetoothGattCharacteristic.PROPERTY_READ) != 0);
+                item.put("write", (props & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0);
+                item.put("writeWithoutResponse", (props & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0);
+                item.put("notify", (props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0);
+                item.put("indicate", (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0);
+                characteristics.put(item);
+            }
+            row.put("characteristics", characteristics);
+            services.put(row);
+        }
+        JSObject result = new JSObject();
+        result.put("services", services);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void bleWrite(PluginCall call) {
+        if (gatt == null) {
+            call.reject("Bluetooth is not connected.");
+            return;
+        }
+        String encoded = call.getString("value", "");
+        boolean withResponse = Boolean.TRUE.equals(call.getBoolean("withResponse", true));
+        byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
+        BluetoothGattCharacteristic characteristic = findCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+        if (characteristic == null) {
+            call.reject("The arm write characteristic is missing.");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                writeLatch = new CountDownLatch(1);
+                writeStatus = BluetoothGatt.GATT_FAILURE;
+                int type = withResponse
+                    ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
+                boolean started;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    started = gatt.writeCharacteristic(characteristic, bytes, type) == BluetoothGatt.GATT_SUCCESS;
+                } else {
+                    characteristic.setWriteType(type);
+                    characteristic.setValue(bytes);
+                    started = gatt.writeCharacteristic(characteristic);
+                }
+                if (!started) {
+                    call.reject("Bluetooth write did not start.");
+                    return;
+                }
+                if (!writeLatch.await(2500, TimeUnit.MILLISECONDS) || writeStatus != BluetoothGatt.GATT_SUCCESS) {
+                    call.reject("Bluetooth write failed.");
+                    return;
+                }
+                call.resolve();
+            } catch (Exception error) {
+                call.reject(error.getMessage() == null ? "Bluetooth write failed." : error.getMessage());
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void bleSubscribe(PluginCall call) {
+        if (gatt == null) {
+            call.reject("Bluetooth is not connected.");
+            return;
+        }
+        String uuid = call.getString("characteristic", "6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+        BluetoothGattCharacteristic characteristic = findCharacteristic(uuid);
+        if (characteristic == null) {
+            call.reject("The arm notify characteristic is missing.");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                if (!gatt.setCharacteristicNotification(characteristic, true)) {
+                    call.reject("Could not subscribe to arm replies.");
+                    return;
+                }
+                BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
+                if (descriptor == null) {
+                    call.reject("The arm notify descriptor is missing.");
+                    return;
+                }
+                subscribeLatch = new CountDownLatch(1);
+                subscribeStatus = BluetoothGatt.GATT_FAILURE;
+                boolean started;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    started = gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS;
+                } else {
+                    descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    started = gatt.writeDescriptor(descriptor);
+                }
+                if (!started || !subscribeLatch.await(2500, TimeUnit.MILLISECONDS) || subscribeStatus != BluetoothGatt.GATT_SUCCESS) {
+                    call.reject("Could not subscribe to arm replies.");
+                    return;
+                }
+                call.resolve();
+            } catch (Exception error) {
+                call.reject(error.getMessage() == null ? "Could not subscribe to arm replies." : error.getMessage());
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void usbList(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("devices", usbRows(null, null, true));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void usbRequest(PluginCall call) {
+        UsbManager manager = usbManager();
+        Integer vendor = call.getInt("vendorId");
+        Integer product = call.getInt("productId");
+        boolean acceptAll = Boolean.TRUE.equals(call.getBoolean("acceptAll", false));
+        UsbDevice match = null;
+        for (UsbDevice device : manager.getDeviceList().values()) {
+            if (!acceptAll && vendor != null && device.getVendorId() != vendor) continue;
+            if (!acceptAll && product != null && device.getProductId() != product) continue;
+            match = device;
+            break;
+        }
+        if (match == null) {
+            call.reject("No USB arm found. Plug in the arm with a USB-C cable.");
+            return;
+        }
+        if (manager.hasPermission(match)) {
+            call.resolve(usbRow(match));
+            return;
+        }
+        pendingUsb = call;
+        ensureUsbReceiver();
+        int flags = Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
+        android.app.PendingIntent permission = android.app.PendingIntent.getBroadcast(getContext(), 0, new Intent(ACTION_USB), flags);
+        manager.requestPermission(match, permission);
+    }
+
+    @PluginMethod
+    public void usbOpen(PluginCall call) {
+        String id = call.getString("id", "");
+        UsbDevice device = findUsb(id);
+        if (device == null) {
+            call.reject("That USB device is gone.");
+            return;
+        }
+        UsbManager manager = usbManager();
+        if (!manager.hasPermission(device)) {
+            call.reject("USB permission was not granted.");
+            return;
+        }
+        closeUsb();
+        UsbDeviceConnection connection = manager.openDevice(device);
+        if (connection == null) {
+            call.reject("Could not open the USB arm.");
+            return;
+        }
+        usbConnection = connection;
+        usbOpenId = id;
+        JSArray interfaces = new JSArray();
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            UsbInterface iface = device.getInterface(i);
+            JSObject row = new JSObject();
+            row.put("interfaceNumber", iface.getId());
+            JSArray endpoints = new JSArray();
+            for (int e = 0; e < iface.getEndpointCount(); e++) {
+                UsbEndpoint endpoint = iface.getEndpoint(e);
+                JSObject item = new JSObject();
+                item.put("endpointNumber", endpoint.getEndpointNumber());
+                item.put("direction", endpoint.getDirection() == UsbConstants.USB_DIR_IN ? "in" : "out");
+                item.put("type", endpoint.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK ? "bulk" : "other");
+                endpoints.put(item);
+            }
+            row.put("endpoints", endpoints);
+            interfaces.put(row);
+        }
+        JSObject result = new JSObject();
+        result.put("interfaces", interfaces);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void usbClose(PluginCall call) {
+        closeUsb();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void usbClaim(PluginCall call) {
+        if (usbConnection == null) {
+            call.reject("USB is not open.");
+            return;
+        }
+        UsbDevice device = findUsb(usbOpenId);
+        int number = call.getInt("interfaceNumber", 0);
+        if (device == null) {
+            call.reject("That USB device is gone.");
+            return;
+        }
+        UsbInterface iface = null;
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            if (device.getInterface(i).getId() == number) iface = device.getInterface(i);
+        }
+        if (iface == null || !usbConnection.claimInterface(iface, true)) {
+            call.reject("Could not claim the USB arm.");
+            return;
+        }
+        usbInterface = iface;
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void usbRelease(PluginCall call) {
+        if (usbConnection != null && usbInterface != null) usbConnection.releaseInterface(usbInterface);
+        usbInterface = null;
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void usbControlOut(PluginCall call) {
+        if (usbConnection == null) {
+            call.reject("USB is not open.");
+            return;
+        }
+        int request = call.getInt("request", 0);
+        int value = call.getInt("value", 0);
+        int index = call.getInt("index", 0);
+        String encoded = call.getString("data");
+        byte[] bytes = encoded == null ? new byte[0] : Base64.decode(encoded, Base64.DEFAULT);
+        int wrote = usbConnection.controlTransfer(0x40, request, value, index, bytes, bytes.length, 1000);
+        if (wrote < 0) {
+            call.reject("The USB arm rejected a setup command.");
+            return;
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void usbBulkOut(PluginCall call) {
+        UsbEndpoint endpoint = endpoint(call.getInt("endpoint", 0), false);
+        if (endpoint == null || usbConnection == null) {
+            call.reject("USB write endpoint is missing.");
+            return;
+        }
+        byte[] bytes = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+        int wrote = usbConnection.bulkTransfer(endpoint, bytes, bytes.length, 1000);
+        if (wrote < 0) {
+            call.reject("USB write to the arm failed.");
+            return;
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void usbBulkIn(PluginCall call) {
+        UsbEndpoint endpoint = endpoint(call.getInt("endpoint", 0), true);
+        if (endpoint == null || usbConnection == null) {
+            call.reject("USB read endpoint is missing.");
+            return;
+        }
+        int length = call.getInt("length", 64);
+        int timeout = call.getInt("timeoutMs", 40);
+        byte[] buffer = new byte[length];
+        int read = usbConnection.bulkTransfer(endpoint, buffer, buffer.length, timeout);
+        JSObject result = new JSObject();
+        if (read <= 0) {
+            result.put("data", "");
+        } else {
+            result.put("data", Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP));
+        }
+        call.resolve(result);
+    }
+
+    @Override
+    protected void handleRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.handleRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_BLE || pendingBlePermission == null) return;
+        PluginCall call = pendingBlePermission;
+        pendingBlePermission = null;
+        if (!blePermissionsGranted()) {
+            call.reject("Bluetooth permission is needed.");
+            return;
+        }
+        if ("blePick".equals(call.getMethodName())) startScan(call);
+        else if ("bleConnect".equals(call.getMethodName())) bleConnect(call);
+        else call.resolve();
+    }
+
+    private boolean ensureBlePermissions(PluginCall call) {
+        if (blePermissionsGranted()) return true;
+        pendingBlePermission = call;
+        ActivityCompat.requestPermissions(getActivity(), blePermissionList(), REQ_BLE);
+        return false;
+    }
+
+    private boolean blePermissionsGranted() {
+        for (String permission : blePermissionList()) {
+            if (ContextCompat.checkSelfPermission(getContext(), permission) != PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
+    }
+
+    private String[] blePermissionList() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return new String[] { Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT };
+        }
+        return new String[] { Manifest.permission.ACCESS_FINE_LOCATION };
+    }
+
+    private void startScan(PluginCall call) {
+        BluetoothAdapter adapter = adapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            call.reject("Bluetooth is off.");
+            return;
+        }
+        BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        if (scanner == null) {
+            call.reject("Bluetooth scan is not available.");
+            return;
+        }
+        boolean acceptAll = Boolean.TRUE.equals(call.getBoolean("acceptAll", false));
+        seenBle.clear();
+        ScanCallback callback = new ScanCallback() {
+            @Override
+            public void onScanResult(int callbackType, ScanResult result) {
+                BluetoothDevice device = result.getDevice();
+                String name = device.getName();
+                if (name == null && result.getScanRecord() != null) name = result.getScanRecord().getDeviceName();
+                if (name == null) name = "";
+                boolean huenit = name.regionMatches(true, 0, "HUENIT", 0, 6);
+                if (!acceptAll && !huenit) return;
+                seenBle.put(device.getAddress(), device);
+            }
+        };
+        scanner.startScan(callback);
+        main.postDelayed(() -> {
+            scanner.stopScan(callback);
+            List<BluetoothDevice> devices = new ArrayList<>(seenBle.values());
+            if (devices.isEmpty()) {
+                call.reject("No HUENIT arm found. Hold the arm button until it blinks blue, then try again.");
+                return;
+            }
+            String[] labels = new String[devices.size()];
+            for (int i = 0; i < devices.size(); i++) {
+                String name = devices.get(i).getName();
+                labels[i] = (name == null || name.isEmpty() ? "Bluetooth device" : name) + "  " + devices.get(i).getAddress();
+            }
+            new AlertDialog.Builder(getActivity())
+                .setTitle("Choose the arm")
+                .setItems(labels, (dialog, which) -> {
+                    BluetoothDevice device = devices.get(which);
+                    String name = device.getName();
+                    JSObject result = new JSObject();
+                    result.put("id", device.getAddress());
+                    result.put("name", name == null || name.isEmpty() ? "HUENIT" : name);
+                    call.resolve(result);
+                })
+                .setNegativeButton("Cancel", (dialog, which) -> call.reject("No arm picked."))
+                .setOnCancelListener(dialog -> call.reject("No arm picked."))
+                .show();
+        }, 5000);
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @Override
+        public void onConnectionStateChange(BluetoothGatt callbackGatt, int status, int newState) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                callbackGatt.requestMtu(247);
+                callbackGatt.discoverServices();
+                return;
+            }
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                String id = connectedId;
+                connectedId = null;
+                if (connectCall != null) {
+                    PluginCall call = connectCall;
+                    connectCall = null;
+                    call.reject("Bluetooth disconnected.");
+                }
+                if (id != null) {
+                    JSObject event = new JSObject();
+                    event.put("id", id);
+                    notifyListeners("bleDisconnected", event);
+                }
+            }
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt callbackGatt, int mtu, int status) {
+            // Discovery already started. A larger MTU is optional.
+        }
+
+        @Override
+        public void onServicesDiscovered(BluetoothGatt callbackGatt, int status) {
+            PluginCall call = connectCall;
+            connectCall = null;
+            if (call == null) return;
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                call.reject("Could not read the arm Bluetooth services.");
+                return;
+            }
+            connectedId = callbackGatt.getDevice().getAddress();
+            String name = callbackGatt.getDevice().getName();
+            getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString("ble-id", connectedId)
+                .putString("ble-name", name == null ? "HUENIT" : name)
+                .apply();
+            call.resolve();
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic, int status) {
+            writeStatus = status;
+            if (writeLatch != null) writeLatch.countDown();
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt callbackGatt, BluetoothGattDescriptor descriptor, int status) {
+            subscribeStatus = status;
+            if (subscribeLatch != null) subscribeLatch.countDown();
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+            emitNotify(callbackGatt, characteristic, value);
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public void onCharacteristicChanged(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic) {
+            emitNotify(callbackGatt, characteristic, characteristic.getValue());
+        }
+    };
+
+    private void emitNotify(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+        if (value == null) return;
+        JSObject event = new JSObject();
+        event.put("id", callbackGatt.getDevice().getAddress());
+        event.put("characteristic", characteristic.getUuid().toString());
+        event.put("value", Base64.encodeToString(value, Base64.NO_WRAP));
+        notifyListeners("bleNotify", event);
+    }
+
+    private BluetoothGattCharacteristic findCharacteristic(String uuid) {
+        if (gatt == null) return null;
+        UUID wanted = UUID.fromString(uuid);
+        for (BluetoothGattService service : gatt.getServices()) {
+            BluetoothGattCharacteristic characteristic = service.getCharacteristic(wanted);
+            if (characteristic != null) return characteristic;
+        }
+        return null;
+    }
+
+    private void closeGatt() {
+        if (gatt != null) {
+            gatt.disconnect();
+            gatt.close();
+            gatt = null;
+        }
+        connectedId = null;
+    }
+
+    private BluetoothAdapter adapter() {
+        BluetoothManager manager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
+        return manager == null ? null : manager.getAdapter();
+    }
+
+    private UsbManager usbManager() {
+        return (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
+    }
+
+    private UsbDevice findUsb(String id) {
+        if (id == null) return null;
+        for (UsbDevice device : usbManager().getDeviceList().values()) {
+            if (id.equals(device.getDeviceName())) return device;
+        }
+        return null;
+    }
+
+    private JSArray usbRows(Integer vendor, Integer product, boolean permittedOnly) {
+        JSArray rows = new JSArray();
+        UsbManager manager = usbManager();
+        for (UsbDevice device : manager.getDeviceList().values()) {
+            if (vendor != null && device.getVendorId() != vendor) continue;
+            if (product != null && device.getProductId() != product) continue;
+            if (permittedOnly && !manager.hasPermission(device)) continue;
+            rows.put(usbRow(device));
+        }
+        return rows;
+    }
+
+    private JSObject usbRow(UsbDevice device) {
+        JSObject row = new JSObject();
+        row.put("id", device.getDeviceName());
+        row.put("vendorId", device.getVendorId());
+        row.put("productId", device.getProductId());
+        String serial = "";
+        try {
+            serial = device.getSerialNumber();
+        } catch (SecurityException ignored) {
+            serial = "";
+        }
+        row.put("serialNumber", serial == null ? "" : serial);
+        return row;
+    }
+
+    private UsbEndpoint endpoint(int number, boolean inbound) {
+        if (usbInterface == null) return null;
+        int direction = inbound ? UsbConstants.USB_DIR_IN : UsbConstants.USB_DIR_OUT;
+        for (int i = 0; i < usbInterface.getEndpointCount(); i++) {
+            UsbEndpoint endpoint = usbInterface.getEndpoint(i);
+            if (endpoint.getEndpointNumber() == number && endpoint.getDirection() == direction) return endpoint;
+        }
+        return null;
+    }
+
+    private void closeUsb() {
+        if (usbConnection != null && usbInterface != null) {
+            try {
+                usbConnection.releaseInterface(usbInterface);
+            } catch (Exception ignored) {
+            }
+        }
+        if (usbConnection != null) usbConnection.close();
+        usbConnection = null;
+        usbInterface = null;
+        usbOpenId = null;
+    }
+
+    private void ensureUsbReceiver() {
+        if (usbReceiver != null) return;
+        usbReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!ACTION_USB.equals(intent.getAction()) || pendingUsb == null) return;
+                PluginCall call = pendingUsb;
+                pendingUsb = null;
+                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (!granted || device == null) {
+                    call.reject("USB permission was not granted.");
+                    return;
+                }
+                call.resolve(usbRow(device));
+            }
+        };
+        IntentFilter filter = new IntentFilter(ACTION_USB);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getContext().registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            getContext().registerReceiver(usbReceiver, filter);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RobotDriver</string>
+    <string name="title_activity_main">RobotDriver</string>
+    <string name="package_name">bot.grok.robotdriver</string>
+    <string name="custom_url_scheme">bot.grok.robotdriver</string>
+</resources>
