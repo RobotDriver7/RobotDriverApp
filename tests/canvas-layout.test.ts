@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { alignObjects, CanvasHistory, emptyCanvas, flattenCanvas, makeObject, moveObject, snapValue } from "../src/lib/canvas-doc";
+import { readFileSync } from "node:fs";
+import { alignObjects, CanvasHistory, emptyCanvas, flattenCanvas, makeObject, moveObject, objectBounds, snapValue } from "../src/lib/canvas-doc";
+import { layoutMap, matToScreen } from "../src/lib/canvas-panel";
 import { canvasToGcode } from "../src/lib/canvas-job";
 import { duplicateLibraryProject, listProjects, parseProjectFile, projectFile, saveLibraryProject } from "../src/lib/project-library";
 import { fillPolylines } from "../src/lib/vector-fill";
@@ -9,7 +11,23 @@ import { arcPolylines } from "../src/lib/design-tools";
 
 const square = [{ points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }] }];
 
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
 describe("layout canvas", () => {
+  it("keeps a moved object in a new place on the mat view", () => {
+    const map = layoutMap(640, 520);
+    const object = makeObject("text", square, 40, 40, { x: 80, y: 50 });
+    const before = matToScreen(map, objectBounds(object).minX, objectBounds(object).minY);
+    moveObject(object, 90, 50, 1);
+    const after = matToScreen(map, objectBounds(object).minX, objectBounds(object).minY);
+    expect(after.x).toBeGreaterThan(before.x + 5);
+    expect(html).toMatch(/class="layout-toolbar"/);
+    expect(html).toMatch(/class="nudge-pad"/);
+    expect(html).toMatch(/id="canvas-center"/);
+    expect(html).toMatch(/Laser settings/);
+    expect(html).not.toMatch(/>Space across</);
+  });
+
   it("snaps, aligns, undoes, and fills a closed shape", () => {
     expect(snapValue(12, 5)).toBe(10);
     const doc = emptyCanvas();

@@ -186,7 +186,7 @@ export function alignObjects(doc: CanvasDoc, edge: AlignEdge): void {
 }
 
 export function distributeObjects(doc: CanvasDoc, axis: "x" | "y"): void {
-  if (doc.objects.length < 3) return;
+  if (doc.objects.length < 2) return;
   const items = doc.objects
     .map((object) => ({ object, box: objectBounds(object) }))
     .sort((a, b) => (axis === "x" ? a.box.minX - b.box.minX : a.box.minY - b.box.minY));

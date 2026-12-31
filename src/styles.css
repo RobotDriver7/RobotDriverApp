@@ -754,9 +754,25 @@ html.gpu-low .skeleton::after { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .splash, .burn-done, .skeleton::after, .progress-ring .value { animation: none; transition: none; }
 }
-#layout-canvas { width: 100%; height: auto; display: block; border-radius: 16px; touch-action: none; background: #f4f7f2; }
-.canvas-panel { margin-top: 12px; }
-.canvas-panel .row button, #canvas-align button { min-height: 44px; }
+#layout-canvas { width: 100%; height: min(92vw, 520px); display: block; border-radius: 16px; touch-action: none; background: #e7efe4; }
+.canvas-panel { margin-top: 12px; display: grid; gap: 10px; }
+.layout-toolbar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.layout-toolbar button { min-height: 52px; padding: 6px 4px; display: grid; justify-items: center; gap: 2px; font-size: 0.78rem; font-weight: 700; }
+.layout-toolbar svg, .align-grid svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nudge-wrap { display: grid; justify-items: center; gap: 10px; }
+.nudge-pad { width: 168px; height: 168px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 6px; }
+.nudge-pad button { min-height: 0; padding: 0; border-radius: 999px; font-size: 1.2rem; font-weight: 750; }
+.nudge-pad [data-nudge="up"] { grid-column: 2; grid-row: 1; }
+.nudge-pad [data-nudge="left"] { grid-column: 1; grid-row: 2; }
+.nudge-pad #canvas-center { grid-column: 2; grid-row: 2; }
+.nudge-pad [data-nudge="right"] { grid-column: 3; grid-row: 2; }
+.nudge-pad [data-nudge="down"] { grid-column: 2; grid-row: 3; }
+.align-menu { width: 100%; }
+.align-menu summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+.align-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.align-grid button { min-height: 44px; display: grid; place-items: center; }
+.align-grid button:disabled { opacity: 0.4; }
+#laser-settings summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; }
 @media (min-width: 900px) {
   body { max-width: 1120px; margin: 0 auto; padding-bottom: 112px; }
   .appbar { grid-template-columns: auto 1fr; }

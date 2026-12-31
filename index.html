@@ -366,25 +366,43 @@
           <div id="canvas-panel" class="canvas-panel hidden">
             <div class="title-row">
               <strong>Layout</strong>
-              <button class="help-btn" type="button" data-help="Drag an object to move it. The gold corner scales it. The gold dot above rotates it. Moves snap to the inch grid. Each object can use its own line, fill, power, speed, and passes." aria-label="About the layout canvas">?</button>
+              <button class="help-btn" type="button" data-help="The current design appears on the mat. Drag it to move it. Pinch or the gold corner scales it. The gold dot rotates it. Tap empty space to deselect. The pad nudges the selected object." aria-label="About the layout canvas">?</button>
             </div>
-            <canvas id="layout-canvas" width="640" height="420" aria-label="Layout canvas"></canvas>
+            <canvas id="layout-canvas" width="640" height="520" aria-label="Layout canvas"></canvas>
+            <p id="canvas-readout" class="note">No object selected.</p>
             <p id="canvas-empty" class="note">Add a drawing, text, or shape. Then add another object to arrange them together.</p>
-            <div class="row">
-              <button id="canvas-add" type="button">Add another</button>
-              <button id="canvas-undo" type="button">Undo</button>
-              <button id="canvas-redo" type="button">Redo</button>
-              <button id="canvas-delete" type="button">Delete</button>
+            <div class="layout-toolbar" role="toolbar" aria-label="Layout actions">
+              <button id="canvas-add" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add</span></button>
+              <button id="canvas-undo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8H5V4"/><path d="M5 8a7 7 0 1 1-1 5"/></svg><span>Undo</span></button>
+              <button id="canvas-redo" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 8h4V4"/><path d="M19 8a7 7 0 1 0 1 5"/></svg><span>Redo</span></button>
+              <button id="canvas-delete" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V5h6v2M8 7l1 12h6l1-12"/></svg><span>Delete</span></button>
             </div>
-            <div class="row" id="canvas-align">
-              <button type="button" data-align="left">Left</button>
-              <button type="button" data-align="center">Center</button>
-              <button type="button" data-align="right">Right</button>
-              <button type="button" data-align="bottom">Bottom</button>
-              <button type="button" data-align="middle">Middle</button>
-              <button type="button" data-align="top">Top</button>
-              <button id="canvas-spread-x" type="button">Space across</button>
-              <button id="canvas-spread-y" type="button">Space down</button>
+            <div class="nudge-wrap">
+              <div class="seg" id="nudge-step" role="group" aria-label="Nudge step">
+                <button type="button" data-step="1" class="active">1 mm</button>
+                <button type="button" data-step="5">5 mm</button>
+                <button type="button" data-step="10">10 mm</button>
+              </div>
+              <div class="nudge-pad" role="group" aria-label="Nudge">
+                <button type="button" data-nudge="up" aria-label="Nudge up">↑</button>
+                <button type="button" data-nudge="left" aria-label="Nudge left">←</button>
+                <button type="button" id="canvas-center" aria-label="Center on the work area">●</button>
+                <button type="button" data-nudge="right" aria-label="Nudge right">→</button>
+                <button type="button" data-nudge="down" aria-label="Nudge down">↓</button>
+              </div>
+              <details id="canvas-align" class="align-menu">
+                <summary>Align</summary>
+                <div class="align-grid">
+                  <button type="button" data-align="left" aria-label="Align left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M9 8h10M9 16h6"/></svg></button>
+                  <button type="button" data-align="center" aria-label="Align center"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7 8h10M9 16h6"/></svg></button>
+                  <button type="button" data-align="right" aria-label="Align right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4v16M5 8h10M9 16h6"/></svg></button>
+                  <button type="button" data-align="bottom" aria-label="Align bottom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M8 5v10M16 9v6"/></svg></button>
+                  <button type="button" data-align="middle" aria-label="Align middle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M8 7v10M16 9v6"/></svg></button>
+                  <button type="button" data-align="top" aria-label="Align top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M8 9v10M16 9v6"/></svg></button>
+                  <button id="canvas-spread-x" type="button" aria-label="Space across"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M7 8v8M17 8v8"/></svg></button>
+                  <button id="canvas-spread-y" type="button" aria-label="Space down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 7h8M8 17h8"/></svg></button>
+                </div>
+              </details>
             </div>
             <div id="layer-editor" class="hidden">
               <div class="seg" id="layer-mode-seg" role="group" aria-label="Layer mode">
@@ -392,15 +410,18 @@
                 <button type="button" data-mode="fill">Fill</button>
                 <button type="button" data-mode="image">Image</button>
               </div>
-              <div class="grid2">
-                <label>Layer power % <input id="layer-power" type="number" min="1" max="100" value="70" /></label>
-                <label>Layer speed <input id="layer-speed" type="number" min="60" max="6000" step="20" value="1800" /></label>
-                <label>Layer passes <input id="layer-passes" type="number" min="1" max="8" value="1" /></label>
-                <label>Fill interval mm <input id="layer-interval" type="number" min="0.1" max="4" step="0.05" value="0.4" /></label>
-                <label>Fill angle <input id="layer-angle" type="number" min="0" max="180" step="5" value="0" /></label>
-                <label>Fill overscan mm <input id="layer-overscan" type="number" min="0" max="4" step="0.1" value="0" /></label>
-              </div>
-              <label class="check"><input id="layer-bidir" type="checkbox" checked /> Fill both directions</label>
+              <details id="laser-settings">
+                <summary>Laser settings</summary>
+                <div class="grid2">
+                  <label>Layer power % <input id="layer-power" type="number" min="1" max="100" value="70" /></label>
+                  <label>Layer speed <input id="layer-speed" type="number" min="60" max="6000" step="20" value="1800" /></label>
+                  <label>Layer passes <input id="layer-passes" type="number" min="1" max="8" value="1" /></label>
+                  <label>Fill interval mm <input id="layer-interval" type="number" min="0.1" max="4" step="0.05" value="0.4" /></label>
+                  <label>Fill angle <input id="layer-angle" type="number" min="0" max="180" step="5" value="0" /></label>
+                  <label>Fill overscan mm <input id="layer-overscan" type="number" min="0" max="4" step="0.1" value="0" /></label>
+                </div>
+                <label class="check"><input id="layer-bidir" type="checkbox" checked /> Fill both directions</label>
+              </details>
             </div>
             <p id="canvas-status" class="note" role="status"></p>
           </div>
@@ -1275,7 +1296,7 @@
         <div class="card" id="ble-diag-card">
           <div class="title-row">
             <h2>Bluetooth log</h2>
-            <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. It stays on this phone unless the owner has unlocked diagnostics on this device. Scan only lists characteristics. If the arm is not already connected, the scan disconnects afterward and the arm stays Offline until Connect now. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
+            <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. It stays on this phone. Scan only lists characteristics. If the arm is not already connected, the scan disconnects afterward and the arm stays Offline until Connect now. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
           </div>
           <p class="note">Firmware 2.1.0 and the official Android app use Nordic UART. The official app requests MTU 247. Web Bluetooth cannot request or read MTU, so this page writes each line whole and falls back to 20-byte chunks if the browser rejects that write. Copy or share this log if a phone drops the link. The last 2000 lines stay on this device.</p>
           <div class="row">
@@ -1321,7 +1342,7 @@
           <button id="theme-toggle" type="button">Use light theme</button>
           <label>Report email <input id="diag-email" type="email" maxlength="80" autocomplete="off" placeholder="you@example.com" /></label>
           <button id="diag-email-report" type="button">Email report</button>
-          <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. Nothing is uploaded unless the owner unlocks this device.</p>
+          <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. The log stays on this device unless you share it.</p>
           <button id="show-tutorial" type="button" data-i18n="help.tutorial">Show tutorial</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
           <a class="filebtn" id="android-download" href="/download/RobotDriver.apk" download="RobotDriver.apk" data-i18n="help.android">Android app</a>
@@ -1343,16 +1364,7 @@
         </div>
         <div class="card" id="about-card">
           <h2 data-i18n="help.about">About & credits</h2>
-          <button id="app-version" class="version-tap" type="button">Version 1.0.0</button>
-          <div id="owner-unlock" class="hidden">
-            <label>Owner code <input id="owner-code" type="password" maxlength="128" autocomplete="off" /></label>
-            <button id="owner-unlock-btn" type="button">Unlock</button>
-            <p id="owner-unlock-status" class="note"></p>
-            <div id="owner-diag-tools" class="hidden">
-              <label>Device name <input id="diag-device-name" type="text" maxlength="40" autocomplete="off" placeholder="Optional name" /></label>
-              <button id="owner-diag-stop" type="button">Stop sending diagnostics</button>
-            </div>
-          </div>
+          <p class="note">Version 1.0.0</p>
           <p class="note" data-i18n="about.disclaimer">RobotDriver is unofficial. It is not affiliated with HUENIT.</p>
           <details id="design-guide">
             <summary>Design</summary>

@@ -126,16 +126,6 @@ import {
   type SetupStep,
 } from "./lib/setup-assistant";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
-import {
-  clearDiagnosticsUnlock,
-  deviceName,
-  diagnosticsEnabled,
-  flushTelemetry,
-  noteTelemetry,
-  setDeviceName,
-  startTelemetry,
-  unlockDiagnostics,
-} from "./lib/telemetry";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
 import { styleName } from "./lib/style-cards";
@@ -146,7 +136,7 @@ import { fitDesignToCorners } from "./lib/corners";
 import { circleOutline, qrRaster, rectangleBorder, textDesign, triangleOutline } from "./lib/designs";
 import { dxfToPolylines } from "./lib/dxf";
 import { arcPolylines, arcTextPolylines, arrayPolylines, loadProject, offsetClosedPolylines, saveProject } from "./lib/design-tools";
-import { CanvasHistory, cloneDoc, emptyCanvas, flattenCanvas, makeObject, type CanvasDoc, type LayerMode } from "./lib/canvas-doc";
+import { CanvasHistory, canvasBounds, cloneDoc, emptyCanvas, flattenCanvas, makeObject, objectBounds, type CanvasDoc, type LayerMode } from "./lib/canvas-doc";
 import { canvasToGcode } from "./lib/canvas-job";
 import { alignCanvas, bindCanvasPanel, distributeCanvas } from "./lib/canvas-panel";
 import { duplicateLibraryProject, listProjects, loadLibraryProject, parseProjectFile, projectFile, saveLibraryProject } from "./lib/project-library";
@@ -457,9 +447,7 @@ const streamer = new GcodeStreamer({
   updateBurnRing(progress.total ? progress.sent / progress.total : 0);
   if (progress.status === "done" || progress.message === "Finished") {
     celebrateBurn();
-    noteTelemetry("usage", "job finished", { outcome: "done", sent: progress.sent, total: progress.total });
   }
-  if (progress.status === "error") noteTelemetry("usage", "job failed", { outcome: "error" });
   const interrupted = loadInterrupt(sessionStorage);
   if (interrupted && (progress.status === "stopped" || progress.status === "stopping" || progress.status === "error")) {
     $("progress-text").textContent = interrupted.laserOffSent
@@ -1102,6 +1090,7 @@ function applyPreparedPhoto(): void {
     widthMm: width,
     heightMm: sizeFromWidth(width, aspect).heightMm,
   });
+  adoptImageLayout(sourceName || "photo");
   drawPhotoCropEditor();
   refreshDesignPreview();
 }
@@ -1308,6 +1297,19 @@ function refreshDesignPreview(): void {
     : designEditor === "snowflake" && $("snow-count").textContent
       ? `${$("snow-count").textContent}. Stay with the arm, paper can ignite.`
       : readyStatusWithLines(size.widthMm, size.heightMm, estimateDesignSeconds(), designLineCount());
+  if (designImage && layoutDoc.objects.length === 1 && layoutDoc.objects[0]?.mode === "image") {
+    const current = layoutDoc.objects[0];
+    if (Math.abs(current.width * current.scale - size.widthMm) > 0.2 || Math.abs(current.height * current.scale - size.heightMm) > 0.2) {
+      current.scale = 1;
+      current.width = size.widthMm;
+      current.height = size.heightMm;
+      current.lines = rectangleBorder(size.widthMm, size.heightMm);
+    }
+    syncLayoutPreview();
+  } else if ((designImage || designLines) && !layoutDoc.objects.length) {
+    if (designLines) adoptVector(designLines.lines, designLines.width, designLines.height, sourceName || "design");
+    else adoptImageLayout(sourceName || "photo");
+  }
   refreshStyleCards();
 }
 
@@ -2258,11 +2260,44 @@ function refreshProjectList(): void {
     : `<option value="">No saved projects</option>`;
 }
 
+function layoutPose(): MatPose {
+  return matFit?.pose ?? defaultSampleMatPose().pose;
+}
+
+function centerOnMat(width: number, height: number): { x: number; y: number } {
+  return { x: (MAT_WIDTH_MM - width) / 2, y: (MAT_HEIGHT_MM - height) / 2 };
+}
+
+function syncPlacementFromLayout(): void {
+  if (!layoutDoc.objects.length) return;
+  const box = canvasBounds(layoutDoc);
+  const center = matMmToArm(layoutPose(), { x: box.minX + box.width / 2, y: box.minY + box.height / 2 });
+  const selected = layoutDoc.objects.length === 1 ? layoutDoc.objects[0] : null;
+  writePlacement({
+    ...placementFromInputs(),
+    centerX: center.x,
+    centerY: center.y,
+    widthMm: box.width,
+    heightMm: box.height,
+    rotationDeg: selected ? selected.rotationDeg : placementFromInputs().rotationDeg,
+  });
+}
+
 function syncLayoutPreview(): void {
   const panel = document.getElementById("canvas-panel");
   panel?.classList.toggle("hidden", layoutDoc.objects.length === 0);
   document.getElementById("canvas-empty")?.classList.toggle("hidden", layoutDoc.objects.length > 0);
   const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId) ?? null;
+  const readout = document.getElementById("canvas-readout");
+  if (readout) {
+    if (!selected) readout.textContent = layoutDoc.objects.length ? "Tap an object to select it." : "No object selected.";
+    else {
+      const box = objectBounds(selected);
+      readout.textContent = `${(box.maxX - box.minX).toFixed(1)} × ${(box.maxY - box.minY).toFixed(1)} mm · X ${box.minX.toFixed(1)} · Y ${box.minY.toFixed(1)} · ${selected.rotationDeg.toFixed(0)}°`;
+    }
+  }
+  const many = layoutDoc.objects.length >= 2;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#canvas-align button")) button.disabled = !many;
   document.getElementById("layer-editor")?.classList.toggle("hidden", !selected);
   if (selected) {
     $<HTMLInputElement>("layer-power").value = String(selected.powerPercent);
@@ -2284,7 +2319,8 @@ function adoptVector(lines: Polyline[], width: number, height: number, name: str
   const defaults = layerDefaults();
   if (addingAnother && layoutDoc.objects.length) {
     layoutHistory.push(layoutDoc);
-    const object = makeObject(name, lines, width, height, { ...defaults, x: 8 * layoutDoc.objects.length, y: 0 });
+    const spot = centerOnMat(width, height);
+    const object = makeObject(name, lines, width, height, { ...defaults, x: spot.x + 8 * layoutDoc.objects.length, y: spot.y });
     layoutDoc.objects.push(object);
     layoutDoc.selectedId = object.id;
     addingAnother = false;
@@ -2303,7 +2339,8 @@ function adoptVector(lines: Polyline[], width: number, height: number, name: str
       current.name = name;
     }
   } else {
-    layoutDoc = { objects: [makeObject(name, lines, width, height, defaults)], selectedId: null };
+    const spot = centerOnMat(width, height);
+    layoutDoc = { objects: [makeObject(name, lines, width, height, { ...defaults, x: spot.x, y: spot.y })], selectedId: null };
     layoutDoc.selectedId = layoutDoc.objects[0]!.id;
   }
   if (layoutDoc.objects.length > 1) {
@@ -2330,7 +2367,6 @@ function setDesignImage(image: { data: Uint8ClampedArray; width: number; height:
     drawView();
     return;
   }
-  layoutDoc = emptyCanvas();
   designImage = image;
   designLines = null;
   gcodePreview = null;
@@ -2338,9 +2374,30 @@ function setDesignImage(image: { data: Uint8ClampedArray; width: number; height:
   sourceName = name;
   sourceText = name;
   if (!name.startsWith("filled:") && !name.startsWith("qr:")) designEditor = "photo";
+  adoptImageLayout(name);
   noteDesignEdited();
   markDesignReady();
   drawView();
+}
+
+function adoptImageLayout(name: string): void {
+  if (syncingLayout) return;
+  const size = designPreviewSize();
+  const border = rectangleBorder(size.widthMm, size.heightMm);
+  const defaults = { ...layerDefaults(), mode: "image" as LayerMode };
+  if (layoutDoc.objects.length === 1 && layoutDoc.objects[0]?.mode === "image") {
+    const current = layoutDoc.objects[0];
+    current.name = name;
+    current.lines = border;
+    current.width = size.widthMm;
+    current.height = size.heightMm;
+    layoutDoc.selectedId = current.id;
+  } else {
+    const spot = centerOnMat(size.widthMm, size.heightMm);
+    const object = makeObject(name, border, size.widthMm, size.heightMm, { ...defaults, x: spot.x, y: spot.y });
+    layoutDoc = { objects: [object], selectedId: object.id };
+  }
+  syncLayoutPreview();
 }
 
 function setDesignLines(lines: Polyline[], width: number, height: number, name: string): void {
@@ -3641,7 +3698,6 @@ function showRoot(root: typeof navRoot): void {
 }
 
 function showTab(name: string, flow = ""): void {
-  noteTelemetry("usage", `screen ${name}`, { screen: name });
   for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
   $(`tab-${name}`).classList.remove("hidden");
   navRoot = rootForTab(name);
@@ -4480,7 +4536,6 @@ function noteAppError(where: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error || "Unknown error");
   try {
     logBle(`! ${where}: ${message}`);
-    noteTelemetry("error", `${where}: ${message}`);
   } catch {
     // The diagnostics log must never take the screen down.
   }
@@ -4629,7 +4684,6 @@ async function shareCameraReport(): Promise<void> {
   const report = currentCameraReport();
   cameraReportText = formatCameraReport(report);
   $("cam-report-out").textContent = cameraReportText;
-  noteTelemetry("camera", cameraReportText.slice(0, 1500));
   const zip = cameraReportZip(report);
   const file = new File([zip], "huenit-camera-report.zip", { type: "application/zip" });
   try {
@@ -5729,12 +5783,19 @@ function commitLayout(): void {
 }
 
 function applyLayoutChange(): void {
-  if (!layoutDoc.objects.length) return;
-  syncingLayout = true;
-  const flat = flattenCanvas(layoutDoc);
-  designLines = flat;
-  designImage = null;
-  syncingLayout = false;
+  if (!layoutDoc.objects.length) {
+    syncLayoutPreview();
+    return;
+  }
+  const imageOnly = layoutDoc.objects.length === 1 && layoutDoc.objects[0]?.mode === "image" && !!designImage;
+  if (!imageOnly) {
+    syncingLayout = true;
+    const flat = flattenCanvas(layoutDoc);
+    designLines = flat;
+    designImage = null;
+    syncingLayout = false;
+  }
+  syncPlacementFromLayout();
   syncLayoutPreview();
   refreshDesignPreview();
 }
@@ -5816,8 +5877,49 @@ if (document.getElementById("layout-canvas")) {
   layoutPanel = bindCanvasPanel($<HTMLCanvasElement>("layout-canvas"), () => layoutDoc, {
     onChange: () => applyLayoutChange(),
     onCommit: () => commitLayout(),
+    view: () => ({
+      pose: layoutPose(),
+      z: num("work-z") || 0,
+      image: designImage,
+    }),
   });
 }
+let nudgeStepMm = 1;
+for (const button of document.querySelectorAll<HTMLButtonElement>("#nudge-step button")) {
+  button.addEventListener("click", () => {
+    nudgeStepMm = Number(button.dataset.step) || 1;
+    for (const item of document.querySelectorAll<HTMLButtonElement>("#nudge-step button")) {
+      item.classList.toggle("active", item === button);
+    }
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>(".nudge-pad [data-nudge]")) {
+  button.addEventListener("click", () => {
+    const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId);
+    if (!selected) {
+      $("canvas-status").textContent = "Tap an object, then nudge it.";
+      return;
+    }
+    commitLayout();
+    if (button.dataset.nudge === "left") selected.x -= nudgeStepMm;
+    if (button.dataset.nudge === "right") selected.x += nudgeStepMm;
+    if (button.dataset.nudge === "up") selected.y += nudgeStepMm;
+    if (button.dataset.nudge === "down") selected.y -= nudgeStepMm;
+    applyLayoutChange();
+  });
+}
+$("canvas-center")?.addEventListener("click", () => {
+  const selected = layoutDoc.objects.find((object) => object.id === layoutDoc.selectedId);
+  if (!selected) {
+    $("canvas-status").textContent = "Tap an object, then center it.";
+    return;
+  }
+  commitLayout();
+  const box = objectBounds(selected);
+  selected.x += MAT_WIDTH_MM / 2 - (box.minX + box.maxX) / 2;
+  selected.y += MAT_HEIGHT_MM / 2 - (box.minY + box.maxY) / 2;
+  applyLayoutChange();
+});
 refreshProjectList();
 
 $("focus-prepare").addEventListener("click", () => prepareFocusStrip());
@@ -5873,7 +5975,8 @@ function openTool(id: string, tour = true): void {
   rememberTool(id);
   if (id === "design") {
     openDesignHome();
-    $("canvas-panel")?.classList.remove("hidden");
+    syncLayoutPreview();
+    layoutPanel?.draw();
   } else if (id === "photo") {
     openDesignHome();
     $("photo-gallery")?.focus();
@@ -9384,58 +9487,6 @@ void (async () => {
   }
 })();
 
-startTelemetry();
-onBleDiagnostics(() => {
-  const lines = bleDiagnosticLog().split("\n");
-  const last = lines[lines.length - 1];
-  if (last) noteTelemetry("diag", last);
-});
-const diagName = document.getElementById("diag-device-name") as HTMLInputElement | null;
-const ownerUnlock = document.getElementById("owner-unlock");
-const ownerTools = document.getElementById("owner-diag-tools");
-let versionTaps = 0;
-let versionTapAt = 0;
-function showOwnerTools(): void {
-  ownerTools?.classList.toggle("hidden", !diagnosticsEnabled());
-  if (diagName) diagName.value = deviceName();
-}
-$("app-version").addEventListener("click", () => {
-  const now = Date.now();
-  versionTaps = now - versionTapAt > 2500 ? 1 : versionTaps + 1;
-  versionTapAt = now;
-  if (versionTaps < 7) return;
-  versionTaps = 0;
-  ownerUnlock?.classList.remove("hidden");
-  showOwnerTools();
-  $("owner-unlock-status").textContent = diagnosticsEnabled()
-    ? "This device is unlocked. Diagnostics can leave this phone."
-    : "Enter the owner code.";
-});
-$("owner-unlock-btn").addEventListener("click", () => {
-  const codeInput = $("owner-code") as HTMLInputElement;
-  const code = codeInput.value;
-  codeInput.value = "";
-  $("owner-unlock-status").textContent = "Checking the owner code…";
-  void unlockDiagnostics(code).then((error) => {
-    if (error) {
-      $("owner-unlock-status").textContent = error;
-      showOwnerTools();
-      return;
-    }
-    $("owner-unlock-status").textContent = "This device is unlocked. Diagnostics can leave this phone.";
-    showOwnerTools();
-    noteTelemetry("usage", "diagnostics unlocked");
-    void flushTelemetry();
-  });
-});
-$("owner-diag-stop").addEventListener("click", () => {
-  clearDiagnosticsUnlock();
-  showOwnerTools();
-  $("owner-unlock-status").textContent = "Diagnostics stay on this phone.";
-});
-if (diagName) {
-  diagName.addEventListener("change", () => setDeviceName(diagName.value));
-}
 $("diag-email-report").addEventListener("click", () => {
   const address = ($("diag-email") as HTMLInputElement).value.trim();
   const date = new Date().toISOString().slice(0, 10);
