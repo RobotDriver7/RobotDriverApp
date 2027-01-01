@@ -44,6 +44,8 @@ export class CameraSerialSim implements BytePort {
   private line = "";
   private closedOnce: boolean;
   private raw = false;
+  stale = false;
+  pendingLaunch = false;
 
   constructor(scenario: CameraSimScenario, scriptVersion = CAMERA_BRIDGE_VERSION) {
     this.mode = scenario;
@@ -76,7 +78,12 @@ export class CameraSerialSim implements BytePort {
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
     this.closed = false;
+    this.stale = false;
     this.onChunk = onChunk;
+    if (this.pendingLaunch && this.mode === "stock-home") {
+      this.mode = "script-current";
+      this.scriptVersion = CAMERA_BRIDGE_VERSION;
+    }
     if (this.mode === "camera-on-arm") {
       this.armWrites.push("open");
       return;
@@ -98,7 +105,7 @@ export class CameraSerialSim implements BytePort {
       this.armWrites.push(new TextDecoder().decode(data));
       throw new Error("Camera setup wrote to the arm port.");
     }
-    if (this.closed) throw new Error("USB serial is closed.");
+    if (this.closed || this.stale) throw new Error("USB serial is closed.");
     if (this.closedOnce) {
       this.closedOnce = false;
       throw new Error(OWNER_CAMERA_BYTES.closed);
@@ -108,11 +115,10 @@ export class CameraSerialSim implements BytePort {
     if (this.mode === "no-camera" || this.mode === "zero-byte") return;
     if (text.includes("\x01")) this.raw = true;
     if (text.includes("\x02") || text.includes("\x03")) this.raw = false;
-    if (text === "\x04" && this.inRepl() && !this.raw) {
-      this.mode = "loading";
-      this.emit(OWNER_CAMERA_BYTES.loading);
-      this.finishLoadingToHome();
-      this.holdButton();
+    if ((text === "\x04" && this.inRepl() && !this.raw) || text.includes("machine.reset")) {
+      this.stale = true;
+      this.pendingLaunch = !this.pendingFlag;
+      this.mode = "stock-home";
       return;
     }
     if (this.inRepl() || text.includes("\x01") || text.includes("\x03") || text.includes("\x05")) {

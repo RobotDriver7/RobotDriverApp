@@ -614,12 +614,13 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
   const writtenBoot = await readCameraFile(active.repl, bootPath);
-  if (writtenBoot !== autoBoot || !writtenBoot.startsWith(original.bootText.replace(/\s+$/, ""))) {
-    throw new Error("Install stopped. Stock boot.py was not kept ahead of the delayed launcher.");
+  if (writtenBoot !== autoBoot || !writtenBoot.includes(original.bootText.replace(/\s+$/, ""))) {
+    throw new Error("Install stopped. Stock boot.py was not kept with the delayed launcher.");
   }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   await healCameraBootLauncher(onStatus);
+  await execRaw(active.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
   onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
@@ -647,7 +648,7 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     onStatus("Boot launcher is present and the auto-start flag is clear.");
     return;
   }
-  if (!bootText.includes("RobotDriver camera boot")) {
+  if (!bootText.trimStart().startsWith("# RobotDriver camera boot")) {
     const original = readOriginalStockBackup();
     if (original?.bootText.trim()) {
       const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
@@ -764,13 +765,12 @@ export async function startCameraSoftware(onStatus: (text: string) => void, pref
   const active = await requireSession(onStatus, preferMock);
   onStatus("Restarting the camera so the boot launcher can start the script.");
   try {
-    await active.repl.write("\x02");
-    await sleep(preferMock ? 20 : 300);
-    await active.repl.write("\x04");
+    await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 1000 : 4000);
   } catch {
-    // The port can drop as the camera restarts.
+    // A full reset drops the serial port.
   }
   await disconnectCameraInstall(false);
+  await sleep(preferMock ? 20 : 1500);
 }
 
 export async function writeCameraModelFile(text: string, onStatus: (text: string) => void, preferMock = false): Promise<void> {

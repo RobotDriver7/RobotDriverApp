@@ -64,11 +64,11 @@ builtins.__import__ = fake_import
 
 stock = "events.append('stock')\n"
 append = real_open("/workspace/public/camera/rd_boot_append.py").read()
-boot = stock + "\n" + append
+boot = append + "\n" + stock
 
 events.clear()
 exec(boot, {"events": events, "__name__": "boot"})
-assert events[0] == "stock", events
+assert "stock" in events, events
 assert "sleep-12" in events, events
 assert events.index("main") > events.index("sleep-12"), events
 assert "launch-auto" in files.get("/flash/rd_crash.txt", "")

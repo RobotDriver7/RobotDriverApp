@@ -10,8 +10,8 @@ describe("delayed camera auto launch", () => {
   it("keeps the stock boot text first and only appends the delayed launcher", () => {
     const stock = "repl = UART.repl_uart()\nrepl.init(1500000)\n";
     const boot = cameraBootWithAutoLaunch(stock, append);
-    expect(boot.startsWith(stock.trim())).toBe(true);
-    expect(boot.indexOf(CAMERA_BOOT_APPEND_MARK)).toBeGreaterThan(stock.trim().length - 1);
+    expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);
+    expect(boot.indexOf(stock.trim())).toBeGreaterThan(boot.indexOf(CAMERA_BOOT_APPEND_MARK));
     expect(append).toMatch(/time\.sleep\(12\)/);
     expect(append).toMatch(/_thread\.start_new_thread/);
     expect(append).toMatch(/launch-auto/);

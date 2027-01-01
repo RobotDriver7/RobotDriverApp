@@ -275,6 +275,13 @@ async function openChosenCamera(device: UsbDevice, baudRate: number): Promise<{
   const port = device.vendorId === 0x0403
     ? new FtdiPort(device as FtdiUsbDevice, baudRate, false)
     : new CameraUsbPort(device, baudRate);
+  if (device.opened) {
+    try {
+      await device.close();
+    } catch {
+      // A reset can leave a stale handle. Open it again below.
+    }
+  }
   await port.open();
   try {
     await port.setSignals({ dataTerminalReady: false, requestToSend: false });

@@ -10451,12 +10451,19 @@ async function openCameraWaitPort(baud: number): Promise<{ port: import("./lib/b
 }
 
 let cameraStockHomeSeen = false;
+let cameraWatchDepth = 0;
+
+function cameraWatchStatus(text: string): void {
+  plugStatus(text);
+}
 
 async function probeCameraBeforeSetup(): Promise<{ version: number | null; baud: number; line: string } | null> {
   cameraStockHomeSeen = false;
   const hit = await probeRunningCameraScript({
     open: openCameraWaitPort,
-    onTick: (_text, remainingMs) => plugStatus(`Checking the camera, ${Math.ceil(remainingMs / 1000)} s`),
+    onTick: (_text, remainingMs) => {
+      if (cameraWatchDepth === 0) cameraWatchStatus(`Checking the camera, ${Math.ceil(remainingMs / 1000)} s`);
+    },
     onLog: (text) => {
       noteSetupDetail(text);
       logBle(`setup: ${text}`);
@@ -10492,11 +10499,14 @@ function cameraScriptHeardSafe(text: string): boolean {
 }
 
 async function continueCameraSetupWatch(): Promise<"picture" | "update" | "install" | "wait"> {
+  if (cameraWatchDepth > 0) return "wait";
+  cameraWatchDepth += 1;
   const started = Date.now();
   const timeoutMs = 90_000;
+  try {
   while (Date.now() - started < timeoutMs) {
     const left = timeoutMs - (Date.now() - started);
-    plugStatus(`Checking the camera, ${Math.ceil(left / 1000)} s`);
+    cameraWatchStatus(`Checking the camera, ${Math.ceil(left / 1000)} s`);
     cameraWorkPart = { done: Math.round(((timeoutMs - left) / timeoutMs) * 10), total: 10 };
     paintSetupProgress();
     const hit = await probeCameraBeforeSetup();
@@ -10509,6 +10519,9 @@ async function continueCameraSetupWatch(): Promise<"picture" | "update" | "insta
     if (action !== "wait") return action;
   }
   return "wait";
+  } finally {
+    cameraWatchDepth = Math.max(0, cameraWatchDepth - 1);
+  }
 }
 
 async function leaveRunningCameraScript(baud: number): Promise<void> {
@@ -10712,7 +10725,15 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     }
     if (!mock) {
       setPlugStep("wait", "active");
-      const heard = await waitForCameraScript();
+      let heard: { version: number | null; line: string };
+      try {
+        heard = await waitForCameraScript();
+      } catch (error) {
+        plugStatus("No script reply. Resetting the camera once and waiting again.");
+        await connectCameraInstall(plugStatus, false, true);
+        await startCameraSoftware(plugStatus, false);
+        heard = await waitForCameraScript();
+      }
       setPlugStep("wait", "done");
       logBle(`setup: camera script ready ${heard.line}`);
       startCameraPhoneHeartbeat();

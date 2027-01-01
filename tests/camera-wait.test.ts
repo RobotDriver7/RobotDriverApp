@@ -55,7 +55,7 @@ describe("camera script wait", () => {
     expect(bridge).toMatch(/RDCAM READY v%d/);
     expect(bridge).toMatch(/banner_on/);
     expect(install).toMatch(/Restarting the camera so the boot launcher can start the script/);
-    expect(install).toMatch(/\\x04/);
+    expect(install).toMatch(/machine\.reset/);
     expect(main).toMatch(/probeCameraBeforeSetup/);
     expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));
     expect(main).toMatch(/runningCameraStatus/);

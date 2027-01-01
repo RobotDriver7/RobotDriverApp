@@ -16,5 +16,6 @@ export function cameraBootWithAutoLaunch(stockBoot: string, append: string): str
   if (!body.includes(CAMERA_BOOT_APPEND_MARK)) {
     throw new Error("The delayed camera launcher is missing its marker.");
   }
-  return `${stock}\n\n${body}`;
+  // Stock HUENIT boot can stay in its own loop, so the launcher starts first.
+  return `${body}\n\n${stock}\n`;
 }

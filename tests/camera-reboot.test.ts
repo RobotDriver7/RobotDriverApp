@@ -31,11 +31,26 @@ describe("camera install reboot", () => {
   it("installs, soft-resets, waits for the launcher reply, and takes the test picture", async () => {
     const sim = new CameraSerialSim("stock-home");
     const result = await runSimulatedCameraSetup(sim, "auto");
-    expect(sim.cameraWrites.some((line) => line.includes("\x04"))).toBe(true);
+    expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
     expect(sim.cameraWrites.some((line) => line.includes("\x03"))).toBe(true);
     expect(result.pictureBytes).toBeGreaterThan(100);
     expect(result.bootHealed).toBe(true);
   }, 60000);
+
+  it("reopens a stale handle and does not launch while the pending flag is set", async () => {
+    const sim = new CameraSerialSim("stock-repl");
+    sim.pendingFlag = true;
+    await sim.start(() => undefined);
+    await sim.write(new TextEncoder().encode("\x02"));
+    await sim.write(new TextEncoder().encode("machine.reset()"));
+    expect(sim.stale).toBe(true);
+    await expect(sim.write(new TextEncoder().encode("CAMPING 1\n"))).rejects.toThrow(/closed/);
+    let text = "";
+    await sim.start((chunk) => { text += new TextDecoder().decode(chunk); });
+    expect(sim.stale).toBe(false);
+    expect(text).toMatch(/viewPage|switch_view|CANMV/);
+    expect(sim.mode).toBe("stock-home");
+  });
 
   it("keeps the original backup unchanged on a later install", () => {
     const store = new Map<string, string>();

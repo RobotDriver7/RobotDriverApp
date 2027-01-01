@@ -53,7 +53,7 @@ describe("camera script wait stall", () => {
 
   it("does not interrupt the script that setup just started", () => {
     expect(install).toMatch(/disconnectCameraInstall\(false\)/);
-    expect(install).toMatch(/\\x04/);
+    expect(install).toMatch(/machine\.reset/);
     expect(install).not.toMatch(/exec\(s\)/);
     expect(main).toMatch(/abortOnStockHome: false/);
     expect(main).toMatch(/Waiting for the camera script/);
