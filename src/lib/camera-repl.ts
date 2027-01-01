@@ -456,8 +456,9 @@ function parseCameraSize(text: string): number {
 
 function parseCameraChunk(text: string): { bytes: Uint8Array; reported: number } {
   const lines = text.replace(/\r/g, "").split("\n").map((line) => line.trim()).filter(Boolean);
-  const reported = Number(lines.at(-1));
-  const encoded = lines.slice(0, -1).join("");
+  const sizeLine = lines.find((line) => /^SIZE\s+\d+$/.test(line) || /^\d+$/.test(line));
+  const reported = Number((sizeLine || "").replace(/^SIZE\s+/, ""));
+  const encoded = lines.filter((line) => line !== sizeLine && !/^SIZE\s+/.test(line) && !/^\d+$/.test(line)).join("");
   return { bytes: base64ToBytes(encoded), reported };
 }
 
@@ -481,7 +482,7 @@ export async function readCameraFile(
         const want = Math.min(CAMERA_CHUNK_BYTES, size - offset);
         const chunk = await execRaw(
           repl,
-          `import ubinascii\nf=open(${JSON.stringify(path)},'rb')\nf.seek(${offset})\nd=f.read(${want})\nf.close()\nprint(ubinascii.b2a_base64(d).decode().strip())\nprint(len(d))`,
+          `import ubinascii\nf=open(${JSON.stringify(path)},'rb')\nf.seek(${offset})\nd=f.read(${want})\nf.close()\nprint('SIZE', len(d))\nprint(ubinascii.b2a_base64(d).decode().strip())`,
           CAMERA_FILE_TIMEOUT_MS,
           paste,
         );

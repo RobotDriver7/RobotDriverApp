@@ -139,6 +139,7 @@ describe("camera source and buttons", () => {
 
   it("names Standby and the unlabeled button in the app", () => {
     expect(CAMERA_START_SCRIPT).toMatch(/unlabeled button about 2 seconds/);
+    expect(cameraButtonForStep("reset")).not.toMatch(/power the arm off/);
     expect(CAMERA_START_SCRIPT).toMatch(/Do not press Standby/);
     expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
     expect(html).toMatch(/id="camera-source"/);

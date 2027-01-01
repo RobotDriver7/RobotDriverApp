@@ -74,7 +74,7 @@ describe("setup recovery", () => {
     expect(html).not.toMatch(/The camera script is not running yet/);
     expect(html).toMatch(/phone USB cable/);
     const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
-    expect(bridge).toMatch(/reply_usb/);
+    expect(bridge).toMatch(/UART\.repl_uart/);
     expect(bridge).toMatch(/CAMPING/);
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
     expect(menu).toMatch(/lcd\.rotation\(0\)/);

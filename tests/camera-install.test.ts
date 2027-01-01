@@ -42,8 +42,8 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 6/);
-    expect(bridge).toMatch(/reply_usb/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 8/);
+    expect(bridge).toMatch(/UART\.repl_uart/);
     expect(bridge).toMatch(/UART2/);
     expect(main).toMatch(/bridge\.py/);
     expect(html).toMatch(/id="plug-retry"/);

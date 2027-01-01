@@ -1,17 +1,22 @@
 # RobotDriver camera screen for the HUENIT 320x240 LCD.
 # Text labels only. Touch opens a tile. Restore the camera backup to return to the factory screen.
+# Touch uses MaixPy 0.5.0 touchscreen.init() and read() -> (STATUS_*, x, y).
+# The NS2009 driver reports panel coordinates. The upright picture is lcd.rotation(0),
+# and the touch panel is mounted the other way, so each point is turned 180 degrees.
 
-MENU_VERSION = 3
+MENU_VERSION = 4
 W = 320
 H = 240
 
 BG = (28, 32, 40)
 TILE = (52, 60, 74)
+TILE_PRESS = (92, 108, 132)
 INK = (244, 241, 234)
 MUTED = (176, 184, 194)
 GOLD = (226, 197, 106)
 GREEN = (143, 212, 168)
 LINE = (70, 78, 92)
+RIPPLE = (220, 90, 70)
 
 TILES = (
     ("Preview", "preview"),
@@ -22,6 +27,9 @@ TILES = (
     ("HUENIT home", "homeout"),
 )
 
+BACK_BOX = (220, 2, 96, 26)
+SNAP_BOX = (8, 196, 120, 36)
+
 state = {
     "screen": "home",
     "status": "Starting",
@@ -30,11 +38,15 @@ state = {
     "model": "",
     "note": "",
     "touch": False,
+    "touch_down": False,
     "lcd": False,
     "usb": None,
     "arm": None,
     "last_snap": 0,
     "preview": None,
+    "press_box": None,
+    "press_until": 0,
+    "ripple": None,
 }
 
 
@@ -45,7 +57,7 @@ def _lcd():
         import lcd
         lcd.init()
         try:
-            # Previous build used rotation 2 and the owner saw the screen upside down.
+            # rotation 2 showed the picture upside down. rotation 0 is upright.
             lcd.rotation(0)
         except Exception:
             pass
@@ -60,8 +72,15 @@ def _touch():
         return True
     try:
         import touchscreen as ts
-        ts.init()
+        try:
+            # Same call the HUENIT camera MicroPython examples use.
+            ts.init()
+        except Exception:
+            from machine import I2C
+            i2c = I2C(I2C.I2C0, freq=400000, scl=30, sda=31)
+            ts.init(i2c)
         state["touch"] = True
+        state["touch_down"] = False
         return True
     except Exception:
         return False
@@ -117,6 +136,22 @@ def _tile_box(index):
     return x, y, 148, 54
 
 
+def _now():
+    try:
+        import time
+        return time.ticks_ms()
+    except Exception:
+        return 0
+
+
+def _pressed(box):
+    if not box or not state.get("press_box"):
+        return False
+    if _now() and state.get("press_until") and _now() > state["press_until"]:
+        return False
+    return tuple(box) == tuple(state["press_box"])
+
+
 def _eyes(img, mode):
     shut = mode == "Capturing"
     color = GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70) if mode == "Failed" else MUTED
@@ -131,8 +166,10 @@ def _eyes(img, mode):
 def _header(img, title):
     img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
     img.draw_string(8, 6, _fit(title, 200), color=GOLD, scale=2)
-    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
-    img.draw_string(260, 6, "Back", color=INK, scale=1)
+    back = TILE_PRESS if _pressed(BACK_BOX) else TILE
+    img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=back, fill=True)
+    img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=GOLD, fill=False)
+    img.draw_string(248, 8, "Back", color=INK, scale=1)
 
 
 def _draw_home(img):
@@ -145,9 +182,11 @@ def _draw_home(img):
     img.draw_string(8, 38, label, color=GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70), scale=1)
     img.draw_string(88, 38, _fit(_status_line(), 220), color=MUTED, scale=1)
     for i, tile in enumerate(TILES):
-        x, y, w, h = _tile_box(i)
-        img.draw_rectangle(x, y, w, h, color=TILE, fill=True)
-        img.draw_rectangle(x, y, w, h, color=LINE, fill=False)
+        box = _tile_box(i)
+        x, y, w, h = box
+        fill = TILE_PRESS if _pressed(box) else TILE
+        img.draw_rectangle(x, y, w, h, color=fill, fill=True)
+        img.draw_rectangle(x, y, w, h, color=GOLD if _pressed(box) else LINE, fill=False)
         img.draw_string(x + 10, y + 20, _fit(tile[0], w - 16), color=INK, scale=1)
 
 
@@ -159,7 +198,7 @@ def _draw_preview(img, sensor_img):
         except Exception:
             img.draw_string(8, 100, "Preview not ready", color=INK, scale=1)
     _header(img, "Preview")
-    img.draw_string(8, 220, "Live camera for aiming", color=GREEN, scale=1)
+    img.draw_string(8, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
 
 
 def _draw_snap(img):
@@ -172,7 +211,8 @@ def _draw_snap(img):
             pass
     _header(img, "Snap test")
     note = state["note"] or "Tap Snap to capture"
-    img.draw_rectangle(8, 196, 120, 36, color=TILE, fill=True)
+    fill = TILE_PRESS if _pressed(SNAP_BOX) else TILE
+    img.draw_rectangle(SNAP_BOX[0], SNAP_BOX[1], SNAP_BOX[2], SNAP_BOX[3], color=fill, fill=True)
     img.draw_string(28, 206, "Snap", color=INK, scale=1)
     img.draw_string(140, 206, _fit(note, 170), color=GREEN, scale=1)
 
@@ -185,6 +225,23 @@ def _draw_text(img, title, rows):
         if y > 210:
             break
         img.draw_string(12, y, _fit(row, 296), color=INK, scale=1)
+    img.draw_string(12, 220, "Tap Back to return", color=MUTED, scale=1)
+
+
+def _draw_ripple(img):
+    ripple = state.get("ripple")
+    if not ripple:
+        return
+    if _now() and state.get("press_until") and _now() > state["press_until"]:
+        state["ripple"] = None
+        state["press_box"] = None
+        return
+    x, y = ripple
+    try:
+        img.draw_circle(x, y, 10, color=RIPPLE, fill=False)
+        img.draw_circle(x, y, 18, color=GOLD, fill=False)
+    except Exception:
+        img.draw_rectangle(max(0, x - 8), max(0, y - 8), 16, 16, color=RIPPLE, fill=False)
 
 
 def _blank():
@@ -204,15 +261,30 @@ def _show(img):
         pass
 
 
+def _map_touch(x, y):
+    # Panel coordinates are opposite the upright picture.
+    return 319 - int(x), 239 - int(y)
+
+
 def _read_touch():
     if not _touch():
         return None
     try:
         import touchscreen as ts
-        status, x, y = ts.read()
-        if status == ts.TOUCH_BEGIN or status == getattr(ts, "TOUCH_END", -1):
-            # Match the 180 degree display flip.
-            return 319 - int(x), 239 - int(y)
+        reading = ts.read()
+        if not reading or len(reading) < 3:
+            return None
+        status, x, y = reading[0], reading[1], reading[2]
+        press = getattr(ts, "STATUS_PRESS", 2)
+        move = getattr(ts, "STATUS_MOVE", 3)
+        release = getattr(ts, "STATUS_RELEASE", 1)
+        idle = getattr(ts, "STATUS_IDLE", 0)
+        down = status == press or status == move
+        if down and not state.get("touch_down"):
+            state["touch_down"] = True
+            return _map_touch(x, y)
+        if status == release or status == idle or not down:
+            state["touch_down"] = False
     except Exception:
         return None
     return None
@@ -223,8 +295,33 @@ def _hit(x, y, box):
     return bx <= x <= bx + bw and by <= y <= by + bh
 
 
+def _flash_eyes():
+    try:
+        import led
+        led.init()
+        for i in range(50):
+            led.setColor(i, 180, 0, 0)
+        led.show()
+        import time
+        time.sleep_ms(120)
+    except Exception:
+        pass
+
+
+def _mark_press(x, y, box):
+    state["ripple"] = (x, y)
+    state["press_box"] = box
+    try:
+        import time
+        state["press_until"] = time.ticks_add(time.ticks_ms(), 280)
+    except Exception:
+        state["press_until"] = 0
+    _flash_eyes()
+
+
 def _tap_back(x, y):
-    if _hit(x, y, (244, 4, 68, 22)):
+    if _hit(x, y, BACK_BOX):
+        _mark_press(x, y, BACK_BOX)
         state["screen"] = "home"
         state["note"] = ""
         return True
@@ -233,12 +330,16 @@ def _tap_back(x, y):
 
 def _tap_home(x, y):
     for i, tile in enumerate(TILES):
-        if _hit(x, y, _tile_box(i)):
+        box = _tile_box(i)
+        if _hit(x, y, box):
+            _mark_press(x, y, box)
             state["screen"] = tile[1]
             state["note"] = ""
             if tile[1] == "homeout":
                 state["note"] = "Short-press Standby for the HUENIT home screen"
-            return
+            return True
+    _mark_press(x, y, None)
+    return False
 
 
 def _file_rows():
@@ -266,7 +367,7 @@ def _about_rows():
     return (
         "RobotDriver camera",
         "Menu version %d" % MENU_VERSION,
-        "Bridge screen",
+        "Touch on" if state["touch"] else "Touch not ready",
         "HUENIT camera only",
     )
 
@@ -280,7 +381,8 @@ def _take_snap():
         img = sensor.snapshot()
         state["preview"] = img
         jpg = img.compress(quality=35)
-        state["last_snap"] = len(jpg.to_bytes())
+        raw = jpg.to_bytes() if hasattr(jpg, "to_bytes") else jpg
+        state["last_snap"] = len(raw)
         state["note"] = "Saved %d bytes" % state["last_snap"]
         state["status"] = "Ready"
     except Exception:
@@ -319,8 +421,27 @@ def _sensor():
         return False
 
 
+def _handle_tap(screen, x, y):
+    if screen == "home":
+        _tap_home(x, y)
+    elif screen == "snap":
+        if _tap_back(x, y):
+            return
+        if _hit(x, y, SNAP_BOX):
+            _mark_press(x, y, SNAP_BOX)
+            _take_snap()
+        else:
+            _mark_press(x, y, None)
+    else:
+        if not _tap_back(x, y):
+            _mark_press(x, y, None)
+
+
 def tick():
     try:
+        tap = _read_touch()
+        if tap:
+            _handle_tap(state["screen"], tap[0], tap[1])
         sensor_img = None
         try:
             if _sensor():
@@ -351,20 +472,9 @@ def tick():
             ))
         else:
             _draw_home(canvas)
+        _draw_ripple(canvas)
         _show(canvas)
-        if sensor_img is not None and screen != "preview":
+        if sensor_img is not None:
             _stream(sensor_img)
-        elif sensor_img is not None:
-            _stream(sensor_img)
-        tap = _read_touch()
-        if tap:
-            x, y = tap
-            if screen == "home":
-                _tap_home(x, y)
-            elif screen == "snap":
-                if not _tap_back(x, y) and _hit(x, y, (8, 196, 120, 36)):
-                    _take_snap()
-            else:
-                _tap_back(x, y)
     except Exception:
         pass

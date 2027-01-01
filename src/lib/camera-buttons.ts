@@ -18,7 +18,7 @@ export const CAMERA_START_SCRIPT =
   "Wait until the HUENIT home screen is showing, then hold the unlabeled button about 2 seconds. Do not press Standby for this step. Amber eyes mean the launcher failed.";
 
 export const CAMERA_RESET_STANDBY =
-  "If the camera stays on the loading screen, short-press Standby once and wait for the home screen. If it is still stuck, power the arm off, wait 5 seconds, power DC on, then attach the camera.";
+  "If the camera stays on the loading screen, short-press Standby once and wait for the home screen. If it is still stuck, unplug the camera, wait 5 seconds, and connect it again to the phone or to the arm.";
 
 export const CAMERA_STOP_SCRIPT =
   "To leave the camera script and return to the HUENIT home screen, short-press Standby once.";
