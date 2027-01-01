@@ -10613,7 +10613,7 @@ async function leaveRunningCameraScript(baud: number): Promise<void> {
 
 async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promise<void> {
   const started = Date.now();
-  while (Date.now() - started < 20_000) {
+  while (Date.now() - started < 30_000) {
     try {
       const ping = await pingCameraUsbScript(1200);
       if (ping.running) {

@@ -4,6 +4,7 @@ import { logBle } from "./bluetooth";
 import {
   CAMERA_LIST_TIMEOUT_MS,
   CAMERA_REPL_BAUD,
+  CAMERA_RESET_WAIT_MS,
   RawRepl,
   cameraBackupPaths,
   cameraFilePath,
@@ -48,7 +49,7 @@ import {
 import { readSharedBackup, saveSharedBackup } from "./native-link";
 import { bundledOwnerOriginal } from "./stock-original";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./camera-buttons";
-import { cameraBootWithAutoLaunch, CAMERA_BOOT_APPEND_MARK } from "./camera-boot";
+import { cameraBootKeepsStock, cameraBootWithAutoLaunch } from "./camera-boot";
 
 export interface CameraPortInfo {
   label: string;
@@ -604,8 +605,8 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     liveBoot = "";
   }
   const liveIsOriginal = liveBoot === original.bootText;
-  const liveIsAppended = !!liveBoot && liveBoot.startsWith(original.bootText.replace(/\s+$/, "")) && liveBoot.includes(CAMERA_BOOT_APPEND_MARK);
-  if (liveBoot && looksLikeStockBoot(liveBoot) && !liveIsOriginal && !liveIsAppended) {
+  const liveIsInstalled = cameraBootKeepsStock(liveBoot, original.bootText);
+  if (liveBoot && !liveIsOriginal && !liveIsInstalled) {
     throw new Error("Install stopped. The camera boot.py does not match the saved original.");
   }
   onStatus("Original boot.py is backed up. Writing the camera update…");
@@ -655,16 +656,14 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   await verifyCameraFile(active.repl, mainPath, main);
   const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
   onStatus("Keeping stock boot.py and starting the delayed launcher first.");
-  await writeCameraFile(active.repl, bootPath, autoBoot, true, (done, total) => {
-    onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
-  });
-  await verifyCameraFile(active.repl, bootPath, autoBoot);
+  await writeBootKeepingCameraBootable(active.repl, root, bootPath, autoBoot, original.bootText, onStatus);
   const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
   if (savedBoot !== original.bootText) {
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
   const writtenBoot = await readCameraFile(active.repl, bootPath);
-  if (writtenBoot !== autoBoot || !writtenBoot.includes(original.bootText.replace(/\s+$/, ""))) {
+  if (writtenBoot !== autoBoot || !cameraBootKeepsStock(writtenBoot, original.bootText)) {
+    await writeBootKeepingCameraBootable(active.repl, root, bootPath, original.bootText, original.bootText, onStatus);
     throw new Error("Install stopped. Stock boot.py was not kept with the delayed launcher.");
   }
   const version = await readBridgeVersion(active.repl, root);
@@ -674,6 +673,43 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${version}\n`, true);
   onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
+}
+
+/**
+ * Write boot.py only after a checked copy exists beside it.
+ * If the live boot.py does not match, put the saved original back before raising.
+ */
+async function writeBootKeepingCameraBootable(
+  repl: RawRepl,
+  root: string,
+  bootPath: string,
+  nextBoot: string,
+  originalBoot: string,
+  onStatus: (text: string) => void,
+): Promise<void> {
+  const staging = cameraFilePath(root, "boot.py.rdnew");
+  try {
+    await writeCameraFile(repl, staging, nextBoot, true, (done, total) => {
+      onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
+    });
+    await verifyCameraFile(repl, staging, nextBoot);
+    await writeCameraFile(repl, bootPath, nextBoot, true);
+    await verifyCameraFile(repl, bootPath, nextBoot);
+  } catch (error) {
+    try {
+      await writeCameraFile(repl, bootPath, originalBoot, true);
+      await verifyCameraFile(repl, bootPath, originalBoot);
+      onStatus("The boot write failed. The original boot.py was put back, so the camera can still start.");
+    } catch {
+      onStatus("The boot write failed and the original boot.py could not be confirmed.");
+    }
+    throw error;
+  }
+  try {
+    await execRaw(repl, `import os\nos.remove(${JSON.stringify(staging)})`, CAMERA_LIST_TIMEOUT_MS);
+  } catch {
+    // The staging copy is not used at boot.
+  }
 }
 
 /** Re-append the delayed launcher if it is missing, and clear a stale auto-start flag. */
@@ -704,8 +740,7 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     if (original?.bootText.trim()) {
       const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
       onStatus("Boot launcher was missing. Writing the delayed launcher before stock boot.");
-      await writeCameraFile(session.repl, bootPath, autoBoot, true);
-      await verifyCameraFile(session.repl, bootPath, autoBoot);
+      await writeBootKeepingCameraBootable(session.repl, root, bootPath, autoBoot, original.bootText, onStatus);
     }
   }
   await execRaw(session.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
@@ -719,19 +754,21 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
   const root = rememberedCameraRoot() || found.root;
   let original = readOriginalStockBackup();
   if (!original) {
-    original = bundledOwnerOriginal(root);
-    importOriginalStockBackup(JSON.stringify(original));
-    onStatus("Phone backup is missing. Restore will use the recorded owner original: remove the bridge files and do not write the community main.py.");
+    original = await readCameraOriginal(active.repl, root);
+    if (original) {
+      importOriginalStockBackup(JSON.stringify(original));
+      onStatus("Original stock backup recovered from the camera.");
+    }
+  }
+  if (!original?.bootText.trim()) {
+    throw new Error("Restore stopped. No saved original boot.py was found, so the camera was left unchanged.");
   }
   const plan = restorePlan(original);
   onStatus("Restoring the original stock camera files…");
   if (!plan.writeBoot) {
     throw new Error("Restore stopped. The saved original boot.py is missing, so boot.py was left unchanged.");
   }
-  await writeCameraFile(active.repl, cameraFilePath(root, "boot.py"), plan.writeBoot, true, (done, total) => {
-    onStatus(`Restoring boot.py, part ${done} of ${total}…`);
-  });
-  await verifyCameraFile(active.repl, cameraFilePath(root, "boot.py"), plan.writeBoot);
+  await writeBootKeepingCameraBootable(active.repl, root, cameraFilePath(root, "boot.py"), plan.writeBoot, plan.writeBoot, onStatus);
   if (plan.removeMain) {
     try {
       await execRaw(active.repl, `import os\nos.remove(${JSON.stringify(cameraFilePath(root, "main.py"))})`, CAMERA_LIST_TIMEOUT_MS);
@@ -744,7 +781,7 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
     });
     await verifyCameraFile(active.repl, cameraFilePath(root, "main.py"), plan.writeMain);
   }
-  for (const name of plan.removeBridgeFiles) {
+  for (const name of [...plan.removeBridgeFiles, "rd_auto_pending", "rd_session_stock", "boot.py.rdnew"]) {
     try {
       await execRaw(active.repl, `import os\nos.remove(${JSON.stringify(cameraFilePath(root, name))})`, CAMERA_LIST_TIMEOUT_MS);
     } catch {
@@ -794,8 +831,14 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
     onStatus(attempt === 1 ? "Taking a test picture…" : `Trying the test picture again (${attempt} of 3)…`);
     try {
       if (attempt > 1) {
+        try {
+          const active = await requireSession(onStatus, preferMock);
+          await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 1000 : 4000);
+        } catch {
+          // A reset often drops the USB reply. The next attempt opens the camera again.
+        }
         await disconnectCameraInstall();
-        await sleep(preferMock ? 20 : 800);
+        await sleep(preferMock ? 20 : CAMERA_RESET_WAIT_MS);
       }
       const active = await requireSession(onStatus, preferMock);
       const text = await execRaw(active.repl, cameraSnapshotScript(), preferMock ? 8000 : 30000);

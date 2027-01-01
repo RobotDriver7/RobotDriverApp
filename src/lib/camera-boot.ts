@@ -12,8 +12,15 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
     || !text.startsWith("# " + CAMERA_BOOT_APPEND_MARK)
     || !text.includes("start_new_thread")
     || !text.includes("time.sleep(12)")
+    || !text.includes("launch-auto-nothread")
     || text.includes("sys.exit()")
     || text.includes("Firmware then runs main.py");
+}
+
+/** Installed boot keeps the saved stock text after the delayed launcher. */
+export function cameraBootKeepsStock(liveBoot: string, stockBoot: string): boolean {
+  const stock = stockBoot.replace(/\s+$/, "");
+  return !!liveBoot && !!stock && liveBoot.includes(CAMERA_BOOT_APPEND_MARK) && liveBoot.includes(stock);
 }
 
 export function cameraBootWithAutoLaunch(stockBoot: string, append: string): string {
