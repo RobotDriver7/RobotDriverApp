@@ -1,7 +1,6 @@
 # RobotDriver camera launcher.
-# The factory screen starts first. This script runs after Standby returns to
-# HUENIT home and the unlabeled button is held about 2 seconds, or after the
-# phone starts the script. Stock firmware starts this file. boot.py is left stock.
+# Stock HUENIT home loads first. This script runs after the delayed launcher
+# or after Standby, about 10 seconds, and a 2 second hold of the unlabeled button.
 try:
     import gc
     gc.collect()
@@ -11,6 +10,11 @@ try:
     except Exception:
         pass
     import bridge
+    try:
+        import os
+        os.remove("/flash/rd_auto_pending")
+    except Exception:
+        pass
 except Exception as e:
     try:
         import rd_heap

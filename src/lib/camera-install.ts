@@ -48,6 +48,7 @@ import {
 import { readSharedBackup, saveSharedBackup } from "./native-link";
 import { bundledOwnerOriginal } from "./stock-original";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./camera-buttons";
+import { cameraBootWithAutoLaunch, CAMERA_BOOT_APPEND_MARK } from "./camera-boot";
 
 export interface CameraPortInfo {
   label: string;
@@ -532,7 +533,9 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   } catch {
     liveBoot = "";
   }
-  if (liveBoot && looksLikeStockBoot(liveBoot) && liveBoot !== original.bootText) {
+  const liveIsOriginal = liveBoot === original.bootText;
+  const liveIsAppended = !!liveBoot && liveBoot.startsWith(original.bootText.replace(/\s+$/, "")) && liveBoot.includes(CAMERA_BOOT_APPEND_MARK);
+  if (liveBoot && looksLikeStockBoot(liveBoot) && !liveIsOriginal && !liveIsAppended) {
     throw new Error("Install stopped. The camera boot.py does not match the saved original.");
   }
   onStatus("Original boot.py is backed up. Writing the camera update…");
@@ -575,23 +578,24 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, mainPath, main);
-  onStatus("Restoring stock boot.py so the camera opens HUENIT home.");
-  await writeCameraFile(active.repl, bootPath, original.bootText, true, (done, total) => {
-    onStatus(`Restoring stock boot.py, part ${done} of ${total}…`);
+  const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
+  onStatus("Keeping stock boot.py and appending the delayed launcher.");
+  await writeCameraFile(active.repl, bootPath, autoBoot, true, (done, total) => {
+    onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
   });
-  await verifyCameraFile(active.repl, bootPath, original.bootText);
+  await verifyCameraFile(active.repl, bootPath, autoBoot);
   const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
   if (savedBoot !== original.bootText) {
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
-  const restoredBoot = await readCameraFile(active.repl, bootPath);
-  if (restoredBoot !== original.bootText) {
-    throw new Error("Install stopped. Stock boot.py was not restored.");
+  const writtenBoot = await readCameraFile(active.repl, bootPath);
+  if (writtenBoot !== autoBoot || !writtenBoot.startsWith(original.bootText.replace(/\s+$/, ""))) {
+    throw new Error("Install stopped. Stock boot.py was not kept ahead of the delayed launcher.");
   }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   await disconnectCameraInstall();
-  onStatus(`Camera update installed. Version ${version}. Stock boot.py is restored. Press Standby once, then hold the unlabeled button for 2 seconds.`);
+  onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept. After HUENIT home loads, the camera starts the script. If it does not answer, press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
 
@@ -657,7 +661,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),
@@ -696,16 +700,10 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
 }
 
 export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
-  onStatus("Starting the camera screen…");
-  const active = await requireSession(onStatus, preferMock);
-  const root = cameraRoot || rememberedCameraRoot() || "/flash";
-  const path = cameraFilePath(root, "main.py");
-  try {
-    await execRaw(active.repl, `exec(open(${JSON.stringify(path)}).read())`, preferMock ? 800 : 1200);
-  } catch (error) {
-    logBle(`camera start ended the USB reply: ${error instanceof Error ? error.message : "start"}`);
-  }
-  await disconnectCameraInstall();
+  // Manual launch only. Do not enter the REPL or exec main.py after install.
+  void preferMock;
+  if (cameraInstallConnected()) await disconnectCameraInstall();
+  onStatus("Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.");
 }
 
 export async function writeCameraModelFile(text: string, onStatus: (text: string) => void, preferMock = false): Promise<void> {

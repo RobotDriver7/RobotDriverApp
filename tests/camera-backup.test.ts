@@ -139,13 +139,16 @@ describe("camera source and buttons", () => {
   });
 
   it("names Standby and the unlabeled button in the app", () => {
-    expect(CAMERA_START_SCRIPT).toMatch(/Hold the unlabeled button for 2 seconds/);
+    expect(CAMERA_START_SCRIPT).toMatch(/wait about 10 seconds for the HUENIT software to load/);
+    expect(CAMERA_START_SCRIPT).toMatch(/hold the unlabeled button for about 2 seconds/);
+    expect(CAMERA_START_SCRIPT).not.toMatch(/twice/);
     expect(cameraButtonForStep("reset")).not.toMatch(/power the arm off/);
     expect(CAMERA_START_SCRIPT).toMatch(/phone USB cable/);
     expect(CAMERA_START_SCRIPT).toMatch(/arm is not used/);
     expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
     expect(html).toMatch(/id="camera-source"/);
-    expect(html).toMatch(/Hold the unlabeled button for 2 seconds/);
+    expect(html).toMatch(/hold the unlabeled button for about 2 seconds/);
+    expect(html).not.toMatch(/press the unlabeled button twice/);
     expect(html).toMatch(/id="camera-auto-launch"/);
     expect(html).toMatch(/id="lineup-preview"/);
     expect(html).toMatch(/id="nudge-up"/);

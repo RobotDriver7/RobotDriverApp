@@ -12,11 +12,12 @@ for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))
 
-boot = open(os.path.join(CAM, "boot.py")).read()
+boot = open(os.path.join(CAM, "rd_boot_append.py")).read()
 bridge = open(os.path.join(CAM, "bridge.py")).read()
 menu = open(os.path.join(CAM, "menu.py")).read()
-assert "import bridge" in boot
-assert "f.read()" not in boot.split("def launch", 1)[1]
+assert "time.sleep(12)" in boot and "exec(src)" in boot
+later = boot.split("def _rd_later", 1)[1]
+assert later.index("time.sleep(12)") < later.index("_rd_start_main()")
 assert "to_bytes" not in bridge and "to_bytes" not in menu
 assert "dual_buff=True" not in bridge
 assert "stage" in menu

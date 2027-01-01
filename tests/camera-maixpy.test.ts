@@ -62,7 +62,7 @@ describe("MaixPy camera scripts", () => {
     expect(heap).toMatch(/freq\.conf\.bak/);
     expect(heap).not.toMatch(/gc_heap_size\([^)]/);
     const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
-    expect(boot).toMatch(/launch-auto/);
+    expect(boot).toMatch(/delayed launcher/);
     expect(main).toMatch(/launch-manual/);
     expect(boot).not.toMatch(/gc_heap_size\(/);
     expect(main).not.toMatch(/gc_heap_size\(/);

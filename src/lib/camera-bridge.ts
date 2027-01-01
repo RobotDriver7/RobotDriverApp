@@ -5,7 +5,7 @@ export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
 export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMERA_CHUNK_BYTES = 45;
 export const CAMERA_HEARTBEAT_STALE_MS = 8000;
-export const CAMERA_BRIDGE_VERSION = 15;
+export const CAMERA_BRIDGE_VERSION = 16;
 
 export interface CameraImageHeader {
   bytes: number;
@@ -160,7 +160,7 @@ export function classifyCameraPing(input: {
   return {
     kind: "no-pong",
     message:
-      "The arm answered ok, but the camera did not reply CAMPONG. Press Standby once to reach HUENIT home. Hold the unlabeled button for 2 seconds. The picture is taken over the phone USB cable. The arm is not used.",
+      "The arm answered ok, but the camera did not reply CAMPONG. Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. The picture is taken over the phone USB cable. The arm is not used.",
   };
 }
 

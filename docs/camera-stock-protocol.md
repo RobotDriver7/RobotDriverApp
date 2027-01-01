@@ -63,7 +63,7 @@ Heap logging writes `gc.mem_free()`, `Maix.utils.heap_free()`, and `utils.gc_hea
 
 ## Launch path
 
-v-teach-1 did not replace `boot.py`. The camera booted to HUENIT home. Standby once, then hold the unlabeled button for 2 seconds, and stock firmware started `/flash/main.py`. That launch ran reliably. From v-camera-fix-6, install wrote a RobotDriver `boot.py` that started the bridge at power-on, before the stock launcher had set up the camera. Install now restores the saved stock `boot.py` and writes `main.py` only. Auto-launch stays off. `main.py` logs `launch-manual` heap numbers. The unused auto launcher logs `launch-auto` only if `/flash/rd_auto_launch` is present.
+v-teach-1 did not replace `boot.py`. The camera booted to HUENIT home. Standby once, then hold the unlabeled button for 2 seconds, and stock firmware started `/flash/main.py`. That launch ran reliably. From v-camera-fix-6, install wrote a RobotDriver `boot.py` that started the bridge at power-on, before the stock launcher had set up the camera. Install keeps the saved stock `boot.py` and appends a delayed launcher. The append returns immediately, waits 12 seconds so HUENIT home can finish loading, then runs `/flash/main.py` the same way the unlabeled-button hold does. It does not exec `main.py` before stock init. The stock flash dump and the public camera repos do not include the owner's 1194-character `boot.py` or the frozen button handler, so the auto path uses that same post-home start of `/flash/main.py`. `main.py` logs `launch-manual` heap numbers. The delayed launcher logs `launch-auto`. If an auto start never clears `/flash/rd_auto_pending`, the next boot stays on stock home and the boot after that retries auto launch.
 
 ## Stock camera scripts
 
@@ -82,7 +82,7 @@ The dumped `main.py` streams pictures on the camera USB port:
 - It does not run color, shape, blob, or line detection
 - It does not accept host commands that return a bounding box
 
-The proven start is the stock path. Press Standby once to reach HUENIT home, then hold the unlabeled button for 2 seconds. Stock firmware starts `/flash/main.py`. Auto-launch stays off. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
+The proven start is the stock path. Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. Stock firmware starts `/flash/main.py`. Auto-launch uses that same start after home has loaded. If the script does not answer, the phone shows the manual sequence. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
 
 ## On-camera vision APIs
 
