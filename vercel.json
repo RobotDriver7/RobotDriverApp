@@ -1,4 +1,10 @@
 {
+  "rewrites": [
+    {
+      "source": "/download/RobotDriver.apk",
+      "destination": "/__cursor/assets/RobotDriver.apk"
+    }
+  ],
   "headers": [
     {
       "source": "/download/RobotDriver.apk",
