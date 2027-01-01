@@ -20,26 +20,50 @@ def _log(text):
             pass
 
 
-def _button_held():
+def _crash(text):
+    _log(text)
     try:
+        f = open("/flash/rd_crash.txt", "w")
+        f.write(text)
+        f.close()
+    except Exception:
+        pass
+    try:
+        import lcd
+        import image
+        lcd.init()
+        img = image.Image(size=(320, 240))
+        img.draw_rectangle(0, 0, 320, 240, color=(28, 32, 40), fill=True)
+        img.draw_string(8, 8, "RobotDriver stopped", color=(220, 90, 70), scale=1)
+        img.draw_string(8, 32, str(text)[:36], color=(244, 241, 234), scale=1)
+        lcd.display(img)
+    except Exception:
+        pass
+
+
+def _button_held():
+    # Only trust a named boot key. A guessed pin that reads low would skip
+    # RobotDriver on every power-on and open the stock HUENIT app.
+    try:
+        from board import board_info
+        info = board_info()
+        if not hasattr(info, "BOOT_KEY"):
+            _log("skip check: no BOOT_KEY")
+            return False
+        pin = info.BOOT_KEY
         from Maix import GPIO
         from fpioa_manager import fm
         import time
-        pin = 16
-        try:
-            from board import board_info
-            info = board_info()
-            if hasattr(info, "BOOT_KEY"):
-                pin = info.BOOT_KEY
-        except Exception:
-            pass
         fm.register(pin, fm.fpioa.GPIOHS0, force=True)
         key = GPIO(GPIO.GPIOHS0, GPIO.IN, GPIO.PULL_UP)
-        if key.value() != 0:
+        first = key.value()
+        _log("boot key %d" % first)
+        if first != 0:
             return False
         time.sleep_ms(SKIP_HOLD_MS)
         return key.value() == 0
-    except Exception:
+    except Exception as e:
+        _log("skip check failed: " + str(e))
         return False
 
 
@@ -91,7 +115,7 @@ def launch():
         exec(src)
         return "bridge"
     except Exception as e:
-        _log("bridge failed: " + str(e))
+        _crash("bridge failed: " + str(e))
         _run_stock()
         return "fallback"
 

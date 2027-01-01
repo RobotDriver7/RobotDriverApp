@@ -82,7 +82,7 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
-import { countdownAndSnapCameraUsb, pingCameraUsbScript, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { sleep } from "./lib/camera-repl";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
@@ -10313,6 +10313,12 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         const early = await pingCameraUsbScript(1500);
         pingVersion = early.version;
         logBle(`setup: early camera ping ${early.line || "none"}`);
+        try {
+          const crash = await readCameraCrashLog();
+          if (crash) logBle(`setup: camera crash log ${crash}`);
+        } catch (error) {
+          logBle(`setup: camera crash log unread: ${error instanceof Error ? error.message : "log"}`);
+        }
       } catch (error) {
         logBle(`setup: early camera ping failed: ${error instanceof Error ? error.message : "ping"}`);
       }

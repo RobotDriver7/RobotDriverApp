@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 9
+BRIDGE_VERSION = 10
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -113,6 +113,9 @@ def ensure_sensor():
     global SENSOR_OK
     import sensor
     if not SENSOR_OK:
+        if menu and menu.state.get("sensor"):
+            SENSOR_OK = True
+            return
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
         sensor.set_framesize(sensor.QVGA)
@@ -151,6 +154,14 @@ def snap(q, half):
         c = ubinascii.b2a_base64(data[i * 45:(i + 1) * 45]).strip().decode()
         send_wait("CAMD %d %s" % (i, c))
     send_wait("CAMEND")
+    data = None
+    jpg = None
+    img = None
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
 
 
 def _corners_of(blob):
@@ -706,6 +717,16 @@ while True:
                     if usb_text.startswith("CAMPING"):
                         token = usb_text[7:].strip() or "1"
                         send("CAMPONG " + token + " v%d" % BRIDGE_VERSION)
+                    elif usb_text.startswith("CAMLOG"):
+                        text = ""
+                        for path in ("/flash/rd_crash.txt", "/flash/rd_boot.log"):
+                            try:
+                                f = open(path)
+                                text += path + " " + f.read()[:120] + " | "
+                                f.close()
+                            except Exception:
+                                pass
+                        send("CAMLOG " + (text or "none").replace("\n", " ")[:160])
                     elif usb_text.startswith("CAMCOUNT"):
                         try:
                             if menu:
@@ -719,8 +740,8 @@ while True:
                                 menu.set_mode("Capturing")
                                 menu.tick()
                             parts = usb_text.split()
-                            q = int(parts[1]) if len(parts) > 1 else 35
-                            snap(max(1, min(100, q)), len(parts) > 2 and parts[2] == "half")
+                            q = int(parts[1]) if len(parts) > 1 else 25
+                            snap(max(1, min(40, q)), True)
                             if menu:
                                 menu.set_mode("Ready")
                         except Exception as e:
@@ -818,7 +839,7 @@ while True:
                         menu.tick()
                     parts = s.split()
                     q = int(parts[1]) if len(parts) > 1 else 35
-                    snap(max(1, min(100, q)), len(parts) > 2 and parts[2] == "half")
+                    snap(max(1, min(40, q)), True)
                     if menu:
                         menu.set_mode("Ready")
                 except Exception as e:
@@ -850,6 +871,17 @@ while True:
                 menu.set_mode("Ready")
             menu.set_status(model="Bridge" if rec else "")
             menu.tick()
-    except Exception:
+    except Exception as e:
+        try:
+            f = open("/flash/rd_crash.txt", "w")
+            f.write(str(e))
+            f.close()
+        except Exception:
+            pass
+        if menu:
+            try:
+                menu.show_error(e)
+            except Exception:
+                pass
         time.sleep(0.2)
     time.sleep_ms(20)

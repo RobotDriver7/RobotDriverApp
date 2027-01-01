@@ -78,6 +78,9 @@ sys.modules["Maix"] = FakeMaix("Maix")
 fm_mod = FakeFm("fpioa_manager")
 fm_mod.fm = fm_mod
 sys.modules["fpioa_manager"] = fm_mod
+board = types.ModuleType("board")
+board.board_info = lambda: types.SimpleNamespace(BOOT_KEY=16)
+sys.modules["board"] = board
 
 # Normal launch runs the bridge.
 held = False

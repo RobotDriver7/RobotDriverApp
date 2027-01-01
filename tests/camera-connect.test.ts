@@ -28,6 +28,13 @@ describe("camera connect flow", () => {
     expect(main).toMatch(/Countdown/);
     expect(bridge).toMatch(/CAMCOUNT/);
     expect(bridge).toMatch(/show_countdown/);
+    expect(bridge).toMatch(/rd_crash\.txt/);
+    expect(bridge).toMatch(/CAMLOG/);
+    expect(bridge).not.toMatch(/quality=60/);
+    const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
+    expect(menu).toMatch(/show_error/);
+    expect(menu).toMatch(/gc\.collect/);
+    expect(boot).toMatch(/no BOOT_KEY/);
   });
 
   it("does not reset the camera during install or restore", () => {

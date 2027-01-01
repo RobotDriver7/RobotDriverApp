@@ -260,9 +260,32 @@ def _draw_ripple(img):
 
 def _blank():
     import image
-    img = image.Image(size=(W, H))
+    img = state.get("canvas")
+    if img is None:
+        img = image.Image(size=(W, H))
+        state["canvas"] = img
     img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
     return img
+
+
+def show_error(text):
+    message = str(text)[:80]
+    state["note"] = message
+    try:
+        f = open("/flash/rd_crash.txt", "w")
+        f.write(message)
+        f.close()
+    except Exception:
+        pass
+    try:
+        canvas = _blank()
+        canvas.draw_string(8, 8, "Camera error", color=(220, 90, 70), scale=2)
+        canvas.draw_string(8, 48, message[:28], color=INK, scale=1)
+        canvas.draw_string(8, 68, message[28:56], color=INK, scale=1)
+        canvas.draw_string(8, 200, "Touch still works", color=GREEN, scale=1)
+        _show(canvas)
+    except Exception:
+        pass
 
 
 def _show(img):
@@ -405,17 +428,8 @@ def _take_snap():
 
 
 def _stream(img):
-    usb = _usb()
-    if not usb:
-        state["streaming"] = False
-        return
-    try:
-        jpg = img.compress(quality=60)
-        usb.write(jpg)
-        state["streaming"] = True
-        state["phone"] = True
-    except Exception:
-        state["streaming"] = False
+    # Do not compress and stream every frame. A 320x240 JPEG each loop exhausts the K210 heap.
+    state["streaming"] = False
 
 
 def _sensor():
@@ -430,6 +444,8 @@ def _sensor():
         sensor.set_vflip(1)
         sensor.set_hmirror(1)
         state["sensor"] = True
+        state["lcd"] = False
+        _lcd()
         return True
     except Exception:
         return False
@@ -516,7 +532,10 @@ def tick():
             _draw_home(canvas)
         _draw_ripple(canvas)
         _show(canvas)
-        if sensor_img is not None:
-            _stream(sensor_img)
-    except Exception:
-        pass
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
+    except Exception as e:
+        show_error(e)

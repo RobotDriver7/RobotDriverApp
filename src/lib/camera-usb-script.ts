@@ -34,6 +34,15 @@ async function waitFor(lines: string[], test: (line: string) => boolean, timeout
   return null;
 }
 
+/** Read the camera crash log over the phone USB cable. */
+export async function readCameraCrashLog(timeoutMs = 1500): Promise<string> {
+  return withUsbScript(async (write, lines) => {
+    await write("CAMLOG");
+    const line = await waitFor(lines, (item) => /\bCAMLOG\b/i.test(item), timeoutMs);
+    return line || "";
+  });
+}
+
 /** Ask the running camera script over the phone USB cable. The arm is not used. */
 export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string }> {
   return withUsbScript(async (write, lines) => {

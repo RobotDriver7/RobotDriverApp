@@ -7,7 +7,7 @@ import { cameraPayload } from "./camera-bridge";
 
 export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMFIND_MIN_CONFIDENCE = 0.55;
-export const BRIDGE_VERSION = 9;
+export const BRIDGE_VERSION = 10;
 
 const KINDS: ShapeKind[] = ["triangle", "square", "rectangle", "circle", "oval", "unknown"];
 
