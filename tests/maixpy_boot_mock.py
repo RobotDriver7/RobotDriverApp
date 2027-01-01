@@ -66,32 +66,39 @@ stock = "events.append('stock')\n"
 append = real_open("/workspace/public/camera/rd_boot_append.py").read()
 boot = append + "\n" + stock
 
+def run_boot():
+    try:
+        exec(boot, {"events": events, "__name__": "boot"})
+    except SystemExit:
+        # Firmware runs main.py only when boot.py leaves the friendly REPL.
+        if "stock" not in events:
+            exec(files["/flash/main.py"], {"events": events})
+
 events.clear()
-exec(boot, {"events": events, "__name__": "boot"})
-assert "sleep-2" in events, events
-assert events.index("main") > events.index("sleep-2"), events
-assert "stock" not in events or events.index("main") < events.index("stock"), events
+run_boot()
+assert "main" in events, events
+assert "stock" not in events, events
 assert "launch-auto" in files.get("/flash/rd_crash.txt", "")
-assert "/flash/rd_auto_pending" in files
 
 # Next boot sees the unfinished auto start and stays on stock home.
+files["/flash/rd_auto_pending"] = "1"
 events.clear()
-exec(boot, {"events": events, "__name__": "boot"})
+run_boot()
 assert events == ["stock"], events
 assert "launch-auto-fallback" in files.get("/flash/rd_crash.txt", "")
 assert "/flash/rd_auto_pending" not in files
 
 # The boot after that retries auto launch and does not start stock.
 events.clear()
-exec(boot, {"events": events, "__name__": "boot"})
+run_boot()
 assert "main" in events, events
-assert "stock" not in events or events.index("main") < events.index("stock"), events
+assert "stock" not in events, events
 
 # A requested HUENIT home session starts stock and does not launch the script.
 files.pop("/flash/rd_auto_pending", None)
 files["/flash/rd_session_stock"] = "1"
 events.clear()
-exec(boot, {"events": events, "__name__": "boot"})
+run_boot()
 assert events == ["stock"], events
 assert "/flash/rd_session_stock" not in files
 print("boot fallback ok")

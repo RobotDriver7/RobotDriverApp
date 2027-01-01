@@ -9,12 +9,13 @@ try:
         rd_heap.log("launch-manual")
     except Exception:
         pass
-    import bridge
     try:
-        import os
-        os.remove("/flash/rd_auto_pending")
+        f = open("/flash/rd_auto_pending", "w")
+        f.write("1")
+        f.close()
     except Exception:
         pass
+    import bridge
 except Exception as e:
     try:
         import rd_heap

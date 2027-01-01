@@ -489,20 +489,49 @@ export async function backupCameraMain(onStatus: (text: string) => void, preferM
   return backupDiscoveredFiles(active.repl, onStatus);
 }
 
+const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+
+async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boolean> {
+  for (const name of CAMERA_HASH_FILES) {
+    const expected = relocateCameraSource(await loadCameraText(`/camera/${name}`), root);
+    try {
+      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
+  const found = await discoverCamera(active.repl);
+  const root = found.root || rememberedCameraRoot() || "/flash";
+  let version = 0;
   try {
-    const found = await discoverCamera(active.repl);
-    const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
-    const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
-    onStatus(version ? `Installed camera version ${version}.` : "This camera is still on the original software.");
-    return Number.isFinite(version) ? version : 0;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "version read failed";
-    logBle(`camera version read failed: ${message}`);
-    onStatus("Could not read the camera bridge version. The camera may still have bridge files.");
+    const stamp = await readCameraFile(active.repl, cameraFilePath(root, "rd_version"));
+    version = Number(stamp.trim().split(/\s+/)[0] || 0);
+  } catch {
+    version = 0;
+  }
+  if (!version) {
+    try {
+      const bridge = await readCameraFile(active.repl, cameraFilePath(root, "bridge.py"));
+      version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "version read failed";
+      logBle(`camera version read failed: ${message}`);
+      onStatus("Could not read the camera version file. The camera may still have bridge files.");
+      return 0;
+    }
+  }
+  if (version && !(await cameraFileHashesMatch(active.repl, root))) {
+    onStatus(`Installed camera version ${version}, but a camera file hash did not match.`);
+    logBle(`setup: camera file hash mismatch at version ${version}`);
     return 0;
   }
+  onStatus(version ? `Installed camera version ${version}.` : "This camera is still on the original software.");
+  return Number.isFinite(version) ? version : 0;
 }
 
 export async function installCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<{ version: number; backup: string }> {
@@ -626,6 +655,7 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   await healCameraBootLauncher(onStatus);
   await execRaw(active.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${version}\n`, true);
   onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
@@ -764,6 +794,19 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
     }
   }
   throw new Error(`${last} ${CAMERA_START_SCRIPT} ${CAMERA_RESET_STANDBY}`);
+}
+
+/** Start main.py from the raw REPL, the same way the boot launcher hands off to firmware. */
+export async function relaunchCameraScript(onStatus: (text: string) => void, preferMock = false): Promise<void> {
+  const active = await requireSession(onStatus, preferMock);
+  onStatus("Launcher did not start the script. Starting main.py from the REPL.");
+  logBle("setup: launcher did not start the script after reset; relaunching main.py from the REPL");
+  try {
+    await execRaw(active.repl, "import gc\ngc.collect()\nf=open('/flash/main.py')\ns=f.read()\nf.close()\nexec(s)", preferMock ? 1000 : 4000);
+  } catch {
+    // main.py stays in the bridge loop, so the REPL call does not return.
+  }
+  await disconnectCameraInstall(false);
 }
 
 export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {

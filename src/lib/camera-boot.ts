@@ -11,7 +11,7 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
   return pending
     || !text.startsWith("# " + CAMERA_BOOT_APPEND_MARK)
     || text.includes("start_new_thread")
-    || !text.includes("Stock HUENIT stays stopped");
+    || !text.includes("MaixPy runs boot.py, then main.py");
 }
 
 export function cameraBootWithAutoLaunch(stockBoot: string, append: string): string {

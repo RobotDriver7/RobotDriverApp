@@ -46,6 +46,7 @@ export class CameraSerialSim implements BytePort {
   private raw = false;
   stale = false;
   pendingLaunch = false;
+  launcherBroken = false;
 
   constructor(scenario: CameraSimScenario, scriptVersion = CAMERA_BRIDGE_VERSION) {
     this.mode = scenario;
@@ -117,7 +118,7 @@ export class CameraSerialSim implements BytePort {
     if (text.includes("\x02") || text.includes("\x03")) this.raw = false;
     if ((text === "\x04" && this.inRepl() && !this.raw) || text.includes("machine.reset")) {
       this.stale = true;
-      this.pendingLaunch = !this.pendingFlag;
+      this.pendingLaunch = !this.pendingFlag && !this.launcherBroken;
       this.mode = "stock-home";
       return;
     }
@@ -130,6 +131,11 @@ export class CameraSerialSim implements BytePort {
       if (text.includes("\x03") || text.includes("\x01") || this.inRepl()) {
         this.mode = "stock-repl";
         await this.repl.write(data);
+        if (text.includes("main.py") && text.includes("exec")) {
+          this.mode = "script-current";
+          this.scriptVersion = CAMERA_BRIDGE_VERSION;
+          this.emit(`RDCAM READY v${this.scriptVersion}\n`);
+        }
         return;
       }
     }

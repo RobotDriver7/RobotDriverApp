@@ -1,7 +1,8 @@
 # RobotDriver camera boot
-# Auto launch stays on this thread. Stock HUENIT stays stopped, so only this
-# script owns the LCD, touch, LEDs, and UARTs. Stock starts only after a failed
-# auto start or when HUENIT home was requested.
+# MaixPy runs boot.py, then main.py only if boot.py returns in the friendly REPL.
+# Stock HUENIT boot never returns, so auto launch must leave boot.py before stock
+# starts. Firmware then runs main.py. Stock runs only after a failed auto start
+# or when HUENIT home was requested.
 def _rd_exists(path):
     try:
         f = open(path)
@@ -17,36 +18,7 @@ def _rd_remove(path):
     except Exception:
         pass
 
-def _rd_write(path, text):
-    try:
-        f = open(path, "w")
-        f.write(text)
-        f.close()
-    except Exception:
-        pass
-
-def _rd_start_main():
-    try:
-        import gc
-        gc.collect()
-        try:
-            import rd_heap
-            rd_heap.log("launch-auto")
-        except Exception:
-            pass
-        _rd_write("/flash/rd_auto_pending", "1")
-        f = open("/flash/main.py")
-        src = f.read()
-        f.close()
-        exec(src)
-    except Exception as e:
-        try:
-            import rd_heap
-            rd_heap.log("launch-auto-fail", e)
-        except Exception:
-            pass
-
-def _rd_schedule():
+def _rd_run_stock():
     if _rd_exists("/flash/rd_auto_pending"):
         # Last auto start did not reach ready. Stay on stock home this boot.
         _rd_remove("/flash/rd_auto_pending")
@@ -55,7 +27,7 @@ def _rd_schedule():
             rd_heap.log("launch-auto-fallback")
         except Exception:
             pass
-        return
+        return True
     if _rd_exists("/flash/rd_session_stock"):
         _rd_remove("/flash/rd_session_stock")
         try:
@@ -63,12 +35,15 @@ def _rd_schedule():
             rd_heap.log("launch-stock-session")
         except Exception:
             pass
-        return
+        return True
     try:
-        import time
-        time.sleep(2)
+        import rd_heap
+        rd_heap.log("launch-auto")
     except Exception:
         pass
-    _rd_start_main()
+    return False
 
-_rd_schedule()
+if not _rd_run_stock():
+    # Leave friendly REPL so MaixPy runs main.py. Stock stays stopped.
+    import sys
+    sys.exit()

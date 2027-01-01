@@ -41,6 +41,6 @@ describe("camera first step from the fix-19 log", () => {
     expect(cameraBootNeedsHeal("stock\n# RobotDriver camera boot\n", false)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\nstock\n", true)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\n", false)).toBe(true);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nStock HUENIT stays stopped\n", false)).toBe(false);
+    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nMaixPy runs boot.py, then main.py\n", false)).toBe(false);
   });
 });

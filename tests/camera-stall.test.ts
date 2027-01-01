@@ -54,7 +54,7 @@ describe("camera script wait stall", () => {
   it("does not interrupt the script that setup just started", () => {
     expect(install).toMatch(/disconnectCameraInstall\(false\)/);
     expect(install).toMatch(/machine\.reset/);
-    expect(install).not.toMatch(/exec\(s\)/);
+    expect(install).toMatch(/relaunchCameraScript/);
     expect(main).toMatch(/picture retry/);
     expect(main).not.toMatch(/Waiting for the camera script/);
   });
@@ -69,7 +69,8 @@ describe("camera script wait stall", () => {
 
   it("launches the script on arm power with no phone attached", () => {
     expect(boot).not.toMatch(/phone|CAMPING|USB/i);
-    expect(boot).toMatch(/_rd_start_main/);
+    expect(boot).toMatch(/sys\.exit/);
+    expect(boot).toMatch(/main\.py/);
     expect(bridge).toMatch(/UART1/);
     expect(bridge).toMatch(/menu\.boot\(u\)/);
     expect(menu).toMatch(/Link: Arm \(UART\)/);

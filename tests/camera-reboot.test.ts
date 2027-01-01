@@ -52,6 +52,36 @@ describe("camera install reboot", () => {
     expect(sim.mode).toBe("stock-home");
   });
 
+  it("does not reinstall a power-cycled camera that is on stock home with current files", async () => {
+    const sim = new CameraSerialSim("stock-home");
+    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+    for (const name of names) {
+      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
+    }
+    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
+    sim.files.set("/flash/rd_version", "20\n");
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(result.reinstalled).toBe(false);
+    expect(result.pictureBytes).toBeGreaterThan(100);
+  }, 60000);
+
+  it("relaunches from the REPL when reset leaves the launcher unfired", async () => {
+    const sim = new CameraSerialSim("stock-home");
+    sim.launcherBroken = true;
+    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+    for (const name of names) {
+      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
+    }
+    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
+    sim.files.set("/flash/rd_version", "20\n");
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(result.reinstalled).toBe(false);
+    expect(result.log.join(" ")).toMatch(/launcher did not start/);
+    expect(result.pictureBytes).toBeGreaterThan(100);
+  }, 60000);
+
   it("keeps the original backup unchanged on a later install", () => {
     const store = new Map<string, string>();
     const target = {

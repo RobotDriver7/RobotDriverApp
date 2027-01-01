@@ -8,6 +8,7 @@ import {
   installCameraBridge,
   readInstalledCameraVersion,
   startCameraSoftware,
+  relaunchCameraScript,
 } from "./camera-install";
 import { cameraNeedsUpdate } from "./setup-assistant";
 import { planCameraConnect } from "./camera-connect";
@@ -21,6 +22,7 @@ export interface CameraSetupRunResult {
   move: string;
   pictureBytes: number;
   installedVersion: number | null;
+  reinstalled: boolean;
   bootHealed: boolean;
   armWrites: number;
   log: string[];
@@ -77,6 +79,7 @@ export async function runSimulatedCameraSetup(
       move: nextCameraSetupMove(state),
       pictureBytes: 0,
       installedVersion: null,
+      reinstalled: false,
       bootHealed: false,
       armWrites: sim.armWrites.length,
       log,
@@ -100,7 +103,7 @@ export async function runSimulatedCameraSetup(
 
   if (move === "picture" && (state === "script-current" || state === "button-mid" || state === "script-error")) {
     const pictureBytes = await snapScript(sim);
-    return { state, move, pictureBytes, installedVersion: sim.scriptVersion, bootHealed: false, armWrites: sim.armWrites.length, log };
+    return { state, move, pictureBytes, installedVersion: sim.scriptVersion, reinstalled: false, bootHealed: false, armWrites: sim.armWrites.length, log };
   }
 
   if (move === "picture" || move === "update" || move === "enter-repl" || state === "script-outdated") {
@@ -122,12 +125,20 @@ export async function runSimulatedCameraSetup(
     await healCameraBootLauncher(note);
     const fileVersion = await readInstalledCameraVersion(note, true);
     const plan = planCameraConnect({ pingVersion: state === "script-outdated" ? sim.scriptVersion : null, fileVersion });
+    let reinstalled = false;
     if (plan === "install" || cameraNeedsUpdate(fileVersion || 0)) {
       await backupCameraMain(note, true);
       await installCameraBridge(note, true);
+      reinstalled = true;
     }
     await startCameraSoftware(note, true);
-    const heard = cameraScriptHeard(await readFor(sim, 15));
+    let heard = cameraScriptHeard(await readFor(sim, 15));
+    if (!heard) {
+      note("script was not up after reset; launcher did not start it");
+      await connectCameraInstallOnPort(sim, { label: "Simulator HUECAM", mock: true }, note);
+      await relaunchCameraScript(note, true);
+      heard = cameraScriptHeard(await readFor(sim, 15));
+    }
     if (!heard) throw new Error("The simulated script did not start.");
     const pictureBytes = await snapScript(sim);
     const boot = sim.files.get("/flash/boot.py") || "";
@@ -136,6 +147,7 @@ export async function runSimulatedCameraSetup(
       move,
       pictureBytes,
       installedVersion: CAMERA_BRIDGE_VERSION,
+      reinstalled,
       bootHealed: boot.includes("RobotDriver camera boot") && !sim.files.has("/flash/rd_auto_pending"),
       armWrites: sim.armWrites.length,
       log,
@@ -147,6 +159,7 @@ export async function runSimulatedCameraSetup(
     move,
     pictureBytes: 0,
     installedVersion: null,
+    reinstalled: false,
     bootHealed: false,
     armWrites: sim.armWrites.length,
     log,

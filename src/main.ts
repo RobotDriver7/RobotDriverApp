@@ -124,6 +124,7 @@ import {
   captureCameraTestPicture,
   disconnectCameraInstall,
   startCameraSoftware,
+  relaunchCameraScript,
   writeCameraModelFile,
   checkCameraBridgeVersion,
   connectCameraInstall,
@@ -10529,6 +10530,24 @@ async function leaveRunningCameraScript(baud: number): Promise<void> {
   logBle(`setup: CAMREPL at ${baud}`);
 }
 
+async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 30_000) {
+    try {
+      const ping = await pingCameraUsbScript(1200);
+      if (ping.running) {
+        logBle(`setup: camera script answered ${ping.line}`);
+        return;
+      }
+    } catch (error) {
+      logBle(`setup: script ping after reset: ${error instanceof Error ? error.message : "no reply"}`);
+    }
+  }
+  logBle("setup: script was not up 30 s after reset; launcher did not start it");
+  onStatus("Script did not start after reset. Launching it from the REPL.");
+  await relaunchCameraScript(onStatus, false);
+}
+
 async function finishCameraFrame(mock: boolean): Promise<void> {
   setPlugStep("frame", "active");
   showCameraButtonHelp(false);
@@ -10554,6 +10573,7 @@ async function finishCameraFrame(mock: boolean): Promise<void> {
         try {
           await connectCameraInstall(() => undefined, false, true);
           await startCameraSoftware(() => undefined, false);
+          await waitForScriptOrRelaunch(() => undefined);
         } catch (relaunchError) {
           logBle(`setup: silent relaunch: ${relaunchError instanceof Error ? relaunchError.message : "failed"}`);
         }
@@ -10679,6 +10699,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       plugStatus("Camera files are current. Starting the script.");
       logBle("setup: files current, starting script without install");
       await startCameraSoftware(plugStatus, mock);
+      if (!mock) await waitForScriptOrRelaunch(plugStatus);
     } else {
       setPlugStep("backup", "active");
       await backupCameraMain(plugStatus, mock);
@@ -10713,6 +10734,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         throw new Error(cameraConnectFailure("Install update", reason));
       }
       await startCameraSoftware(plugStatus, mock);
+      if (!mock) await waitForScriptOrRelaunch(plugStatus);
     }
     await finishCameraFrame(mock);
     setPlugStep("done", "done");

@@ -301,8 +301,11 @@ exit_to_repl = False
 banner_on = True
 last_banner = t0
 phone_seen_ms = 0
-import rd_link
-rd_link.start(u, menu, led)
+try:
+    import rd_link
+    rd_link.start(u, menu, led)
+except Exception:
+    pass
 
 
 def crash_text():
@@ -330,6 +333,12 @@ def want_repl(raw):
             return True
     return False
 
+
+try:
+    import os
+    os.remove("/flash/rd_auto_pending")
+except Exception:
+    pass
 
 while True:
     try:

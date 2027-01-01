@@ -12,15 +12,14 @@ describe("delayed camera auto launch", () => {
     const boot = cameraBootWithAutoLaunch(stock, append);
     expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);
     expect(boot.indexOf(stock.trim())).toBeGreaterThan(boot.indexOf(CAMERA_BOOT_APPEND_MARK));
-    expect(append).toMatch(/time\.sleep\(2\)/);
+    expect(append).toMatch(/MaixPy runs boot\.py, then main\.py/);
+    expect(append).toMatch(/sys\.exit/);
     expect(append).not.toMatch(/start_new_thread/);
-    expect(append).toMatch(/Stock HUENIT stays stopped/);
+    expect(append).not.toMatch(/exec\(src\)/);
     expect(append).toMatch(/launch-auto/);
     expect(append).toMatch(/rd_auto_pending/);
     expect(append).toMatch(/launch-auto-fallback/);
     expect(append).toMatch(/rd_session_stock/);
-    const schedule = append.slice(append.indexOf("def _rd_schedule"));
-    expect(schedule.indexOf("time.sleep(2)")).toBeLessThan(schedule.indexOf("_rd_start_main()"));
     expect(install).toMatch(/cameraBootWithAutoLaunch/);
     expect(install).toMatch(/rd_boot_append\.py/);
     expect(install).not.toMatch(/Restoring stock boot\.py so the camera opens HUENIT home/);
