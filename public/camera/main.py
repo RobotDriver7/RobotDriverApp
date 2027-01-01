@@ -1,19 +1,17 @@
 # RobotDriver camera launcher.
-# The factory screen starts first. This script runs after the unlabeled button is held
-# about 2 seconds at the HUENIT home screen, or after the phone starts the script.
-# Standby is power/reset. A short Standby press stops this script and returns home.
-# It runs bridge.py, which draws the English camera screen and answers the phone and the arm.
+# Setup starts this script itself. No button press is required for the picture.
+# To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.
+# Standby is not used to start the script. A stuck loading screen is cleared with a short Standby press.
 try:
-    f = open('/flash/bridge.py')
-    src = f.read()
-    f.close()
-    exec(src)
+    import gc
+    gc.collect()
+    import bridge
 except Exception as e:
     try:
         import led
         led.init()
         for i in range(50):
-            led.setColor(i, 150, 80, 0)      # amber = launcher failed
+            led.setColor(i, 150, 80, 0)
         led.show()
     except Exception:
         pass

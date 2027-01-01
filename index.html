@@ -873,7 +873,7 @@
                 <ol>
                   <li>Unplug the camera.</li>
                   <li>Power the arm with DC, then attach the camera.</li>
-                  <li>Wait for the HUENIT home screen. Hold the unlabeled button about 2 seconds. Do not press Standby for this step. Amber eyes mean the start failed.</li>
+                  <li>Setup starts the camera script itself. No button press is required for the picture. The picture is taken over the phone USB cable. The arm is not used.</li>
                   <li>Connect Bluetooth and run camera-run. Watch the frame trace.</li>
                 </ol>
               </div>
@@ -1034,7 +1034,7 @@
             <summary>Advanced camera</summary>
             <p class="note">The camera can send a picture after its software starts. The optional camera update can find the workpiece through the arm.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
-            <p class="note">Connect DC power to the arm before attaching the camera. After every power-up, wait for the home screen, then hold the unlabeled button about 2 seconds. Standby is reset: a short press returns to the home screen. Amber eyes mean the start failed.</p>
+            <p class="note">Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. If the loading screen stays stuck, short-press Standby once.</p>
             <button id="camera-open-tools" type="button">Open camera installer</button>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera USB</button>
@@ -1614,7 +1614,7 @@
           <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
           <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
-          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-7/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
+          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-10/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Debug build with Bluetooth and USB for the phone test.</p>
           <label>Language
             <div class="seg" id="lang-seg" role="group" aria-label="Language">

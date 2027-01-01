@@ -59,7 +59,7 @@ The dumped `main.py` streams pictures on the camera USB port:
 - It does not run color, shape, blob, or line detection
 - It does not accept host commands that return a bounding box
 
-After every power cycle the factory camera screen starts first. A `main.py` script runs only after the unlabeled button is held about 2 seconds, or after the screen is stopped from the REPL. Standby is the power/reset button: a short press returns to the home screen. The camera has no button labeled BACK.
+Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. The next power-on returns to RobotDriver. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
 
 ## On-camera vision APIs
 

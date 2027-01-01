@@ -1,9 +1,10 @@
 # RobotDriver camera boot. The firmware runs this file at power-on, before main.py.
-# Hold the unlabeled button during power-on to skip this launcher and run the saved stock boot.py.
-# Any crash falls back to that stock boot.py so the HUENIT app or the REPL stays reachable.
-# Standby stays the power/reset button and is not read here.
+# Setup starts the script itself. No button press is required for the picture.
+# To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.
+# The next power-on returns to RobotDriver. Standby is not read here.
+# A crash falls back to the saved stock boot.py.
 
-SKIP_HOLD_MS = 400
+SKIP_HOLD_MS = 1000
 
 
 def _log(text):
@@ -12,12 +13,7 @@ def _log(text):
         f.write(text)
         f.close()
     except Exception:
-        try:
-            f = open("rd_boot.log", "w")
-            f.write(text)
-            f.close()
-        except Exception:
-            pass
+        pass
 
 
 def _crash(text):
@@ -28,22 +24,11 @@ def _crash(text):
         f.close()
     except Exception:
         pass
-    try:
-        import lcd
-        import image
-        lcd.init()
-        img = image.Image(size=(320, 240))
-        img.draw_rectangle(0, 0, 320, 240, color=(28, 32, 40), fill=True)
-        img.draw_string(8, 8, "RobotDriver stopped", color=(220, 90, 70), scale=1)
-        img.draw_string(8, 32, str(text)[:36], color=(244, 241, 234), scale=1)
-        lcd.display(img)
-    except Exception:
-        pass
 
 
 def _button_held():
-    # Only trust a named boot key. A guessed pin that reads low would skip
-    # RobotDriver on every power-on and open the stock HUENIT app.
+    # Hold the unlabeled button while the camera starts to open the stock app once.
+    # Only a named boot key is trusted. A guessed pin can skip RobotDriver on every boot.
     try:
         from board import board_info
         info = board_info()
@@ -56,9 +41,7 @@ def _button_held():
         import time
         fm.register(pin, fm.fpioa.GPIOHS0, force=True)
         key = GPIO(GPIO.GPIOHS0, GPIO.IN, GPIO.PULL_UP)
-        first = key.value()
-        _log("boot key %d" % first)
-        if first != 0:
+        if key.value() != 0:
             return False
         time.sleep_ms(SKIP_HOLD_MS)
         return key.value() == 0
@@ -82,8 +65,6 @@ def _run_stock():
 
 
 def _session_stock():
-    # HUENIT home writes this flag, then resets once. Delete it before stock starts
-    # so the next power-on returns to RobotDriver even if this session never comes back.
     for path in ("/flash/rd_session_stock", "rd_session_stock"):
         try:
             f = open(path)
@@ -105,17 +86,17 @@ def launch():
         _run_stock()
         return "session"
     if _button_held():
-        _log("skip: unlabeled button held at power-on")
+        _log("skip: unlabeled button held while the camera started")
         _run_stock()
         return "skip"
     try:
-        f = open("/flash/bridge.py")
-        src = f.read()
-        f.close()
-        exec(src)
+        import gc
+        gc.collect()
+        # Import compiles one module. Do not read bridge.py into one big string.
+        import bridge
         return "bridge"
     except Exception as e:
-        _crash("bridge failed: " + str(e))
+        _crash("stage boot import bridge: " + str(e))
         _run_stock()
         return "fallback"
 

@@ -10240,13 +10240,25 @@ async function waitForCameraScript(attempts = 6): Promise<{ version: number | nu
     try {
       const ping = await pingCameraUsbScript(2000);
       logBle(`setup: camera script ping reply ${ping.line || "none"}`);
-      if (ping.running) return { version: ping.version, line: ping.line };
+      if (ping.running) {
+        if (ping.screenError) logBle(`setup: camera screen error ${ping.screenError}`);
+        return { version: ping.version, line: ping.line };
+      }
       last = "The camera script did not answer CAMPING.";
     } catch (error) {
       last = error instanceof Error ? error.message : last;
       logBle(`setup: camera script ping failed: ${last}`);
     }
     await sleep(700);
+  }
+  try {
+    const crash = await readCameraCrashLog();
+    if (crash) {
+      logBle(`setup: camera crash log ${crash}`);
+      last = `${last} Camera screen: ${crash}`;
+    }
+  } catch (error) {
+    logBle(`setup: camera crash log unread: ${error instanceof Error ? error.message : "log"}`);
   }
   throw new Error(cameraConnectFailure("Wait for the camera script", last));
 }
@@ -10313,6 +10325,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         const early = await pingCameraUsbScript(1500);
         pingVersion = early.version;
         logBle(`setup: early camera ping ${early.line || "none"}`);
+        if (early.screenError) logBle(`setup: camera screen error ${early.screenError}`);
         try {
           const crash = await readCameraCrashLog();
           if (crash) logBle(`setup: camera crash log ${crash}`);

@@ -4,9 +4,12 @@
 # The NS2009 driver reports panel coordinates. The upright picture is lcd.rotation(0),
 # and the touch panel is mounted the other way, so each point is turned 180 degrees.
 
-MENU_VERSION = 4
+MENU_VERSION = 5
 W = 320
 H = 240
+# The photo of the error screen lost the left edge of every line.
+# Keep text and tiles inside this margin so the 320x240 panel shows them.
+LEFT = 20
 
 BG = (28, 32, 40)
 TILE = (52, 60, 74)
@@ -27,9 +30,9 @@ TILES = (
     ("HUENIT home", "homeout"),
 )
 
-BACK_BOX = (220, 2, 96, 26)
-SNAP_BOX = (8, 196, 120, 36)
-STOCK_BOX = (8, 188, 180, 40)
+BACK_BOX = (208, 2, 96, 26)
+SNAP_BOX = (20, 196, 120, 36)
+STOCK_BOX = (20, 188, 180, 40)
 
 state = {
     "screen": "home",
@@ -145,9 +148,9 @@ def _fit(text, width):
 def _tile_box(index):
     col = index % 2
     row = index // 2
-    x = 8 + col * 156
+    x = LEFT + col * 142
     y = 58 + row * 58
-    return x, y, 148, 54
+    return x, y, 136, 54
 
 
 def _now():
@@ -179,22 +182,22 @@ def _eyes(img, mode):
 
 def _header(img, title):
     img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
-    img.draw_string(8, 6, _fit(title, 200), color=GOLD, scale=2)
+    img.draw_string(LEFT, 6, _fit(title, 180), color=GOLD, scale=2)
     back = TILE_PRESS if _pressed(BACK_BOX) else TILE
     img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=back, fill=True)
     img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=GOLD, fill=False)
-    img.draw_string(248, 8, "Back", color=INK, scale=1)
+    img.draw_string(BACK_BOX[0] + 28, 8, "Back", color=INK, scale=1)
 
 
 def _draw_home(img):
     mode = state["status"] if state["status"] in ("Ready", "Capturing", "Failed", "Starting") else "Ready"
     img.draw_rectangle(0, 0, W, 36, color=(18, 22, 28), fill=True)
-    img.draw_string(8, 8, "RobotDriver", color=GOLD, scale=2)
+    img.draw_string(LEFT, 8, "RobotDriver", color=GOLD, scale=2)
     _eyes(img, mode)
     img.draw_rectangle(0, 36, W, 16, color=(36, 42, 52), fill=True)
     label = {"Ready": "READY", "Capturing": "CAPTURING", "Failed": "FAILED", "Starting": "STARTING"}.get(mode, "READY")
-    img.draw_string(8, 38, label, color=GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70), scale=1)
-    img.draw_string(88, 38, _fit(_status_line(), 220), color=MUTED, scale=1)
+    img.draw_string(LEFT, 38, label, color=GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70), scale=1)
+    img.draw_string(LEFT + 80, 38, _fit(_status_line(), 200), color=MUTED, scale=1)
     for i, tile in enumerate(TILES):
         box = _tile_box(i)
         x, y, w, h = box
@@ -210,9 +213,9 @@ def _draw_preview(img, sensor_img):
         try:
             img.draw_image(sensor_img, 0, 0)
         except Exception:
-            img.draw_string(8, 100, "Preview not ready", color=INK, scale=1)
+            img.draw_string(LEFT, 100, "Preview not ready", color=INK, scale=1)
     _header(img, "Preview")
-    img.draw_string(8, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
+    img.draw_string(LEFT, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
 
 
 def _draw_snap(img):
@@ -238,8 +241,8 @@ def _draw_text(img, title, rows):
         y = 40 + i * 28
         if y > 210:
             break
-        img.draw_string(12, y, _fit(row, 296), color=INK, scale=1)
-    img.draw_string(12, 220, "Tap Back to return", color=MUTED, scale=1)
+        img.draw_string(LEFT, y, _fit(row, 280), color=INK, scale=1)
+    img.draw_string(LEFT, 220, "Tap Back to return", color=MUTED, scale=1)
 
 
 def _draw_ripple(img):
@@ -258,6 +261,18 @@ def _draw_ripple(img):
         img.draw_rectangle(max(0, x - 8), max(0, y - 8), 16, 16, color=RIPPLE, fill=False)
 
 
+def release_for_capture():
+    # The menu canvas is a 320x240 image. Drop it before a snapshot so the
+    # JPEG copy has room on the K210 heap.
+    state["canvas"] = None
+    state["preview"] = None
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+
+
 def _blank():
     import image
     img = state.get("canvas")
@@ -268,21 +283,35 @@ def _blank():
     return img
 
 
-def show_error(text):
-    message = str(text)[:80]
+def _trace(err):
+    try:
+        import sys
+        import uio
+        buf = uio.StringIO()
+        sys.print_exception(err, buf)
+        return buf.getvalue()
+    except Exception:
+        return str(err)
+
+
+def show_error(text, stage="menu"):
+    message = str(text)
     state["note"] = message
+    log = "stage %s screen %s\n%s" % (stage, state.get("screen"), _trace(text) if not isinstance(text, str) else message)
     try:
         f = open("/flash/rd_crash.txt", "w")
-        f.write(message)
+        f.write(log[:400])
         f.close()
     except Exception:
         pass
     try:
         canvas = _blank()
-        canvas.draw_string(8, 8, "Camera error", color=(220, 90, 70), scale=2)
-        canvas.draw_string(8, 48, message[:28], color=INK, scale=1)
-        canvas.draw_string(8, 68, message[28:56], color=INK, scale=1)
-        canvas.draw_string(8, 200, "Touch still works", color=GREEN, scale=1)
+        canvas.draw_string(LEFT, 8, "Camera error", color=(220, 90, 70), scale=2)
+        canvas.draw_string(LEFT, 36, ("stage " + str(stage))[:32], color=GOLD, scale=1)
+        canvas.draw_string(LEFT, 56, message[:32], color=INK, scale=1)
+        canvas.draw_string(LEFT, 76, message[32:64], color=INK, scale=1)
+        canvas.draw_string(LEFT, 96, message[64:96], color=INK, scale=1)
+        canvas.draw_string(LEFT, 200, "Touch still works", color=GREEN, scale=1)
         _show(canvas)
     except Exception:
         pass
@@ -415,11 +444,15 @@ def _take_snap():
         if not _sensor():
             state["note"] = "Camera not ready"
             return
+        release_for_capture()
         img = sensor.snapshot()
-        state["preview"] = img
-        jpg = img.compress(quality=35)
-        raw = jpg.to_bytes() if hasattr(jpg, "to_bytes") else jpg
-        state["last_snap"] = len(raw)
+        img.compress(quality=35)
+        img.save("/flash/rd.jpg")
+        img = None
+        f = open("/flash/rd.jpg", "rb")
+        f.seek(0, 2)
+        state["last_snap"] = f.tell()
+        f.close()
         state["note"] = "Saved %d bytes" % state["last_snap"]
         state["status"] = "Ready"
     except Exception:
@@ -439,7 +472,7 @@ def _sensor():
         import sensor
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(sensor.QVGA)
+        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
         sensor.run(1)
         sensor.set_vflip(1)
         sensor.set_hmirror(1)
@@ -497,14 +530,14 @@ def tick():
         if tap:
             _handle_tap(state["screen"], tap[0], tap[1])
         sensor_img = None
+        screen = state["screen"]
         try:
-            if _sensor():
+            if screen in ("preview", "snap") and _sensor():
                 import sensor
                 sensor_img = sensor.snapshot()
         except Exception:
             sensor_img = None
         canvas = _blank()
-        screen = state["screen"]
         if screen == "home":
             _draw_home(canvas)
         elif screen == "preview":
@@ -521,13 +554,13 @@ def tick():
             _draw_text(canvas, "HUENIT home", (
                 "Opens the stock HUENIT app now.",
                 "Next power-on starts RobotDriver.",
-                "To return sooner, hold the unlabeled",
-                "button about 2 seconds, or use the phone.",
+                "Hold the unlabeled button about 2 seconds,",
+                "or reconnect from this phone, to return.",
                 state["note"],
             ))
             fill = TILE_PRESS if _pressed(STOCK_BOX) else TILE
             canvas.draw_rectangle(STOCK_BOX[0], STOCK_BOX[1], STOCK_BOX[2], STOCK_BOX[3], color=fill, fill=True)
-            canvas.draw_string(18, 200, "Open HUENIT", color=INK, scale=1)
+            canvas.draw_string(LEFT + 10, 200, "Open HUENIT", color=INK, scale=1)
         else:
             _draw_home(canvas)
         _draw_ripple(canvas)
@@ -538,4 +571,4 @@ def tick():
         except Exception:
             pass
     except Exception as e:
-        show_error(e)
+        show_error(e, "menu " + str(state.get("screen")))
