@@ -83,7 +83,7 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
-import { bluetoothPreviewAllowed, previewOverBluetoothLabel, receiveArmCameraImage } from "./lib/camera-ble-snap";
+import { bluetoothPreviewAllowed, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
 import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard } from "./lib/camera-wait";
@@ -222,7 +222,16 @@ import {
 } from "./lib/laser";
 import { fitDesignToShape } from "./lib/lineup";
 import { BUILTIN_PRESETS, CLEAR_ACRYLIC_NOTE, clampPreset, findPreset, newPresetId, type MaterialPreset } from "./lib/materials";
-import { MockArmPort } from "./lib/mock-arm";
+import { MockArmPort, mockCamShapeResult } from "./lib/mock-arm";
+import { designShapeTemplate, templateCommandLines } from "./lib/shape-template";
+import {
+  CAMERA_SHAPE_COMMAND,
+  liveViewGateMessage,
+  liveViewSupported,
+  parseCamShape,
+  type CamShapeResult,
+  type LinkSample,
+} from "./lib/shape-link";
 import { noteBusy, noteWaitingUpdate, shouldActivateUpdate, type UpdateGate } from "./lib/app-update";
 import {
   clearInterrupt,
@@ -644,6 +653,8 @@ let lastBleScanText = "";
 let linkPhase: "offline" | "connected" | "reconnecting" | "disconnected" = "offline";
 let motionBusy = false;
 let lastHeartbeat = 0;
+let linkSample: LinkSample | null = null;
+let shapeConfidence = 0;
 let envelopeBlock = "";
 let matDetection: MatDetection | null = null;
 let workpieceOnMat: WorkpieceOnMat | null = null;
@@ -4914,7 +4925,7 @@ function showLivePlaceholder(paused: boolean): void {
   if (caption) {
     caption.textContent = paused
       ? "Camera paused"
-      : "Camera not connected, connect to see the live view";
+      : "Camera stays on the arm. Connect the phone to the arm to see the view";
   }
   document.getElementById("live-connect-camera")?.classList.remove("hidden");
   document.getElementById("live-stage")?.setAttribute("data-live-state", paused ? "paused" : "placeholder");
@@ -4991,22 +5002,8 @@ async function ensureLiveSource(): Promise<string> {
     if (!matFit) matFit = defaultSampleMatPose();
     return "Mock HUENIT camera";
   }
-  if (cameraLink) return "HUENIT camera USB";
-  if (session.isOpen && !realCameraUsb) return "Camera bridge";
-  if (webUsbSupported()) {
-    const link = new CameraUsbLink();
-    const label = await link.connect();
-    cameraLink = link;
-    return label;
-  }
-  if (serialSupported()) {
-    const link = new CameraSerialLink();
-    await link.connect(num("cam-baud") || 1_500_000);
-    cameraLink = link;
-    return "HUENIT camera serial";
-  }
-  if (bridgeEnabled() && session.isOpen) return "Camera bridge";
-  throw new Error("Live view needs the HUENIT camera on USB-C, Chrome on Android, or the camera bridge.");
+  if (session.isOpen) return "Camera stays on the arm";
+  throw new Error("Leave the camera on the arm. Connect the phone to the arm with USB or Bluetooth, then start the view.");
 }
 
 function stopLiveView(): void {
@@ -5040,36 +5037,35 @@ async function pumpLiveView(): Promise<void> {
       refreshLiveStatus(`${liveFrozen ? "Frozen mock frame." : "Mock live view."} Drag the design on the picture.${liveAlignNote()}`);
       return;
     }
-    if (cameraLink && !cameraLink.isOpen()) {
-      stopLiveView();
-      $("live-status").textContent = "Camera disconnected. Connect to see the live view.";
-      return;
-    }
-    const frame = cameraLink?.latestFrame();
-    if (frame && frame !== lastLiveFrameRef) {
-      lastLiveFrameRef = frame;
-      await showLiveFrame(frame);
-      refreshLiveStatus(`${liveFrozen ? "Frozen frame." : "Live HUENIT camera."} Drag the design on the picture.${liveAlignNote()}`);
-      return;
-    }
-    if (frame) return;
-    if (session.isOpen && !realCameraUsb) {
+    if (session.isOpen) {
       if (!bluetoothPreviewAllowed({ jobRunning: cameraJobRunning, motionBusy })) {
         $("live-status").textContent = "Preview paused while the arm is moving.";
         return;
       }
       if (lastLink === "ble" && !session.repliesExpected) {
-        $("live-status").textContent = "Bridge frames need Bluetooth replies.";
+        $("live-status").textContent = "Pictures through the arm need Bluetooth replies.";
         return;
       }
+      if (!liveViewSupported(linkSample)) {
+        $("live-status").textContent = liveViewGateMessage(linkSample, lastLink ?? "none");
+        stopLiveView();
+        return;
+      }
+      if (Date.now() - lastLiveFrameAt < 4000 && liveBitmap) return;
       const started = Date.now();
       const snap = await snapArmCamera();
+      linkSample = { bytes: snap.length, ms: Date.now() - started };
+      if (!liveViewSupported(linkSample)) {
+        $("live-status").textContent = liveViewGateMessage(linkSample, lastLink ?? "none");
+        stopLiveView();
+        return;
+      }
       await showLiveFrame(snap);
-      const fps = 1000 / Math.max(1, Date.now() - started);
-      $("live-status").textContent = `${previewOverBluetoothLabel(fps)}${liveAlignNote()}`;
+      const seconds = ((Date.now() - started) / 1000).toFixed(1);
+      $("live-status").textContent = `Picture through the arm in ${seconds} s. The camera stays on the arm. Drag the design on the picture.${liveAlignNote()}`;
       return;
     }
-    $("live-status").textContent = `Waiting for a camera picture. ${CAMERA_START_SCRIPT}`;
+    $("live-status").textContent = "Leave the camera on the arm. Connect the phone to the arm with USB or Bluetooth.";
   } catch (error) {
     $("live-status").textContent = error instanceof Error ? error.message : "Live view stopped.";
   } finally {
@@ -5084,6 +5080,18 @@ $("live-start")?.addEventListener("click", () => {
   void (async () => {
     try {
       const label = await ensureLiveSource();
+      if (lastLink !== "mock") {
+        setLiveStatus("Measuring the arm link with one picture…");
+        const started = Date.now();
+        const snap = await snapArmCamera();
+        linkSample = { bytes: snap.length, ms: Math.max(1, Date.now() - started) };
+        if (!liveViewSupported(linkSample)) {
+          $("live-status").textContent = liveViewGateMessage(linkSample, lastLink ?? "none");
+          showLivePlaceholder(false);
+          return;
+        }
+        await showLiveFrame(snap);
+      }
       alignLivePlacement();
       liveRunning = true;
       liveFrozen = false;
@@ -5096,13 +5104,11 @@ $("live-start")?.addEventListener("click", () => {
           showLivePlaceholder(true);
           $("live-status").textContent = "Camera paused";
         }
-      }, lastLink === "mock" ? 200 : 120);
+      }, lastLink === "mock" ? 200 : 500);
       await pumpLiveView();
     } catch (error) {
-      const raw = error instanceof Error ? error.message : "Could not start live view.";
-      $("live-status").textContent = /USB|requestDevice|serial/i.test(raw)
-        ? "Could not open the camera. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera."
-        : raw;
+      const raw = error instanceof Error ? error.message : "Could not start the view.";
+      $("live-status").textContent = raw;
       showLivePlaceholder(false);
     }
   })();
@@ -5560,8 +5566,8 @@ async function waitForPong(state: ReturnType<typeof emptyAssembly>, timeoutMs: n
 }
 
 async function snapArmCamera(): Promise<Uint8Array> {
-  if (lastLink === "mock") {
-    throw new Error("The mock arm cannot reach the real camera. Connect the camera USB cable, or connect the real arm.");
+  if (!session.isOpen) {
+    throw new Error("Leave the camera on the arm. Connect the phone to the arm with USB or Bluetooth.");
   }
   const state = emptyAssembly();
   const stop = session.onLine((line) => ingestCameraLine(state, line));
@@ -5610,39 +5616,15 @@ async function snapArmCamera(): Promise<Uint8Array> {
 $("snap-arm").addEventListener("click", () => {
   void (async () => {
     logBle("snap: Line up asked for a camera picture");
-    await refreshRealCameraUsb();
-    if (cameraPrefersMock() && lastLink === "mock" && !realCameraUsb) {
+    if (cameraPrefersMock() && lastLink === "mock") {
       await readCapturePose();
       showRgba(renderPhotoMat());
       $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
       $("lineup").click();
       return;
     }
-    if (realCameraUsb) {
-      $("camera-status").textContent = "Taking a picture over the phone USB cable…";
-      try {
-        const usbBytes = await snapCameraUsbScript();
-        await readCapturePose();
-        await showJpeg(usbBytes);
-        $("camera-status").textContent = "Picture received from the camera on the phone USB cable.";
-        $("lineup").click();
-        return;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "USB picture failed";
-        noteCameraFailure("Snap camera", `${message} The camera is on the phone USB, so the arm is not used.`);
-        return;
-      }
-    }
-    if (!session.isOpen || lastLink === "mock") {
-      noteCameraFailure("Snap camera", "The camera is not on the phone USB. Mount the camera on the real arm to take a picture through the arm.");
-      return;
-    }
-    const frame = cameraLink?.latestFrame();
-    if (frame) {
-      await readCapturePose();
-      await showJpeg(frame);
-      $("camera-status").textContent = "Picture received from the real HUENIT camera.";
-      $("lineup").click();
+    if (!session.isOpen) {
+      noteCameraFailure("Snap camera", "Leave the camera on the arm. Connect the phone to the arm with USB or Bluetooth.");
       return;
     }
     const usbOnly = usbOnlyNote();
@@ -7580,10 +7562,8 @@ function drawCoinCanvas(image: RgbaImage, measurement: CoinMeasurement | null): 
 async function readCoinFrame(): Promise<RgbaImage> {
   coinSceneActive = true;
   if (lastLink === "mock") return currentCoinScene();
-  const frame = cameraLink?.latestFrame();
-  if (frame) return rgbaFromJpegBytes(frame);
-  if (bridgeEnabled() && session.isOpen) return rgbaFromJpegBytes(await snapArmCamera());
-  throw new Error("Plug the HUENIT camera into USB-C, or use Quick re-locate. Coin sizing does not use the phone camera.");
+  if (session.isOpen) return rgbaFromJpegBytes(await snapArmCamera());
+  throw new Error("Leave the camera on the arm and connect the phone to the arm, or use Quick re-locate. Coin sizing does not use the phone camera.");
 }
 
 $("coin-detect")?.addEventListener("click", () => {
@@ -8369,7 +8349,7 @@ async function captureForLocate(): Promise<boolean> {
     mockPicture,
     bridgeEnabled: bridgeEnabled(),
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
-    stockFrame: !!cameraLink?.latestFrame(),
+    stockFrame: false,
   });
   if (path === "register") return false;
   if (path === "mock-stock") {
@@ -8569,7 +8549,7 @@ async function captureMatView(): Promise<boolean> {
     mockPicture,
     bridgeEnabled: bridgeEnabled(),
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
-    stockFrame: !!cameraLink?.latestFrame(),
+    stockFrame: false,
   });
   if (path === "mock-stock") {
     await readCapturePose();
@@ -8622,6 +8602,168 @@ async function captureMatView(): Promise<boolean> {
   }
 }
 
+function currentShapeTemplate() {
+  const size = designSize();
+  return designShapeTemplate(designLines?.lines ?? null, size.width, size.height);
+}
+
+async function askCameraShape(): Promise<CamShapeResult> {
+  if (!session.isOpen) throw new Error("Connect the arm over USB or Bluetooth.");
+  if (!session.repliesExpected) throw new Error("Shape results need replies. Use USB, or Bluetooth when the arm answers.");
+  const template = currentShapeTemplate();
+  for (const line of templateCommandLines(template)) await session.command(line, 4000);
+  let found: CamShapeResult | null = null;
+  let cameraError = "";
+  const stop = session.onLine((line) => {
+    const parsed = parseCamShape(line);
+    if (parsed) found = parsed;
+    if (/\bCAMERR\b/i.test(line)) cameraError = line.trim();
+  });
+  try {
+    const reply = await session.command(CAMERA_SHAPE_COMMAND, 12000);
+    for (const line of reply.lines) {
+      const parsed = parseCamShape(line);
+      if (parsed) found = parsed;
+    }
+    const started = Date.now();
+    while (!found && !cameraError && Date.now() - started < 4000) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  } finally {
+    stop();
+  }
+  if (!found) throw new Error(cameraError || "The camera did not return a shape result.");
+  return found;
+}
+
+function paintShapeConfidence(result: CamShapeResult): void {
+  shapeConfidence = result.confidence;
+  const target = document.getElementById("place-confidence");
+  if (target) {
+    target.textContent = `Auto-position confidence ${(result.confidence * 100).toFixed(0)}%. ${result.mode === "design" ? "The design outline matched." : "The workpiece outline was used."} Nudge or rotate before tracing.`;
+  }
+}
+
+async function applyCamShape(result: CamShapeResult): Promise<boolean> {
+  if (result.confidence < 0.45 || result.cornersPx.length < 4) return false;
+  const pose = await readCapturePose();
+  if (!matFit && lastLink === "mock") matFit = defaultSampleMatPose();
+  if (matFit && !cameraModel) rememberCameraModel(result.cornersPx, matFit.pose, pose);
+  if (!cameraModel) seedMockCameraModel();
+  if (!cameraModel) return false;
+  const fit = relocateFromCorners(result.cornersPx, cameraModel, pose);
+  if (fit) acceptLocatedFit(fit);
+  if (!matFit) return false;
+  const center = cameraPixelToArm(result.centerPx, cameraModel, pose);
+  const edge = cameraPixelToArm({ x: result.centerPx.x + Math.max(4, result.widthPx / 2), y: result.centerPx.y }, cameraModel, pose);
+  const other = cameraPixelToArm({ x: result.centerPx.x, y: result.centerPx.y + Math.max(4, result.heightPx / 2) }, cameraModel, pose);
+  if (!center || !edge || !other) return false;
+  const widthMm = Math.max(8, Math.hypot(edge.x - center.x, edge.y - center.y) * 2);
+  const heightMm = Math.max(8, Math.hypot(other.x - center.x, other.y - center.y) * 2);
+  const outline = [
+    { x: center.x - widthMm / 2, y: center.y - heightMm / 2 },
+    { x: center.x + widthMm / 2, y: center.y - heightMm / 2 },
+    { x: center.x + widthMm / 2, y: center.y + heightMm / 2 },
+    { x: center.x - widthMm / 2, y: center.y + heightMm / 2 },
+  ];
+  workpieceArmOutline = outline;
+  const shape: ShapeDetection = {
+    kind: result.mode === "design" ? currentShapeTemplate().kind : "rectangle",
+    confidence: result.confidence,
+    outline,
+    vertices: outline,
+    centroid: center,
+    incenter: center,
+    width: widthMm,
+    height: heightMm,
+    radius: null,
+    angleDeg: result.angleDeg,
+    area: widthMm * heightMm,
+  };
+  const size = designSize();
+  const fitted = fitDesignToShape(shape, size.width, size.height, Math.max(3, num("margin") || 3), "centroid");
+  if (!fitted) return false;
+  detectedShape = shape;
+  const pixelToMat = fitHomography([
+    { pixel: result.cornersPx[0]!, arm: { x: 0, y: 0 } },
+    { pixel: result.cornersPx[1]!, arm: { x: MAT_WIDTH_MM, y: 0 } },
+    { pixel: result.cornersPx[2]!, arm: { x: MAT_WIDTH_MM, y: MAT_HEIGHT_MM } },
+    { pixel: result.cornersPx[3]!, arm: { x: 0, y: MAT_HEIGHT_MM } },
+  ]);
+  if (pixelToMat) {
+    matDetection = {
+      confidence: result.confidence,
+      orientationCertain: true,
+      cornersPx: result.cornersPx,
+      homography: pixelToMat,
+      gridLinesPx: [],
+      angleLinesPx: [],
+      houghFamilies: 2,
+      message: `Camera found the mat, confidence ${(result.confidence * 100).toFixed(0)}%.`,
+    };
+    $("mat-status").textContent = matDetection.message;
+  }
+  const centerMat = armToMatMm(matFit.pose, center);
+  workpieceOnMat = {
+    shape,
+    outlinePx: result.cornersPx,
+    outlineMatMm: outline.map((point) => armToMatMm(matFit!.pose, point)),
+    centerMatMm: centerMat,
+    widthMm,
+    heightMm,
+    angleDeg: result.angleDeg,
+    confidence: result.confidence,
+    label: `${(widthMm / MAT_INCH_MM).toFixed(1)} x ${(heightMm / MAT_INCH_MM).toFixed(1)} in, confidence ${(result.confidence * 100).toFixed(0)}%`,
+  };
+  $("work-measure").textContent = workpieceOnMat.label;
+  document.getElementById("no-camera-picture")?.classList.add("hidden");
+  rectifiedCache = null;
+  mapLayerKey = "";
+  if (lastLink === "mock" && !viewImage) showRgba(renderPhotoMat());
+  writePlacement(fitted);
+  rememberPlacementDefault(true);
+  applySurfaceZ(center);
+  paintShapeConfidence(result);
+  previewView = "map";
+  generateDesign();
+  drawView();
+  flowStatus(`Review the auto-position. Confidence ${(result.confidence * 100).toFixed(0)}%. Fine-tune, then trace.`);
+  return true;
+}
+
+async function autoPositionShape(): Promise<boolean> {
+  if (!designImage && !designLines && !gcodeText) return false;
+  flowStatus("Auto-position is reading the design shape…");
+  try {
+    if (lastLink === "mock") {
+      seedMockCameraModel();
+      if (!matFit) matFit = defaultSampleMatPose();
+      const template = currentShapeTemplate();
+      const unit = template.points.map((point) => ({
+        x: Math.round((point.x / Math.max(template.widthMm, template.heightMm, 1)) * 1000),
+        y: Math.round((point.y / Math.max(template.widthMm, template.heightMm, 1)) * 1000),
+      }));
+      const result = mockCamShapeResult(unit);
+      if (!result) return false;
+      return applyCamShape(result);
+    }
+    const heard = !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS;
+    if (!heard && !bridgeEnabled()) return false;
+    const pose = { x: num("cap-x"), y: num("cap-y"), z: num("cap-z") };
+    if (matFit) {
+      const center = matMmToArm(matFit.pose, { x: 101.6, y: 76.2 });
+      pose.x = center.x;
+      pose.y = center.y;
+    }
+    await sendLines(["G90", `G0 X${pose.x.toFixed(2)} Y${pose.y.toFixed(2)} Z${pose.z.toFixed(2)} F2400`, "M400", CMD_QUERY_POSE]);
+    const result = await askCameraShape();
+    return applyCamShape(result);
+  } catch (error) {
+    logLine(`! Shape auto-position failed: ${error instanceof Error ? error.message : "error"}`);
+    return false;
+  }
+}
+
 async function runPlacement(): Promise<void> {
   if (registering) {
     showRegistration();
@@ -8632,6 +8774,7 @@ async function runPlacement(): Promise<void> {
     needUser("Connect the arm, or the mock arm, first.", "");
     return;
   }
+  if (await autoPositionShape()) return;
   if (!(await locateMatForSession())) return;
   if (!designImage && !designLines && !gcodeText) {
     flowStatus("Choose a photo or design first.");
@@ -9185,6 +9328,14 @@ function wireSimpleFlow(): void {
     preferManual = false;
     manualApplied = false;
     $("manual-panel").classList.add("hidden");
+    void runPlacement();
+  });
+  $("auto-position")?.addEventListener("click", () => {
+    placementConfirmed = false;
+    void runPlacement();
+  });
+  $("re-detect")?.addEventListener("click", () => {
+    placementConfirmed = false;
     void runPlacement();
   });
   $("confirm-place").addEventListener("click", () => {

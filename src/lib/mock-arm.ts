@@ -1,6 +1,9 @@
 import type { BytePort } from "./bytes";
 import { decodeAscii } from "./bytes";
 import { encodeCamFound, simplifyPolygon, type CamFindResult } from "./camfind";
+import { matchShape, SHAPE_MATCH_MIN } from "./shape-match";
+import { encodeCamShape, type CamShapeResult } from "./shape-link";
+import type { ShapeTemplate } from "./shape-template";
 import { CAMERA_BRIDGE_VERSION, cameraImageLines, cameraPayload } from "./camera-bridge";
 import {
   assembleCameraJob,
@@ -35,6 +38,7 @@ export class MockArmPort implements BytePort {
   private jobParams: CameraJobParams | null = null;
   private jobDesign: CameraJobDesign | null = null;
   private jobStop = false;
+  private shapePoints: { x: number; y: number }[] = [];
   cameraMoves: string[] = [];
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
@@ -125,6 +129,18 @@ export class MockArmPort implements BytePort {
         if (this.camera === "missing") return "ok\n";
         const token = payload.split(/\s+/)[1] ?? "1";
         return `CAMPONG ${token} v${CAMERA_BRIDGE_VERSION}\nok\n`;
+      }
+      if (/^CAMTPL\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        const parts = payload.split(/\s+/);
+        if (parts[1] === "B") this.shapePoints = [];
+        if (parts[1] === "P" && parts.length >= 5) this.shapePoints.push({ x: Number(parts[3]), y: Number(parts[4]) });
+        return "CAMACK tpl\nok\n";
+      }
+      if (/^CAMSHAPE\b/i.test(payload)) {
+        if (this.camera === "missing") return "ok\n";
+        const shaped = mockCamShapeLine(this.shapePoints);
+        return shaped ? `ok\n${shaped}\n` : "ok\nCAMERR shape_failed\n";
       }
       if (/^CAMFIND\b/i.test(payload)) {
         if (this.camera === "missing") return "ok\n";
@@ -243,6 +259,34 @@ export function mockCamFindResult(): CamFindResult | null {
 export function mockCamFindLine(): string | null {
   const result = mockCamFindResult();
   return result ? encodeCamFound(result) : null;
+}
+
+export function mockCamShapeResult(templatePoints: readonly { x: number; y: number }[] = []): CamShapeResult | null {
+  const found = mockCamFindResult();
+  if (!found) return null;
+  const template: ShapeTemplate = {
+    kind: found.kind,
+    points: templatePoints.map((point) => ({ x: point.x, y: point.y })),
+    widthMm: 40,
+    heightMm: 40,
+  };
+  const matched = templatePoints.length >= 3 ? matchShape(template, found.polygonPx) : { score: 0, angleDeg: found.angleDeg, scale: 1 };
+  const design = matched.score >= SHAPE_MATCH_MIN;
+  return {
+    confidence: design ? matched.score : found.confidence,
+    mode: design ? "design" : "workpiece",
+    centerPx: found.centerPx,
+    angleDeg: design ? matched.angleDeg : found.angleDeg,
+    scale: design ? matched.scale : 1,
+    cornersPx: found.cornersPx,
+    widthPx: found.widthPx,
+    heightPx: found.heightPx,
+  };
+}
+
+export function mockCamShapeLine(templatePoints: readonly { x: number; y: number }[] = []): string | null {
+  const result = mockCamShapeResult(templatePoints);
+  return result ? encodeCamShape(result) : null;
 }
 
 function axis(line: string, letter: string): number | null {

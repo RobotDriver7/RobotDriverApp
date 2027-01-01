@@ -483,9 +483,22 @@
         <div class="card hidden" id="preview-card">
           <div class="title-row">
             <h2>Placement</h2>
-            <button class="help-btn" type="button" data-help="**Place the design on the mat map.** Drag with one finger. Pinch to turn and resize. Locate the mat once each job. Without a picture, jog to the two bottom ruler corners, then tap the matching grid spot. *The pointer trace is the last check before the burn.*" aria-label="About placement">?</button>
+            <button class="help-btn" type="button" data-help="**Auto-position** keeps the camera on the arm. Connect the phone to the arm with USB or Bluetooth. The camera matches the design shape and sends a small result. Review the confidence, fine-tune, then trace and burn. *Live view is optional and turns on only when that arm link is fast enough.*" aria-label="About placement">?</button>
           </div>
-          <p id="flow-status" class="note" role="status">The burn preview appears here after the picture.</p>
+          <ol class="steps" id="place-steps">
+            <li>Auto-position</li>
+            <li>Review</li>
+            <li>Fine-tune</li>
+            <li>Trace</li>
+            <li>Burn</li>
+          </ol>
+          <p class="guide-lead"><strong>Leave the camera on the arm.</strong> Connect the phone to the arm with USB or Bluetooth. Auto-position works on either link.</p>
+          <div class="row">
+            <button id="auto-position" class="primary" type="button">Auto-position</button>
+            <button id="re-detect" type="button">Re-detect</button>
+          </div>
+          <p id="place-confidence" class="note" role="status">Confidence appears after auto-position.</p>
+          <p id="flow-status" class="note" role="status">Auto-position places the design. Review it before the trace.</p>
           <div id="need-user" class="next-card hidden">
             <p id="need-user-text" class="note"></p>
             <div id="reg-panel" class="hidden">
@@ -537,7 +550,7 @@
             </div>
           </div>
           <div class="guide">
-            <p class="guide-lead">Place the design on the picture. <strong>Drag with one finger.</strong> <em>Pinch to turn and resize.</em></p>
+            <p class="guide-lead">Review the placement. <strong>Drag with one finger</strong> to fine-tune. <em>Pinch to turn and resize.</em></p>
           </div>
           <div class="row preview-toggle" role="group" aria-label="Placement picture">
             <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
@@ -590,25 +603,25 @@
           </div>
           <div id="live-camera-panel" class="live-camera-panel">
             <div class="title-row">
-              <strong>Live camera</strong>
-              <button class="help-btn" type="button" data-help="Plug the HUENIT K210 camera into the phone with USB-C. This is not the phone camera. Start live view, then move the arm to the camera view. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame." data-tool-tour="live" aria-label="Replay the Live view tutorial">?</button>
+              <strong>Optional live view</strong>
+              <button class="help-btn" type="button" data-help="Leave the HUENIT camera on the arm. Connect the phone to the arm with USB or Bluetooth. Start the view, then move the arm to the camera view. A picture comes through the arm every few seconds. Drag the design on the picture. The gold corner scales it and the gold dot rotates it. Freeze holds the last frame. Plug the camera into the phone only for setup or Teach." data-tool-tour="live" aria-label="Replay the Live view tutorial">?</button>
             </div>
             <div class="live-stage" id="live-stage">
               <img id="live-placeholder" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the green grid mat" />
               <canvas id="live-canvas" class="hidden" width="320" height="240" aria-label="Live camera with the design overlay"></canvas>
               <div id="live-placeholder-copy" class="live-placeholder-copy">
-                <p id="live-placeholder-caption">Camera not connected, connect to see the live view</p>
-                <button id="live-connect-camera" class="primary" type="button">Connect camera</button>
+                <p id="live-placeholder-caption">Camera stays on the arm. Connect the phone to the arm to see the view</p>
+                <button id="live-connect-camera" class="primary" type="button">Connect the arm</button>
               </div>
             </div>
-            <p id="live-empty" class="note hidden">No live picture yet. Plug the HUENIT camera into the phone with USB-C. This is not the phone camera.</p>
+            <p id="live-empty" class="note hidden">No picture yet. Leave the camera on the arm and connect the phone to the arm.</p>
             <div class="row">
-              <button id="live-start" class="primary" type="button">Start live view</button>
+              <button id="live-start" type="button">Start optional live view</button>
               <button id="live-move" type="button">Move arm to camera view</button>
               <button id="live-freeze" type="button" aria-pressed="false">Freeze frame</button>
               <button id="live-stop" type="button">Stop live view</button>
             </div>
-            <p id="live-status" class="note" role="status">Live view is off.</p>
+            <p id="live-status" class="note" role="status">Live view is optional. It stays off until the arm link is measured fast enough.</p>
           </div>
           <p id="no-camera-picture" class="note">No camera picture. Line the piece up with the printed grid, then place it at the matching spot on the mat map. With no mat, open Tools and use Size with a coin, or jog two touch points with Quick re-locate.</p>
           <p id="mat-locate-note" class="note" aria-live="polite"></p>
@@ -826,7 +839,7 @@
             <button class="help-btn" type="button" data-tool-tour="camera" aria-label="Replay the Camera installer tutorial">?</button>
           </div>
           <div class="guide">
-            <p class="guide-lead"><strong>Install the bridge only if you want wireless placement.</strong></p>
+            <p class="guide-lead"><strong>Install the camera software once, then put the camera back on the arm.</strong> Placement keeps the camera on the arm.</p>
             <details class="why">
               <summary>Why?</summary>
               <div class="why-body"><div><p>The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p></div></div>
@@ -906,13 +919,10 @@
           <p class="warn"><strong>PVC mats can release chlorine.</strong> Keep the burn inside the workpiece, with at least a 3 mm margin.</p>
           <ol id="auto-steps" class="steps">
             <li data-step="connect">Connect</li>
-            <li data-step="capture">Capture</li>
-            <li data-step="snap">Snapshot</li>
-            <li data-step="detect">Detect</li>
-            <li data-step="fit">Fit</li>
-            <li data-step="confirm-fit">Confirm</li>
-            <li data-step="frame">Frame</li>
-            <li data-step="confirm-burn">Burn confirm</li>
+            <li data-step="fit">Auto-position</li>
+            <li data-step="confirm-fit">Review</li>
+            <li data-step="detect">Fine-tune</li>
+            <li data-step="frame">Trace</li>
             <li data-step="burn">Burn</li>
           </ol>
           <div class="row">
@@ -957,7 +967,7 @@
         <div class="card hidden" id="lineup-card" data-tools-page="lineup">
           <h2>Line up</h2>
           <div class="guide">
-            <p class="guide-lead"><strong>Use a picture when you have one.</strong> Otherwise jog the two bottom ruler corners.</p>
+            <p class="guide-lead"><strong>Auto-position uses the camera on the arm.</strong> A picture is optional. Otherwise jog the two bottom ruler corners.</p>
             <details class="why">
               <summary>Details</summary>
               <div class="why-body"><div><p>The mat is located again for each job. The preview opens top-down so the reachable sector stays in view.</p></div></div>
@@ -1593,8 +1603,8 @@
             <ol>
               <li><strong>Connect</strong> the arm, or tap Mock to practice.</li>
               <li><strong>Choose a design</strong> on Design.</li>
-              <li><strong>Place it</strong> on Preview. Drag, pinch, or use the arrows.</li>
-              <li><strong>Trace the outline</strong>, then Burn. Stay with the job.</li>
+              <li><strong>Auto-position</strong> on Preview. The camera stays on the arm. The phone uses USB or Bluetooth to the arm.</li>
+              <li><strong>Review and fine-tune</strong>, then trace the outline and Burn. Stay with the job.</li>
             </ol>
             <details class="why">
               <summary>Details</summary>
@@ -1603,7 +1613,7 @@
                 <p>Pointer calibration runs once on tape or paper at the mat corner. The pointer stays very dim. The arm is never sent looking for limit switches.</p>
                 <p>Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
                 <p>A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
-                <p>The stock camera does not send shape results through the arm. Locate the mat again each session. The pointer still traces the frame. The optional camera bridge is only under Advanced.</p>
+                <p>Leave the camera on the arm while placing. The installed camera software matches the design shape and sends a small result through the arm, over USB or Bluetooth. Live view is optional and turns on only when that link is fast enough. Locate the mat again each session. The pointer still traces the frame.</p>
                 <p>Teach trains on HUENIT camera frames on this phone. Converting that model for the K210 is explained in <a href="/k210-model-conversion.md">the conversion notes</a>. Teach does not write to the camera.</p>
               </div></div>
             </details>
@@ -1778,7 +1788,7 @@
     <div id="plug-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">
       <div class="title-row">
         <h2 id="plug-title">Setup assistant</h2>
-        <button class="help-btn" type="button" data-help="Plug the camera or the arm into the phone. The assistant reads the USB product name, opens the right setup, and logs every step. Writing to the camera waits for Install update. The arm self-test only raises Z after you confirm." aria-label="About the setup assistant">?</button>
+        <button class="help-btn" type="button" data-help="Plug the camera into the phone only for setup or Teach. After setup, put the camera back on the arm. Placement connects the phone to the arm, not to the camera. The assistant reads the USB product name, opens the right setup, and logs every step. Writing to the camera waits for Install update. The arm self-test only raises Z after you confirm." aria-label="About the setup assistant">?</button>
       </div>
       <div id="plug-progress" class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <span id="plug-progress-fill" class="setup-bar-fill"></span>
