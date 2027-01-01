@@ -267,13 +267,11 @@ export class CameraUsbPort implements BytePort {
   }
 }
 
-/** Open the HUENIT camera USB serial port at one baud. DTR and RTS stay off until a caller asks to reset. */
-export async function openCameraUsbPort(baudRate: number): Promise<{
+async function openChosenCamera(device: UsbDevice, baudRate: number): Promise<{
   port: CameraUsbPort | FtdiPort;
   label: string;
   device: { vendorId: number; productId: number; serialNumber?: string };
 }> {
-  const device = await requestCameraUsbDevice();
   const port = device.vendorId === 0x0403
     ? new FtdiPort(device as FtdiUsbDevice, baudRate, false)
     : new CameraUsbPort(device, baudRate);
@@ -284,6 +282,29 @@ export async function openCameraUsbPort(baudRate: number): Promise<{
     // Some bridges do not expose modem lines.
   }
   return { port, label: cameraUsbLabel(device), device };
+}
+
+/** Reopen a camera the phone already allowed. Does not show the USB picker. */
+export async function openGrantedCameraUsbPort(baudRate: number): Promise<{
+  port: CameraUsbPort | FtdiPort;
+  label: string;
+  device: { vendorId: number; productId: number; serialNumber?: string };
+} | null> {
+  if (!navigator.usb) return null;
+  const devices = await navigator.usb.getDevices();
+  const device = devices.find((item) => isCameraUsbSerial(item) || (item.vendorId === 0x0403 && !isArmUsb(item)));
+  if (!device) return null;
+  return openChosenCamera(device as UsbDevice, baudRate);
+}
+
+/** Open the HUENIT camera USB serial port at one baud. DTR and RTS stay off until a caller asks to reset. */
+export async function openCameraUsbPort(baudRate: number): Promise<{
+  port: CameraUsbPort | FtdiPort;
+  label: string;
+  device: { vendorId: number; productId: number; serialNumber?: string };
+}> {
+  const device = await requestCameraUsbDevice();
+  return openChosenCamera(device, baudRate);
 }
 
 /** Holds the latest JPEG from the camera's own USB port. */

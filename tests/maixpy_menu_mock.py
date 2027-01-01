@@ -139,11 +139,9 @@ import menu
 menu.boot(None)
 assert menu.state["touch"] is True
 
-# A panel point at the top-left of the raw sensor lands on the opposite corner
-# after the 180 degree map. Preview is the first tile, around (8, 58).
-# Mapped tap for that tile: raw x = 319 - 40, raw y = 239 - 80.
-raw_x = 319 - 40
-raw_y = 239 - 80
+# Raw touch points match the upright picture. Preview is the first tile.
+raw_x = 40
+raw_y = 80
 touch.queue = [
     (touch.STATUS_PRESS, raw_x, raw_y),
     (touch.STATUS_RELEASE, raw_x, raw_y),
@@ -160,8 +158,8 @@ def tap(raw_x, raw_y):
     menu.tick()
 
 
-# Back returns home. Back box is (220, 2, 96, 26), center about (260, 14).
-tap(319 - 260, 239 - 14)
+# Back returns home. Back box is (208, 2, 96, 26), center about (260, 14).
+tap(260, 14)
 assert menu.state["screen"] == "home", menu.state["screen"]
 
 for label, screen, index in (
@@ -172,13 +170,39 @@ for label, screen, index in (
     ("HUENIT home", "homeout", 5),
 ):
     box = menu._tile_box(index)
-    tap(319 - (box[0] + 20), 239 - (box[1] + 20))
+    tap(box[0] + 20, box[1] + 20)
     assert menu.state["screen"] == screen, (label, menu.state["screen"])
-    if screen != "homeout":
-        tap(319 - 260, 239 - 14)
-        assert menu.state["screen"] == "home", label
-    else:
-        tap(319 - 260, 239 - 14)
-        assert menu.state["screen"] == "home", label
+    tap(260, 14)
+    assert menu.state["screen"] == "home", label
+
+# Corners stay on the same corners.
+for corner in ((0, 0), (319, 0), (0, 239), (319, 239)):
+    assert menu._map_touch(corner[0], corner[1]) == corner, corner
+
+# Snap test Back works, including after a capture.
+box = menu._tile_box(1)
+tap(box[0] + 20, box[1] + 20)
+assert menu.state["screen"] == "snap", menu.state["screen"]
+menu._take_snap()
+assert menu.state["screen"] == "snap", menu.state["screen"]
+tap(260, 14)
+assert menu.state["screen"] == "home", menu.state["screen"]
+
+# About shows the mapped touch dot.
+box = menu._tile_box(4)
+tap(box[0] + 20, box[1] + 20)
+assert menu.state["screen"] == "about"
+tap(12, 220)
+assert menu.state["touch_dot"] == (12, 220), menu.state["touch_dot"]
+tap(260, 14)
+assert menu.state["screen"] == "home"
+
+# Phone link follows a CAMPING heartbeat.
+menu.set_status(phone=True, phone_seen="0 s ago")
+rows = menu._link_rows()
+assert "Phone: connected" in rows, rows
+assert "Last seen 0 s ago" in rows, rows
+menu.set_status(phone=False, phone_seen="never")
+assert "Phone: not connected" in menu._link_rows()
 
 print("menu touch ok")

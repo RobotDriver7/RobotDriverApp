@@ -2,8 +2,10 @@ import { CAMERA_REPL_BAUD, sleep } from "./camera-repl";
 import { emptyAssembly, finishCameraImage, ingestCameraLine } from "./camera-bridge";
 import { disconnectCameraInstall, cameraInstallConnected } from "./camera-install";
 import { openCameraDiagPort } from "./camera-report";
+import { stopCameraPhoneHeartbeat, startCameraPhoneHeartbeat } from "./camera-phone-link";
 
 async function withUsbScript<T>(run: (write: (line: string) => Promise<void>, lines: string[]) => Promise<T>): Promise<T> {
+  stopCameraPhoneHeartbeat();
   if (cameraInstallConnected()) await disconnectCameraInstall();
   const opened = await openCameraDiagPort(CAMERA_REPL_BAUD, false);
   const lines: string[] = [];
@@ -21,6 +23,7 @@ async function withUsbScript<T>(run: (write: (line: string) => Promise<void>, li
     }, lines);
   } finally {
     await opened.port.close();
+    startCameraPhoneHeartbeat();
   }
 }
 

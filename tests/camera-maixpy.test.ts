@@ -23,13 +23,16 @@ describe("MaixPy camera scripts", () => {
     expect(bridge).toMatch(/CAMSNAP/);
   });
 
-  it("reads MaixPy 0.5 touch status and maps the 180 degree panel", () => {
+  it("reads MaixPy 0.5 touch status and keeps the raw panel point", () => {
     expect(menu).toMatch(/touchscreen as ts/);
     expect(menu).toMatch(/ts\.init\(\)/);
     expect(menu).toMatch(/STATUS_PRESS/);
     expect(menu).toMatch(/STATUS_RELEASE/);
-    expect(menu).toMatch(/319 - int\(x\)/);
-    expect(menu).toMatch(/239 - int\(y\)/);
+    expect(menu).toMatch(/return x, y/);
+    expect(menu).not.toMatch(/319 - int\(x\)/);
+    expect(menu).not.toMatch(/239 - int\(y\)/);
+    expect(menu).toMatch(/Phone: connected/);
+    expect(menu).toMatch(/Last seen /);
     expect(menu).not.toMatch(/TOUCH_BEGIN/);
     expect(menu).toMatch(/led\.setColor\(i, 180, 0, 0\)/);
     expect(menu).toMatch(/draw_circle/);

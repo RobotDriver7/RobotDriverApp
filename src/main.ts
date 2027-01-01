@@ -83,6 +83,7 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { startCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
@@ -10579,6 +10580,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       setPlugStep("repl", "done");
       setPlugStep("version", "done");
       plugStatus(runningCameraStatus(running.version, true));
+      startCameraPhoneHeartbeat();
       await finishCameraFrame(false);
       setPlugStep("done", "done");
       plugStatus("Camera is ready.");
@@ -10661,6 +10663,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       const heard = await waitForCameraScript();
       setPlugStep("wait", "done");
       logBle(`setup: camera script ready ${heard.line}`);
+      startCameraPhoneHeartbeat();
     }
     await finishCameraFrame(mock);
     setPlugStep("done", "done");
@@ -10872,6 +10875,7 @@ $("plug-retry").addEventListener("click", () => {
         const heard = await waitForCameraScript();
         setPlugStep("wait", "done");
         logBle(`setup: camera script ready on retry ${heard.line}`);
+        startCameraPhoneHeartbeat();
       }
       await finishCameraFrame(plugMock);
       setPlugStep("done", "done");

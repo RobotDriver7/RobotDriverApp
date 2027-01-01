@@ -1,10 +1,10 @@
 # RobotDriver camera screen for the HUENIT 320x240 LCD.
 # Text labels only. Touch opens a tile. Restore the camera backup to return to the factory screen.
 # Touch uses MaixPy 0.5.0 touchscreen.init() and read() -> (STATUS_*, x, y).
-# The NS2009 driver reports panel coordinates. The upright picture is lcd.rotation(0),
-# and the touch panel is mounted the other way, so each point is turned 180 degrees.
+# Stock MaixPy touchscreen.read() already matches the upright LCD. HUENIT home
+# uses that raw point. lcd.rotation(0) is upright, so the point is not turned.
 
-MENU_VERSION = 6
+MENU_VERSION = 7
 W = 320
 H = 240
 # The photo of the error screen lost the left edge of every line.
@@ -51,6 +51,8 @@ state = {
     "press_box": None,
     "press_until": 0,
     "ripple": None,
+    "phone_seen": "",
+    "touch_dot": None,
 }
 
 
@@ -109,13 +111,15 @@ def boot(arm):
         pass
 
 
-def set_status(phone=None, streaming=None, model=None):
+def set_status(phone=None, streaming=None, model=None, phone_seen=None):
     if phone is not None:
         state["phone"] = bool(phone)
     if streaming is not None:
         state["streaming"] = bool(streaming)
     if model is not None:
         state["model"] = model or ""
+    if phone_seen is not None:
+        state["phone_seen"] = phone_seen or ""
 
 
 def set_mode(mode):
@@ -126,18 +130,25 @@ def show_countdown(seconds=3):
     try:
         import time
         for left in range(int(seconds), 0, -1):
-            canvas = _blank()
-            canvas.draw_string(120, 90, str(left), color=GOLD, scale=4)
-            canvas.draw_string(70, 150, "Test picture", color=INK, scale=1)
-            _show(canvas)
-            time.sleep(1)
+            started = time.ticks_ms()
+            while time.ticks_diff(time.ticks_ms(), started) < 1000:
+                tap = _read_touch()
+                if tap and _tap_back(tap[0], tap[1]):
+                    return
+                canvas = _blank()
+                canvas.draw_string(120, 90, str(left), color=GOLD, scale=4)
+                canvas.draw_string(70, 150, "Test picture", color=INK, scale=1)
+                _header(canvas, "Snap test")
+                _draw_ripple(canvas)
+                _show(canvas)
+                time.sleep_ms(40)
     except Exception:
         pass
 
 
 def _status_line():
     bits = []
-    bits.append("Phone on" if state["phone"] else "Phone off")
+    bits.append("Phone: connected" if state["phone"] else "Phone: not connected")
     bits.append("Streaming" if state["streaming"] else "Not streaming")
     bits.append(state["model"] or "No model")
     return "  ".join(bits)
@@ -349,8 +360,18 @@ def _show(img):
 
 
 def _map_touch(x, y):
-    # Panel coordinates are opposite the upright picture.
-    return 319 - int(x), 239 - int(y)
+    # Same raw point the stock HUENIT screen uses. Corners stay on the same corners.
+    x = int(x)
+    y = int(y)
+    if x < 0:
+        x = 0
+    if y < 0:
+        y = 0
+    if x > 319:
+        x = 319
+    if y > 239:
+        y = 239
+    return x, y
 
 
 def _read_touch():
@@ -444,9 +465,9 @@ def _link_rows():
     return (
         "USB picture stream on",
         "Arm UART " + ("ready" if state["arm"] else "missing"),
-        "Phone " + ("seen" if state["phone"] else "not seen"),
+        "Phone: connected" if state["phone"] else "Phone: not connected",
+        "Last seen " + (state.get("phone_seen") or "never"),
         "Bridge " + (state["model"] or "idle"),
-        state["note"] or "Waiting for the phone",
     )
 
 
@@ -455,7 +476,8 @@ def _about_rows():
         "RobotDriver camera",
         "Menu version %d" % MENU_VERSION,
         "Touch on" if state["touch"] else "Touch not ready",
-        "HUENIT camera only",
+        "Tap shows a touch dot",
+        ("Touch %d,%d" % state["touch_dot"]) if state.get("touch_dot") else "Touch dot none",
         _heap_row(),
     )
 
@@ -481,7 +503,13 @@ def _take_snap():
             rd_heap.log("menu-snap")
         except Exception:
             pass
+        tap = _read_touch()
+        if tap and _tap_back(tap[0], tap[1]):
+            return
         img = sensor.snapshot()
+        tap = _read_touch()
+        if tap and _tap_back(tap[0], tap[1]):
+            return
         img.compress(quality=35)
         img.save("/flash/rd.jpg")
         img = None
@@ -559,6 +587,11 @@ def _handle_tap(screen, x, y):
             _take_snap()
         else:
             _mark_press(x, y, None)
+    elif screen == "about":
+        if _tap_back(x, y):
+            return
+        state["touch_dot"] = (int(x), int(y))
+        _mark_press(x, y, None)
     else:
         if not _tap_back(x, y):
             _mark_press(x, y, None)
@@ -590,6 +623,12 @@ def tick():
             _draw_text(canvas, "Files", _file_rows())
         elif screen == "about":
             _draw_text(canvas, "About", _about_rows())
+            dot = state.get("touch_dot")
+            if dot:
+                try:
+                    canvas.draw_circle(dot[0], dot[1], 6, color=RIPPLE, fill=True)
+                except Exception:
+                    canvas.draw_rectangle(max(0, dot[0] - 4), max(0, dot[1] - 4), 8, 8, color=RIPPLE, fill=True)
         elif screen == "homeout":
             _draw_text(canvas, "HUENIT home", (
                 "Opens the stock HUENIT app now.",

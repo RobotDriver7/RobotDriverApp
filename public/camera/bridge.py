@@ -1,30 +1,11 @@
-# Huenit camera <-> PC bridge v4 (runs ON the camera; started by main.py when the camera's button is held, or from the REPL).
-# Derived from ledicarus/huenit-control-center camera-bridge notes. MIT License, Copyright (c) 2026 Huenit Control Center contributors. See LICENSE-MIT.txt.
-#
-# Proven on hardware (2026-12-20): UART1 pins 6(TX)/7(RX) at 115200 reach the arm's Marlin.
-#   camera -> PC :  "M118 P0 <text>"   (Marlin prints <text> on the arm's USB port, so the PC app sees it)
-#   PC -> camera :  "M118 P0 <text>"   sent by the PC; Marlin also prints it on the camera's UART (to be verified by this bridge)
-# Plain "M118 <text>" only goes back to whoever sent it, so the camera always uses the P0 form.
-#
-# Commands the camera understands (lines arriving from the arm):
-#   CAMPING <x>   -> replies  CAMPONG <x> v4
-#   CAMEYES <blue|green|orange>  -> sets eye colour, replies CAMACK eyes <name>
-#   CAMFIND  -> CAMFOUND {json} with mat corners and the workpiece, or CAMERR <why>
-#   CAMCAL   -> sample the green mat once and store LAB limits on /flash
-#   CAMREG ox oy ang scale  -> store the mat-to-arm pose on /flash
-#   CAMJOB BEGIN / CAMJOB P ... / CAMJOB D <base64> / CAMJOB END <sum16> / CAMJOB RUN / CAMJOB STOP
-#   CAMSNAP <quality 1-100> [half]  -> CAMIMG <bytes> <chunks> <sum16> / CAMD <i> <base64> ... / CAMEND  (or CAMERR <why>)
-#   CAMREC <0|1>  -> recording look (steady eyes + blinking red centre dots), replies CAMACK rec <n>
-# The camera sends   CAMREADY v4 once, then  CAMALIVE <n>  every 3 s.
-# CAMFIND keeps the picture on the camera and returns pixel coordinates only.
-# CAMJOB RUN finds the workpiece, fits the uploaded design, and writes G-code to the arm UART.
-# That camera-to-arm motion path matches stock robot.py. Bluetooth delivery of CAMJOB is unverified.
+# Camera bridge. UART1 pins 6/7 at 115200 reach the arm. Phone commands arrive on the REPL UART.
+# Arm replies use M118 P0. MIT notes from ledicarus/huenit-control-center. See LICENSE-MIT.txt.
 import time
 from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 17
+BRIDGE_VERSION = 18
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -319,6 +300,7 @@ reply_port = None
 exit_to_repl = False
 banner_on = True
 last_banner = t0
+phone_seen_ms = 0
 
 
 def crash_text():
@@ -373,6 +355,7 @@ while True:
                     usb_text = ""
                 if usb_text:
                     reply_port = port
+                    phone_seen_ms = time.ticks_ms()
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT") or usb_text.startswith("CAMPING") or usb_text.startswith("CAM"):
                         banner_on = False
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT"):
@@ -541,7 +524,10 @@ while True:
         if menu:
             if menu.state.get("status") not in ("Capturing", "Failed"):
                 menu.set_mode("Ready")
-            menu.set_status(model="Bridge" if rec else "")
+            phone_age = time.ticks_diff(now, phone_seen_ms) if phone_seen_ms else 999999
+            phone_on = bool(phone_seen_ms) and phone_age < 6000
+            seen = "never" if not phone_seen_ms else ("%d s ago" % (phone_age // 1000))
+            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "")
             menu.tick()
         try:
             import gc
@@ -584,6 +570,7 @@ while True:
                 if usb_line is None:
                     continue
                 if b"CAMPING" in usb_line:
+                    phone_seen_ms = time.ticks_ms()
                     reply_port = port
                     send(pong_line("1"))
                     reply_port = None
