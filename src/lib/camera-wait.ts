@@ -2,9 +2,11 @@ import type { BytePort } from "./bytes";
 import { cameraLaunchWaitText } from "./camera-buttons";
 import { sleep } from "./camera-repl";
 
-/** Script bauds to poll. Probe 1500000 first, then 115200. The bridge listens at 115200. */
-export const CAMERA_SCRIPT_BAUDS = [1_500_000, 115200] as const;
-export const CAMERA_PROBE_MS = 5_000;
+/** Script bauds to poll. The bridge sets the REPL UART to 115200 after launch. */
+export const CAMERA_SCRIPT_BAUDS = [115200, 1_500_000] as const;
+export const CAMERA_PROBE_MS = 24_000;
+export const CAMERA_PROBE_SLICE_MS = 3_000;
+export const CAMERA_PROBE_ROUNDS = 2;
 export const CAMERA_SCRIPT_WAIT_MS = 90_000;
 
 export interface CameraScriptHit {
@@ -40,16 +42,28 @@ function interruptByte(data: Uint8Array): boolean {
  * Opens the port once, polls 115200 and 1500000, listens for the banner,
  * and may send CAMPING. Never writes Ctrl-C, Ctrl-B, or Ctrl-A.
  */
+export function cameraProbeLog(baud: number, bytes: string): string {
+  const shown = bytes.replace(/[^\x20-\x7e\r\n]/g, ".").replace(/\s+/g, " ").trim();
+  return `Probe ${baud} baud: ${shown || "no bytes"}`;
+}
+
+export function stockHomeHeard(text: string): boolean {
+  return />>>|raw REPL|MicroPython/i.test(text);
+}
+
 export async function waitForCameraScriptPassive(options: {
   open: (baud: number) => Promise<CameraWaitPort>;
   timeoutMs?: number;
   bauds?: readonly number[];
   onTick?: (text: string, remainingMs: number) => void;
+  onLog?: (text: string) => void;
   sliceMs?: number;
+  rounds?: number;
 }): Promise<CameraScriptHit> {
   const timeoutMs = options.timeoutMs ?? CAMERA_SCRIPT_WAIT_MS;
   const bauds = options.bauds ?? CAMERA_SCRIPT_BAUDS;
-  const sliceMs = options.sliceMs ?? 700;
+  const sliceMs = options.sliceMs ?? CAMERA_PROBE_SLICE_MS;
+  const rounds = options.rounds ?? CAMERA_PROBE_ROUNDS;
   const started = Date.now();
   const writes: Uint8Array[] = [];
   let last = "No banner or CAMPING reply arrived.";
@@ -60,34 +74,45 @@ export async function waitForCameraScriptPassive(options: {
     await opened.port.start((chunk) => {
       pending += new TextDecoder().decode(chunk);
     }, () => undefined);
-    while (Date.now() - started < timeoutMs) {
+    let round = 0;
+    while (Date.now() - started < timeoutMs && (options.rounds == null || round < rounds || timeoutMs >= CAMERA_SCRIPT_WAIT_MS)) {
+      round += 1;
       const remaining = Math.max(0, timeoutMs - (Date.now() - started));
       options.onTick?.(cameraLaunchWaitText(remaining), remaining);
       for (const nextBaud of bauds) {
         if (Date.now() - started >= timeoutMs) break;
         if (nextBaud !== baud && opened.port.setBaud) {
+          if (pending) options.onLog?.(cameraProbeLog(baud, pending));
           pending = "";
           await opened.port.setBaud(nextBaud);
           baud = nextBaud;
         }
-        const listenUntil = Date.now() + sliceMs;
+        const listenUntil = Math.min(Date.now() + sliceMs, started + timeoutMs);
         while (Date.now() < listenUntil) {
           const hit = cameraScriptHeard(pending);
-          if (hit) return { ...hit, baud };
+          if (hit) {
+            options.onLog?.(cameraProbeLog(baud, pending));
+            return { ...hit, baud };
+          }
           await sleep(40);
         }
         const camping = new TextEncoder().encode("CAMPING 1\n");
         if (interruptByte(camping)) throw new Error("Camera wait refused an interrupt.");
         writes.push(camping);
         await opened.port.write(camping);
-        const replyUntil = Date.now() + sliceMs;
+        const replyUntil = Math.min(Date.now() + sliceMs, started + timeoutMs);
         while (Date.now() < replyUntil) {
           const hit = cameraScriptHeard(pending);
-          if (hit) return { ...hit, baud };
+          if (hit) {
+            options.onLog?.(cameraProbeLog(baud, pending));
+            return { ...hit, baud };
+          }
           await sleep(40);
         }
+        options.onLog?.(cameraProbeLog(baud, pending));
         last = `No banner or CAMPING reply at ${baud} baud.`;
       }
+      if (options.rounds != null && round >= rounds && timeoutMs < CAMERA_SCRIPT_WAIT_MS) break;
     }
   } finally {
     await opened.close();
@@ -102,11 +127,15 @@ export async function probeRunningCameraScript(options: {
   timeoutMs?: number;
   bauds?: readonly number[];
   sliceMs?: number;
+  onTick?: (text: string, remainingMs: number) => void;
+  onLog?: (text: string) => void;
 }): Promise<CameraScriptHit | null> {
   try {
     return await waitForCameraScriptPassive({
       ...options,
       timeoutMs: options.timeoutMs ?? CAMERA_PROBE_MS,
+      sliceMs: options.sliceMs ?? CAMERA_PROBE_SLICE_MS,
+      rounds: CAMERA_PROBE_ROUNDS,
     });
   } catch {
     return null;
@@ -128,6 +157,18 @@ export async function exitRunningCameraScript(options: {
   } finally {
     await opened.close();
   }
+}
+
+/** What setup should do after a prompt, without waiting for another tap. */
+export function nextCameraSetupAction(input: {
+  scriptVersion: number | null;
+  stockHome: boolean;
+  currentVersion: number;
+}): "picture" | "update" | "install" | "wait" {
+  if (input.scriptVersion && input.scriptVersion >= input.currentVersion) return "picture";
+  if (input.scriptVersion) return "update";
+  if (input.stockHome) return "install";
+  return "wait";
 }
 
 export function runningCameraStatus(version: number | null, current: boolean): string {

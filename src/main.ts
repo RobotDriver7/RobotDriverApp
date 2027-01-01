@@ -83,9 +83,10 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
-import { exitRunningCameraScript, probeRunningCameraScript, runningCameraStatus, waitForCameraScriptPassive } from "./lib/camera-wait";
+import { exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
+import { CAMERA_BRIDGE_VERSION } from "./lib/camera-bridge";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
 import { retryCameraInstall } from "./lib/camera-retry";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
@@ -10439,10 +10440,60 @@ async function openCameraWaitPort(baud: number): Promise<{ port: import("./lib/b
 }
 
 async function probeCameraBeforeSetup(): Promise<{ version: number | null; baud: number; line: string } | null> {
-  const hit = await probeRunningCameraScript({ open: openCameraWaitPort });
+  const hit = await probeRunningCameraScript({
+    open: openCameraWaitPort,
+    onTick: (text) => plugStatus(text),
+    onLog: (text) => {
+      noteSetupDetail(text);
+      logBle(`setup: ${text}`);
+    },
+  });
   if (!hit) return null;
   logBle(`setup: running camera script ${hit.line} at ${hit.baud}`);
   return hit;
+}
+
+async function peekStockHome(): Promise<boolean> {
+  const opened = await openCameraWaitPort(115200);
+  let pending = "";
+  try {
+    await opened.port.start((chunk) => {
+      pending += new TextDecoder().decode(chunk);
+    }, () => undefined);
+    const until = Date.now() + 800;
+    while (Date.now() < until) {
+      if (stockHomeHeard(pending) || cameraScriptHeardSafe(pending)) return stockHomeHeard(pending);
+      await new Promise((resolve) => window.setTimeout(resolve, 40));
+    }
+  } finally {
+    await opened.close();
+  }
+  noteSetupDetail(`Home watch 115200 baud: ${pending.replace(/\s+/g, " ").trim() || "no bytes"}`);
+  return stockHomeHeard(pending);
+}
+
+function cameraScriptHeardSafe(text: string): boolean {
+  return /\b(RDCAM READY|CAMPONG|CAMREADY|CAMALIVE)\b/i.test(text);
+}
+
+async function continueCameraSetupWatch(): Promise<"picture" | "update" | "install" | "wait"> {
+  const started = Date.now();
+  const timeoutMs = 90_000;
+  while (Date.now() - started < timeoutMs) {
+    const left = timeoutMs - (Date.now() - started);
+    plugStatus(`Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. waiting ${Math.ceil(left / 1000)} s`);
+    cameraWorkPart = { done: Math.round(((timeoutMs - left) / timeoutMs) * 10), total: 10 };
+    paintSetupProgress();
+    const hit = await probeCameraBeforeSetup();
+    const stock = hit ? false : await peekStockHome();
+    const action = nextCameraSetupAction({
+      scriptVersion: hit?.version ?? null,
+      stockHome: stock,
+      currentVersion: CAMERA_BRIDGE_VERSION,
+    });
+    if (action !== "wait") return action;
+  }
+  return "wait";
 }
 
 async function leaveRunningCameraScript(baud: number): Promise<void> {
@@ -10621,11 +10672,27 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     if (active) setPlugStep(active.id, "fail");
     plugStatus(message);
     if (
-      plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
-      || /test picture|10%|Standby|did not answer|banner or CAMPING/i.test(message)
+      !mock
+      && (plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
+        || /test picture|10%|Standby|did not answer|banner or CAMPING/i.test(message))
     ) {
       showCameraButtonHelp(true);
       plugStatus(`${message} ${CAMERA_RESET_STANDBY}`);
+      const action = await continueCameraSetupWatch();
+      if (action === "picture") {
+        await finishCameraFrame(false);
+        setPlugStep("done", "done");
+        plugStatus("Camera is ready.");
+        showCameraButtonHelp(false);
+        offerCalibrationIfBothReady();
+        return;
+      }
+      if (action === "install" || action === "update") {
+        plugStatus("Camera is ready to install. Continuing.");
+        plugBusy = false;
+        await runCameraSetup(false);
+        return;
+      }
     } else if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
     }

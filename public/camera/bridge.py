@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 16
+BRIDGE_VERSION = 17
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -373,7 +373,8 @@ while True:
                     usb_text = ""
                 if usb_text:
                     reply_port = port
-                    banner_on = False
+                    if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT") or usb_text.startswith("CAMPING") or usb_text.startswith("CAM"):
+                        banner_on = False
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT"):
                         send("CAMACK repl")
                         exit_to_repl = True
@@ -515,7 +516,8 @@ while True:
                 token = s[7:].strip() or "1"
                 send(pong_line(token))
         now = time.ticks_ms()
-        if banner_on and time.ticks_diff(now, last_banner) >= 1000:
+        if time.ticks_diff(now, last_banner) >= 1000:
+            banner_on = True
             last_banner = now
             for port in usb_ports:
                 reply_port = port
