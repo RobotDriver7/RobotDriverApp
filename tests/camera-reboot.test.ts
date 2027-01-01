@@ -60,7 +60,7 @@ describe("camera install reboot", () => {
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "20\n");
+    sim.files.set("/flash/rd_version", "21\n");
     const result = await runSimulatedCameraSetup(sim, "auto");
     expect(result.reinstalled).toBe(false);
     expect(result.pictureBytes).toBeGreaterThan(100);
@@ -75,7 +75,7 @@ describe("camera install reboot", () => {
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "20\n");
+    sim.files.set("/flash/rd_version", "21\n");
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock/i);
     expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
   }, 60000);
@@ -87,7 +87,7 @@ describe("camera install reboot", () => {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
     sim.files.set("/flash/boot.py", "# RobotDriver camera boot\n# MaixPy runs boot.py, then main.py\nimport sys\nsys.exit()\n# stock viewPage loop\n");
-    sim.files.set("/flash/rd_version", "20\n");
+    sim.files.set("/flash/rd_version", "21\n");
     sim.launcherBroken = true;
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock|ENOENT|backup/i);
   }, 60000);

@@ -37,7 +37,7 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "materials-2", page: "materials", target: "#power", title: "Check power and speed", body: "**Check power and speed** after the card if the test burn needs it." },
   ],
   live: [
-    { id: "live-1", page: "live", target: "#live-start", title: "Start the HUENIT camera", body: "**Plug the K210 into the phone.** *Live view does not use the phone camera.*" },
+    { id: "live-1", page: "live", target: "#live-start", title: "Optional live view", body: "**Live view is optional.** It turns on only when the arm link is fast enough. *Auto-position does not need it.*" },
     { id: "live-2", page: "live", target: "#live-canvas", title: "Place on the picture", body: "**Drag with one finger.** Pinch to scale and rotate." },
     { id: "live-3", page: "live", target: "#live-move", title: "Move to the camera view", body: "**Move arm to camera view** uses the saved pose. Freeze holds the last frame." },
   ],
@@ -47,7 +47,7 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "coin-3", page: "coin", target: "#coin-fallback", title: "No camera", body: "**No camera?** Quick re-locate jogs the pointer to two touch points." },
   ],
   teach: [
-    { id: "teach-1", page: "teach", target: "#teach-live", title: "Start the camera", body: "**Start camera.** Teach uses the HUENIT camera when it is plugged in. Otherwise it uses the phone camera." },
+    { id: "teach-1", page: "teach", target: "#teach-live", title: "Start the camera", body: "**Start camera.** Teach uses the HUENIT camera. It does not use the phone camera." },
     { id: "teach-2", page: "teach", target: "#teach-capture", title: "Capture photos", body: "**Capture photos freely.** Do not pick a class first. Real objects do not need a physical label." },
     { id: "teach-3", page: "teach", target: "#teach-label-input", title: "Type the labels", body: "**Review the captures and type a label.** Select several photos to label them together. You can rename a label later." },
     { id: "teach-4", page: "teach", target: "#teach-train", title: "Train on this phone", body: "**Train after the captures are labeled.** The model stays on this phone." },
@@ -74,11 +74,12 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "mat-2", page: "mat", target: "#mat-unmoved", title: "Re-locate the mat", body: "**Re-locate the mat** if the arm or mat moved. *Mount both on one baseboard.*" },
   ],
   lineup: [
-    { id: "lineup-1", page: "lineup", target: "#snap-arm", title: "Take a picture", body: "**Snap the HUENIT camera** at the capture pose. *This is not the phone camera.*" },
+    { id: "lineup-1", page: "lineup", target: "#snap-arm", title: "Camera stays on the arm", body: "**The camera stays on the arm.** A picture through the arm is optional. *This is not the phone camera.*" },
     { id: "lineup-2", page: "lineup", target: "#lineup", title: "Line up the workpiece", body: "**Line up the workpiece**, then accept when the outline looks right." },
   ],
   placement: [
-    { id: "placement-1", page: "placement", target: "#frame", title: "Trace the outline", body: "**Watch the pointer** trace the outline before the burn." },
+    { id: "placement-0", page: "preview", target: "#auto-position", title: "Auto-position", body: "**Leave the camera on the arm.** Connect the phone to the arm with USB or Bluetooth, then Auto-position." },
+    { id: "placement-1", page: "placement", target: "#frame", title: "Trace the outline", body: "**Review and fine-tune**, then watch the pointer trace the outline." },
     { id: "placement-2", page: "burn", target: "#run", title: "Burn", body: "**Stay with the job.** Stop stays on screen while the arm moves." },
   ],
   grid: [

@@ -1,11 +1,10 @@
-# Camera bridge. UART1 pins 6/7 at 115200 reach the arm. Phone commands arrive on the REPL UART.
-# Arm replies use M118 P0. MIT notes from ledicarus/huenit-control-center. See LICENSE-MIT.txt.
+# Camera bridge. UART1 pins 6/7 at 115200. Replies use M118 P0.
 import time
 from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 20
+BRIDGE_VERSION = 21
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -434,6 +433,10 @@ while True:
                 rec = 1 if s[7:8] == "1" else 0
                 lit = None
                 send("CAMACK rec %d" % rec)
+            elif s.startswith("CAMTPL") or s.startswith("CAMSHAPE"):
+                import rd_find
+                rd_find.handle_shape_command(s, send, sample_lab)
+                arm_ring.clear()
             elif s.startswith("CAMFIND"):
                 try:
                     find_work()

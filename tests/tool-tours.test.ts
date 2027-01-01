@@ -30,7 +30,7 @@ describe("tool tours", () => {
       expect(steps.length).toBeGreaterThan(project.tools.length - 1);
       expect(steps.every((step) => step.target !== "#tools-index")).toBe(true);
     }
-    expect(TOOL_TOURS.placement?.map((step) => step.target)).toEqual(["#frame", "#run"]);
+    expect(TOOL_TOURS.placement?.map((step) => step.target)).toEqual(["#auto-position", "#frame", "#run"]);
   });
 
   it("does not start a tool tour from a page change, and lands the main tutorial on Home", () => {

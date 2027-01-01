@@ -19,7 +19,9 @@ function taught(): MatTeachPoint[] {
 describe("live HUENIT camera", () => {
   it("ships live view, overlay controls, and a shareable camera report", () => {
     expect(html).toMatch(/id="live-canvas"/);
-    expect(html).toMatch(/Camera not connected, connect to see the live view/);
+    expect(html).toMatch(/Camera stays on the arm/);
+    expect(html).toMatch(/Optional live view/);
+    expect(html).toMatch(/id="auto-position"/);
     expect(html).toMatch(/id="live-connect-camera"/);
     expect(html).toMatch(/tour-preview-arm-3d\.jpg/);
     expect(html).toMatch(/2\.5 W diode/);
@@ -28,7 +30,7 @@ describe("live HUENIT camera", () => {
     expect(liveCameraPaused({ running: true, frozen: false, lastFrameAt: 1000, now: 3999 })).toBe(false);
     expect(liveCameraPaused({ running: true, frozen: true, lastFrameAt: 1000, now: 9000 })).toBe(false);
     expect(liveCameraPaused({ running: false, frozen: false, lastFrameAt: 1000, now: 9000 })).toBe(false);
-    expect(html).toMatch(/Start live view/);
+    expect(html).toMatch(/Start optional live view/);
     expect(html).toMatch(/Move arm to camera view/);
     expect(html).toMatch(/Freeze frame/);
     expect(html).toMatch(/id="cam-report-share"/);

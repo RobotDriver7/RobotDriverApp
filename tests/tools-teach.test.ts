@@ -49,7 +49,7 @@ describe("tools home and teach", () => {
       "Dial in copy paper",
       "Engrave a photo on wood",
       "Set up the AI camera",
-      "Place with live view",
+      "Auto-position the design",
       "Teach the camera your workpiece",
       "Size it with a coin",
       "Plug and go",

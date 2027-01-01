@@ -103,8 +103,19 @@ export function jogSpeedMmS(feel: JogFeel, pose: Pose, vector: JogVector): numbe
   return FEEL_SPEED_MM_S[feel] * reachSpeedScale(pose, vector);
 }
 
-export function jogHoldSegmentMm(feel: JogFeel, stepMm: number): number {
-  return Math.max(FEEL_HOLD_SEGMENT_MM[feel], Math.abs(stepMm));
+/** Hold starts at the base segment, then grows so a long press covers distance. */
+export function jogHoldAccel(heldMs: number): number {
+  const t = Math.max(0, heldMs - 280);
+  return 1 + Math.min(0.75, t / 1500);
+}
+
+export function jogHoldSegmentMm(feel: JogFeel, stepMm: number, heldMs = 0): number {
+  const base = Math.max(FEEL_HOLD_SEGMENT_MM[feel], Math.abs(stepMm));
+  return base * jogHoldAccel(heldMs);
+}
+
+export function jogHoldSpeedMmS(feel: JogFeel, pose: Pose, vector: JogVector, heldMs = 0): number {
+  return jogSpeedMmS(feel, pose, vector) * jogHoldAccel(heldMs);
 }
 
 export function jogSegmentMs(distanceMm: number, speedMmS: number): number {

@@ -120,7 +120,72 @@ def _classify(img, blob):
     return kind
 
 
+TPL = {"pts": [], "kind": "unknown"}
+
+
+def note_template(line):
+    parts = line.split()
+    if len(parts) >= 2 and parts[1] == "B":
+        TPL["pts"] = []
+        TPL["kind"] = "unknown"
+        return
+    if len(parts) >= 5 and parts[1] == "P" and len(TPL["pts"]) < 12:
+        TPL["pts"].append((int(parts[3]), int(parts[4])))
+        return
+    if len(parts) >= 3 and parts[1] == "E":
+        TPL["kind"] = parts[2]
+
+
+def _span(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return max(max(xs) - min(xs), max(ys) - min(ys), 1)
+
+
+def _norm(pts):
+    cx = sum([p[0] for p in pts]) / float(len(pts))
+    cy = sum([p[1] for p in pts]) / float(len(pts))
+    size = float(_span(pts))
+    return [((p[0] - cx) / size, (p[1] - cy) / size) for p in pts]
+
+
+def _match_score(template, detected):
+    if len(template) < 3 or len(detected) < 3:
+        return 0.0, 0.0
+    left = _norm(template)
+    right = _norm(detected)
+    best = 0.0
+    best_deg = 0.0
+    import math
+    for deg in range(0, 180, 10):
+        rad = deg * math.pi / 180.0
+        cos = math.cos(rad)
+        sin = math.sin(rad)
+        turned = [(p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos) for p in left]
+        total = 0.0
+        count = min(len(turned), len(right))
+        for i in range(count):
+            dx = turned[i][0] - right[i][0]
+            dy = turned[i][1] - right[i][1]
+            total += (dx * dx + dy * dy) ** 0.5
+        score = max(0.0, 1.0 - (total / float(count)) / 0.45)
+        if score > best:
+            best = score
+            best_deg = float(deg)
+    return best, best_deg
+
+
 def find_work():
+    payload = detect_payload()
+    try:
+        import ujson as json
+    except Exception:
+        import json
+    bridge.send_wait("CAMFOUND " + json.dumps(payload))
+    return payload
+
+
+def detect_payload():
     import sensor
     bridge.ensure_sensor()
     img = sensor.snapshot()
@@ -210,12 +275,55 @@ def find_work():
         "q": round(conf, 2),
         "o": 1 if certain else 0,
     }
-    try:
-        import ujson as json
-    except Exception:
-        import json
-    bridge.send_wait("CAMFOUND " + json.dumps(payload))
     return payload
+
+
+def handle_shape_command(line, send, sample):
+    if line.startswith("CAMTPL"):
+        try:
+            note_template(line)
+            send("CAMACK tpl")
+        except Exception as e:
+            send("CAMERR " + str(e)[:40].replace(" ", "_"))
+        return True
+    if line.startswith("CAMSHAPE"):
+        try:
+            find_shape()
+        except Exception:
+            try:
+                sample()
+                find_shape()
+            except Exception as e:
+                send("CAMERR " + str(e)[:40].replace(" ", "_"))
+        return True
+    return False
+
+
+def find_shape():
+    payload = detect_payload()
+    poly = [(p[0], p[1]) for p in payload["p"]]
+    score, angle = _match_score(TPL["pts"], poly)
+    mode = "d" if score >= 0.62 and len(TPL["pts"]) >= 3 else "w"
+    conf = int(round((score if mode == "d" else payload["q"]) * 100))
+    if mode == "d":
+        payload["a"] = angle
+    corners = []
+    for point in payload["c"]:
+        corners.append(str(int(point[0])))
+        corners.append(str(int(point[1])))
+    line = "CAMSH %d %s %d %d %d %d %d %d %s" % (
+        conf,
+        mode,
+        int(payload["x"]),
+        int(payload["y"]),
+        int(round(float(payload["a"]) * 10)),
+        1000,
+        int(payload["w"]),
+        int(payload["h"]),
+        " ".join(corners),
+    )
+    bridge.send_wait(line[:120])
+    return line
 
 def _load_json(path):
     try:

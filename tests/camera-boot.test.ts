@@ -29,7 +29,8 @@ describe("delayed camera auto launch", () => {
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
     const wait = setup.slice(setup.indexOf("async function waitForScriptOrRelaunch"), setup.indexOf("let manualLaunchCancel"));
     expect(wait).not.toMatch(/relaunchCameraScript/);
-    expect(wait).toMatch(/20_000/);
+    expect(wait).toMatch(/30_000/);
+    expect(append).toMatch(/launch-auto-nothread/);
   });
 
   it("falls back when the previous auto start never became ready", () => {
