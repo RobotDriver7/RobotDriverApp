@@ -7,13 +7,13 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const manifest = readFileSync(new URL("../android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
 
 describe("teach camera choice", () => {
-  it("uses the HUENIT camera only when it is attached, otherwise the phone camera", () => {
+  it("uses the HUENIT camera or the mock camera, and never the phone camera", () => {
     expect(chooseTeachCamera({ huenitUsb: true, huenitBridge: false }).kind).toBe("huenit");
     expect(chooseTeachCamera({ huenitUsb: false, huenitBridge: true }).huenitOnly).toBe(true);
     expect(chooseTeachCamera({ huenitUsb: false, huenitBridge: false })).toEqual({
-      kind: "phone",
-      label: "Phone camera",
-      huenitOnly: false,
+      kind: "none",
+      label: "HUENIT camera not connected",
+      huenitOnly: true,
     });
     expect(chooseTeachCamera({ huenitUsb: false, huenitBridge: false, mock: true })).toEqual({
       kind: "huenit",
@@ -22,7 +22,7 @@ describe("teach camera choice", () => {
     });
   });
 
-  it("ships the Teach tutorial, model library, and phone camera permission", () => {
+  it("ships the Teach tutorial and model library without a phone camera fallback", () => {
     expect(html).toMatch(/id="teach-camera-source"/);
     expect(html).toMatch(/id="teach-model-list"/);
     expect(html).toMatch(/id="teach-model-name"/);
@@ -34,7 +34,8 @@ describe("teach camera choice", () => {
     expect(html).toMatch(/id="teach-label-list"/);
     expect(html).toMatch(/Label selected/);
     expect(html).not.toMatch(/id="teach-class-seg"/);
-    expect(TOOL_TOURS.teach?.[0]?.body).toMatch(/phone camera/);
+    expect(TOOL_TOURS.teach?.[0]?.body).toMatch(/does not use the phone camera/);
+    expect(html).not.toMatch(/Teach uses the phone camera/);
     expect(manifest).toMatch(/android.permission.CAMERA/);
   });
 });

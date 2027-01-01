@@ -47,7 +47,7 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
     { id: "coin-3", page: "coin", target: "#coin-fallback", title: "No camera", body: "**No camera?** Quick re-locate jogs the pointer to two touch points." },
   ],
   teach: [
-    { id: "teach-1", page: "teach", target: "#teach-live", title: "Start the camera", body: "**Start camera.** Teach uses the HUENIT camera when it is plugged in. Otherwise it uses the phone camera." },
+    { id: "teach-1", page: "teach", target: "#teach-live", title: "Start the camera", body: "**Start camera.** Teach uses the HUENIT camera. It does not use the phone camera." },
     { id: "teach-2", page: "teach", target: "#teach-capture", title: "Capture photos", body: "**Capture photos freely.** Do not pick a class first. Real objects do not need a physical label." },
     { id: "teach-3", page: "teach", target: "#teach-label-input", title: "Type the labels", body: "**Review the captures and type a label.** Select several photos to label them together. You can rename a label later." },
     { id: "teach-4", page: "teach", target: "#teach-train", title: "Train on this phone", body: "**Train after the captures are labeled.** The model stays on this phone." },

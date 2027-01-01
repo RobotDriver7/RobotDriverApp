@@ -58,6 +58,7 @@ interface RobotDriverLinkPlugin {
   usbRelease(options: { id: string; interfaceNumber: number }): Promise<void>;
   usbControlOut(options: { id: string; requestType?: number; request: number; value: number; index: number; data?: string }): Promise<void>;
   uiReady(): Promise<void>;
+  setAllowLandscape(options: { allow: boolean }): Promise<void>;
   usbBulkOut(options: { id: string; endpoint: number; data: string }): Promise<void>;
   usbBulkIn(options: { id: string; endpoint: number; length: number; timeoutMs: number }): Promise<{ data: string }>;
   addListener(event: "bleNotify", listener: (event: { id: string; characteristic: string; value: string }) => void): Promise<PluginListenerHandle>;
@@ -154,6 +155,16 @@ export async function markNativeUiReady(): Promise<void> {
     await Link.uiReady();
   } catch {
     // Older shells ignore the splash handoff.
+  }
+}
+
+/** Portrait stays locked until Help turns landscape on. Older shells ignore this. */
+export async function setNativeAllowLandscape(allow: boolean): Promise<void> {
+  if (!nativeLinkActive()) return;
+  try {
+    await Link.setAllowLandscape({ allow });
+  } catch {
+    // Older shells stay on the manifest portrait lock.
   }
 }
 

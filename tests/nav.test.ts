@@ -41,6 +41,10 @@ describe("jog and navigation shell", () => {
     expect(html).toMatch(/id="manual-unit"/);
     expect(html).not.toMatch(/Use phone camera instead[\s\S]*Place without a camera picture/);
     expect(html).toMatch(/id="estop"/);
+    expect(html).toMatch(/id="jog-stop"/);
+    expect(html).toMatch(/id="allow-landscape"/);
+    expect(html).toMatch(/id="setup-scan" class="hidden"/);
+    expect(readFileSync(new URL("../src/main.ts", import.meta.url), "utf8")).not.toMatch(/getUserMedia/);
     expect(html).toMatch(/<h1[^>]*>RobotDriver<\/h1>/);
     expect(html).toMatch(/og:title" content="RobotDriver"/);
     expect(html).toMatch(/id="splash"/);

@@ -9,7 +9,9 @@ import {
   combineJogSpecs,
   commandedFeed,
   isDiagonal,
+  jogHoldAccel,
   jogHoldSegmentMm,
+  jogHoldSpeedMmS,
   jogMotionCommands,
   jogMoveCommand,
   jogMoveAllowed,
@@ -68,6 +70,16 @@ describe("jog command generation", () => {
     expect(jogHoldSegmentMm("smooth", 0.1)).toBe(4);
     expect(jogHoldSegmentMm("normal", 1)).toBe(6);
     expect(jogHoldSegmentMm("smooth", 10)).toBe(10);
+  });
+
+  it("accelerates a long hold without changing the first segment", () => {
+    expect(jogHoldAccel(0)).toBe(1);
+    expect(jogHoldAccel(200)).toBe(1);
+    expect(jogHoldAccel(1030)).toBeGreaterThan(1.3);
+    expect(jogHoldAccel(4000)).toBe(1.75);
+    expect(jogHoldSegmentMm("smooth", 1, 0)).toBe(4);
+    expect(jogHoldSegmentMm("smooth", 1, 1780)).toBeGreaterThan(jogHoldSegmentMm("smooth", 1, 0));
+    expect(jogHoldSpeedMmS("smooth", home, parseJogSpec("Y+"), 1780)).toBeGreaterThan(jogSpeedMmS("smooth", home, parseJogSpec("Y+")));
   });
 
   it("stops a hold with the official quick-stop and restores absolute mode", () => {

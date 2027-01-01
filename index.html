@@ -32,6 +32,7 @@
     <script>
       try {
         if (localStorage.getItem("huenit-theme") === "light") document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.landscape = localStorage.getItem("huenit-allow-landscape") === "1" ? "on" : "off";
         if (sessionStorage.getItem("rd-booted") === "1") document.documentElement.dataset.splash = "skip";
       } catch (e) {}
     </script>
@@ -728,7 +729,7 @@
             <p id="teach-camera-source" class="note">Camera: checking…</p>
             <details class="why">
               <summary>Details</summary>
-              <div class="why-body"><div><p>If the HUENIT camera is plugged into the phone, Teach uses it. If it is not attached, Teach uses the phone camera. Models stay on this phone.</p></div></div>
+              <div class="why-body"><div><p>Plug the HUENIT camera into the phone with USB-C. Teach does not use the phone camera. Models stay on this phone.</p></div></div>
             </details>
           </div>
           <div class="teach-projects" id="teach-projects"></div>
@@ -999,7 +1000,7 @@
             <button id="scale-up" type="button">Larger</button>
           </div>
           <div class="row">
-            <button id="webcam" type="button">Use phone or webcam</button>
+            <button id="webcam" type="button" class="hidden">Use phone or webcam</button>
             <button id="sample-view" type="button">Sample work area</button>
             <button id="detect" type="button">Detect border</button>
             <button id="cal-start" type="button">Calibrate 4 points</button>
@@ -1373,19 +1374,23 @@
       </section>
 
       <section id="tab-arm" class="tab hidden">
-        <div class="card">
-          <h2>Jog</h2>
-          <p id="jog-pose" class="pose">X — Y — Z —</p>
-          <p id="pose-kind" class="note">Position is confirmed when the arm replies.</p>
-          <canvas id="reach-map" class="reach-map" width="320" height="280" aria-label="Reach map with the current position"></canvas>
-          <label>Step mm
+        <div class="card jog-card" id="jog-card">
+          <div class="jog-head">
+            <div>
+              <h2>Jog</h2>
+              <p id="jog-pose" class="pose">X — Y — Z —</p>
+              <p id="pose-kind" class="note">Position is confirmed when the arm replies.</p>
+            </div>
+            <canvas id="reach-map" class="reach-map" width="320" height="280" aria-label="Reach map with the current position"></canvas>
+          </div>
+          <label class="jog-step-label">Step
             <select id="step" class="visually-hidden" aria-hidden="true" tabindex="-1">
-              <option>0.1</option>
-              <option selected>1</option>
-              <option>10</option>
-              <option>50</option>
+              <option value="0.1">0.1 mm</option>
+              <option value="1" selected>1 mm</option>
+              <option value="10">10 mm</option>
+              <option value="50">50 mm</option>
             </select>
-            <div class="seg" id="step-seg" role="group" aria-label="Jog step"></div>
+            <div class="seg jog-step-chips" id="step-seg" role="group" aria-label="Jog step"></div>
           </label>
           <div class="label-row">
             <label>Jog feel
@@ -1397,29 +1402,27 @@
             </label>
             <button class="help-btn" type="button" data-help="Smooth: gentle, controlled moves for precise positioning. Fast: the arm's full jog speed for covering distance." aria-label="About jog feel">?</button>
           </div>
-          <div class="guide">
-            <p class="guide-lead"><strong>Tap for one step. Hold to keep moving.</strong> <em>Release stops the arm.</em></p>
-            <details class="why">
-              <summary>Details</summary>
-              <div class="why-body"><div><p>A diagonal is one straight move. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed.</p></div></div>
-            </details>
+          <p class="guide-lead jog-hint"><strong>Tap for one step. Hold to keep moving.</strong> <em>Release stops the arm.</em></p>
+          <div class="jog-deck">
+            <div class="jog-pad xy-pad" role="group" aria-label="XY jog">
+              <button type="button" class="xy-wedge xy-n" data-jog="Y+" aria-label="Y plus"><span>Y+</span></button>
+              <button type="button" class="xy-wedge xy-ne" data-jog="X+Y+" aria-label="X plus Y plus"><span>X+ Y+</span></button>
+              <button type="button" class="xy-wedge xy-e" data-jog="X+" aria-label="X plus"><span>X+</span></button>
+              <button type="button" class="xy-wedge xy-se" data-jog="X+Y-" aria-label="X plus Y minus"><span>X+ Y−</span></button>
+              <button type="button" class="xy-wedge xy-s" data-jog="Y-" aria-label="Y minus"><span>Y−</span></button>
+              <button type="button" class="xy-wedge xy-sw" data-jog="X-Y-" aria-label="X minus Y minus"><span>X− Y−</span></button>
+              <button type="button" class="xy-wedge xy-w" data-jog="X-" aria-label="X minus"><span>X−</span></button>
+              <button type="button" class="xy-wedge xy-nw" data-jog="X-Y+" aria-label="X minus Y plus"><span>X− Y+</span></button>
+              <div class="xy-hub" aria-hidden="true">XY</div>
+            </div>
+            <div class="z-rocker jog-z" role="group" aria-label="Z jog">
+              <button type="button" data-jog="Z+" aria-label="Z plus"><span>Z+</span><small>Up</small></button>
+              <div class="z-rocker-mid" aria-hidden="true">Z</div>
+              <button type="button" data-jog="Z-" aria-label="Z minus"><span>Z−</span><small>Down</small></button>
+            </div>
           </div>
-          <div class="jog jog-pad">
-            <button type="button" data-jog="X-Y+">X− Y+</button>
-            <button type="button" data-jog="Y+">Y+</button>
-            <button type="button" data-jog="X+Y+">X+ Y+</button>
-            <button type="button" data-jog="X-">X−</button>
-            <span class="jog-spacer" aria-hidden="true"></span>
-            <button type="button" data-jog="X+">X+</button>
-            <button type="button" data-jog="X-Y-">X− Y−</button>
-            <button type="button" data-jog="Y-">Y−</button>
-            <button type="button" data-jog="X+Y-">X+ Y−</button>
-          </div>
-          <div class="row jog-z">
-            <button type="button" data-jog="Z-">Z−</button>
-            <button type="button" data-jog="Z+">Z+</button>
-          </div>
-          <div class="row">
+          <button id="jog-stop" class="jog-stop" type="button">Stop</button>
+          <div class="row jog-home-row">
             <button id="home" type="button">Home</button>
             <button id="motors-off" type="button">Motors off</button>
             <button id="motors-on" type="button">Motors on</button>
@@ -1432,7 +1435,7 @@
             <p class="guide-lead"><strong>Home raises Z first</strong>, then moves to X0 Y180.</p>
             <details class="why">
               <summary>Details</summary>
-              <div class="why-body"><div><p>Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p></div></div>
+              <div class="why-body"><div><p>A diagonal is one straight move. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed. Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p></div></div>
             </details>
           </div>
           <div class="row">
@@ -1442,14 +1445,14 @@
           </div>
           <p id="limit-teach-status" class="note">Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.</p>
         </div>
-        <div class="card">
+        <div class="card laser-card" id="laser-card">
           <h2>Laser</h2>
           <p id="laser-state" class="status">Laser off</p>
           <label>Power <input id="laser-power" type="range" min="0" max="100" value="20" /></label>
           <div class="row">
-            <button id="laser-on" type="button">Laser on</button>
-            <button id="laser-off" type="button">Laser off</button>
-            <button id="laser-guide" type="button">Guide beam</button>
+            <button id="laser-on" class="laser-btn" type="button">Laser on</button>
+            <button id="laser-off" class="laser-btn" type="button">Laser off</button>
+            <button id="laser-guide" class="laser-btn" type="button">Guide beam</button>
           </div>
           <p class="warn"><strong>Class 4 laser. Wear goggles.</strong> A watchdog turns the laser off if it stays on with no confirmed motion.</p>
         </div>
@@ -1609,6 +1612,11 @@
         <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
+          <label class="check">
+            <input id="allow-landscape" type="checkbox" />
+            <span data-i18n="help.landscape">Allow landscape</span>
+          </label>
+          <p class="note" data-i18n="help.landscapeNote">Off keeps the phone in portrait. Turn this on to use landscape layouts.</p>
           <label>Report email <input id="diag-email" type="email" maxlength="80" autocomplete="off" placeholder="you@example.com" /></label>
           <button id="diag-email-report" type="button">Email report</button>
           <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. The log stays on this device unless you share it.</p>
@@ -1677,6 +1685,9 @@
     </nav>
 
     <button id="estop" class="estop hidden" type="button">Stop</button>
+    <div id="rotate-lock" class="rotate-lock hidden" role="status">
+      <p data-i18n="help.rotatePortrait">Rotate the phone to portrait. Landscape is off in Help.</p>
+    </div>
 
     <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
     <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="Tools">
@@ -1694,7 +1705,7 @@
     <div id="setup-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="setup-sheet-title">
       <div class="title-row">
         <h2 id="setup-sheet-title">Move setup</h2>
-        <button class="help-btn" type="button" data-help="Show the code on this device and scan it with the other device. The phone camera can open the link. The in-app scanner also works. A file or the share sheet is the fallback. Import checks the version and checksum, then asks you to trace the frame. It never moves the arm or turns the laser on." aria-label="How setup transfer works">?</button>
+        <button class="help-btn" type="button" data-help="Show the code on this device. On the other device, import the file or paste the code. This app does not use the phone camera. Import checks the version and checksum, then asks you to trace the frame. It never moves the arm or turns the laser on." aria-label="How setup transfer works">?</button>
       </div>
       <p id="setup-scope" class="note">Real arm setup</p>
       <div class="seg" role="tablist" aria-label="Send or receive">
@@ -1723,8 +1734,8 @@
       <div id="setup-receive" class="hidden">
         <video id="setup-scan-video" playsinline muted hidden></video>
         <div class="row">
-          <button id="setup-scan" class="primary" type="button">Scan with this camera</button>
-          <button id="setup-scan-stop" type="button">Stop camera</button>
+          <button id="setup-scan" class="hidden" type="button">Scan with this camera</button>
+          <button id="setup-scan-stop" class="hidden" type="button">Stop camera</button>
         </div>
         <label class="filebtn">Import file <input id="setup-file" type="file" accept="application/json,.json,text/plain" /></label>
         <label>Or paste a setup code <textarea id="setup-paste" rows="3"></textarea></label>

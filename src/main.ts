@@ -305,6 +305,7 @@ import {
   combineJogSpecs,
   commandedFeed,
   jogHoldSegmentMm,
+  jogHoldSpeedMmS,
   jogHoldStartCommands,
   jogMotionCommands,
   jogMoveCommand,
@@ -329,9 +330,17 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { deletePublicDiagReport, installNativeLink, listNativeUsb, listPublicDiagReports, markNativeUiReady, nativeLinkActive, permitNativeUsb, readPublicDiagReport, requestNativeUsbAccess, savePublicDiagReport, setNativeKeepScreenOn } from "./lib/native-link";
+import { deletePublicDiagReport, installNativeLink, listNativeUsb, listPublicDiagReports, markNativeUiReady, nativeLinkActive, permitNativeUsb, readPublicDiagReport, requestNativeUsbAccess, savePublicDiagReport, setNativeAllowLandscape, setNativeKeepScreenOn } from "./lib/native-link";
 import { APK_RELEASE_TAG } from "./lib/apk-download";
 import { compactDiagSummary, diagReportFileName, formatDiagReport, loadDiagReports, rotateDiagReports, saveDiagReports, type DiagReport } from "./lib/diag-reports";
+import {
+  isLandscapeViewport,
+  landscapeDataset,
+  phoneLikeViewport,
+  readLandscapeAllowed,
+  shouldHoldPortrait,
+  writeLandscapeAllowed,
+} from "./lib/orientation";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
 import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
@@ -815,9 +824,9 @@ function updateAppState(): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors[state as keyof typeof colors]);
 }
 
-function haptic(): void {
+function haptic(ms = 8): void {
   try {
-    navigator.vibrate?.(8);
+    navigator.vibrate?.(ms);
   } catch {
     /* Some browsers expose vibrate and still reject it. */
   }
@@ -830,6 +839,43 @@ function currentCameraChoice() {
     armIsMock: lastLink === "mock",
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
   });
+}
+
+async function applyOrientationLock(allow: boolean): Promise<void> {
+  document.documentElement.dataset.landscape = landscapeDataset(allow);
+  const phone = phoneLikeViewport(window, nativeLinkActive());
+  const holdPortrait = shouldHoldPortrait(allow, phone);
+  const lock = document.getElementById("rotate-lock");
+  if (lock) lock.classList.toggle("hidden", !(holdPortrait && isLandscapeViewport(window)));
+  void setNativeAllowLandscape(allow);
+  const orientation = screen.orientation as ScreenOrientation & {
+    lock?: (mode: string) => Promise<void>;
+    unlock?: () => void;
+  };
+  try {
+    if (!phone) return;
+    if (allow) orientation.unlock?.();
+    else await orientation.lock?.("portrait");
+  } catch {
+    /* Browsers that refuse the lock still get the rotate overlay. */
+  }
+}
+
+function wireLandscapeToggle(): void {
+  const box = document.getElementById("allow-landscape") as HTMLInputElement | null;
+  const allow = readLandscapeAllowed();
+  if (box) box.checked = allow;
+  void applyOrientationLock(allow);
+  box?.addEventListener("change", () => {
+    const next = box.checked;
+    writeLandscapeAllowed(next);
+    void applyOrientationLock(next);
+  });
+  const refresh = () => {
+    void applyOrientationLock(readLandscapeAllowed());
+  };
+  window.addEventListener("orientationchange", refresh);
+  window.addEventListener("resize", refresh);
 }
 
 function updatePill(): void {
@@ -2375,6 +2421,8 @@ async function emergencyStop(): Promise<void> {
   updateAppState();
   const cancelledCameraJob = cameraJobRunning;
   heldJog.clear();
+  jogGesture.clear();
+  jogPointers.clear();
   jogReleaseRequested = true;
   jogHoldActive = false;
   jogLoop = null;
@@ -3335,6 +3383,9 @@ function noteJogProgress(): void {
 function resetJogState(message: string): void {
   jogEpoch += 1;
   heldJog.clear();
+  jogGesture.clear();
+  jogPointers.clear();
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog].pressed")) button.classList.remove("pressed");
   jogReleaseRequested = true;
   window.clearTimeout(jogHoldTimer);
   jogHoldActive = false;
@@ -3454,11 +3505,13 @@ async function runJogHold(): Promise<void> {
     await withMotion(async (token) => {
       await applyJogMotion();
       await sendJogLines(jogHoldStartCommands(), false, token);
+      const holdStarted = Date.now();
       while (epoch === jogEpoch && motion.alive(token) && !jogReleaseRequested && heldJog.size > 0) {
         const vector = combineJogSpecs([...heldJog]);
         if (!jogVectorLength(vector)) break;
         const feel = currentJogFeel();
-        const distance = jogHoldSegmentMm(feel, jogStepMm());
+        const heldMs = Date.now() - holdStarted;
+        const distance = jogHoldSegmentMm(feel, jogStepMm(), heldMs);
         if (!jogTargetReachable(currentPose, vector, distance)) {
           setJogStatus(jogRefuseReason(nextJogPose(currentPose, vector, distance)));
           break;
@@ -3468,7 +3521,7 @@ async function runJogHold(): Promise<void> {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
         if (epoch !== jogEpoch || !motion.alive(token) || jogReleaseRequested || heldJog.size === 0) break;
-        const speed = jogSpeedMmS(feel, currentPose, vector);
+        const speed = jogHoldSpeedMmS(feel, currentPose, vector, Date.now() - holdStarted);
         assertMotionAlive(token);
         const move = jogMoveCommand(currentPose, vector, distance, commandedFeed(speed));
         guardMotionLine(move, true);
@@ -3505,10 +3558,22 @@ function beginJogHoldWatch(): void {
 }
 
 const jogGesture = new Set<string>();
+const jogPointers = new Map<number, string>();
+let jogTapLockUntil = 0;
+let jogTapInFlight = false;
+const JOG_TAP_LOCK_MS = 160;
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]")) {
+  button.addEventListener("contextmenu", (event) => event.preventDefault());
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    if (jogPointers.has(event.pointerId)) return;
+    if (Date.now() < jogTapLockUntil || jogTapInFlight) return;
     if (!session.isOpen) {
       setJogStatus("Connect the arm before jogging.");
       return;
@@ -3520,8 +3585,12 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
       /* Some browsers reject capture. Jog still starts. */
     }
     const spec = button.dataset.jog ?? "";
+    if (!spec || heldJog.has(spec)) return;
+    jogPointers.set(event.pointerId, spec);
     heldJog.add(spec);
     jogGesture.add(spec);
+    button.classList.add("pressed");
+    haptic(14);
     noteJogProgress();
     if (!jogHoldActive && !jogLoop) beginJogHoldWatch();
     else if (jogLoop && !jogHoldActive) {
@@ -3529,9 +3598,11 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     }
   });
   const release = (event: PointerEvent) => {
-    const spec = button.dataset.jog ?? "";
-    if (!heldJog.has(spec)) return;
-    heldJog.delete(spec);
+    const spec = jogPointers.get(event.pointerId) ?? button.dataset.jog ?? "";
+    button.classList.remove("pressed");
+    if (!jogPointers.has(event.pointerId) && !heldJog.has(spec)) return;
+    jogPointers.delete(event.pointerId);
+    if (![...jogPointers.values()].includes(spec)) heldJog.delete(spec);
     if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
     if (heldJog.size > 0) return;
     window.clearTimeout(jogHoldTimer);
@@ -3539,13 +3610,23 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     jogGesture.clear();
     if (jogHoldActive || jogLoop) {
       jogReleaseRequested = true;
+      haptic(10);
       return;
     }
-    void runJogTap(combineJogSpecs(specs.length ? specs : [spec]));
+    if (!specs.length && !spec) return;
+    jogTapInFlight = true;
+    jogTapLockUntil = Date.now() + JOG_TAP_LOCK_MS;
+    void runJogTap(combineJogSpecs(specs.length ? specs : [spec])).finally(() => {
+      jogTapInFlight = false;
+      jogTapLockUntil = Date.now() + JOG_TAP_LOCK_MS;
+    });
   };
   button.addEventListener("pointerup", release);
   button.addEventListener("pointercancel", release);
+  button.addEventListener("lostpointercapture", release);
 }
+
+$("jog-stop").addEventListener("click", () => void emergencyStop());
 
 for (const button of document.querySelectorAll<HTMLButtonElement>(".confirm-pose")) {
   button.addEventListener("click", () => {
@@ -3587,6 +3668,7 @@ $("home").addEventListener("click", () => {
       jogEpoch += 1;
       heldJog.clear();
       jogGesture.clear();
+      jogPointers.clear();
       jogReleaseRequested = true;
       jogHoldActive = false;
       window.clearTimeout(jogHoldTimer);
@@ -5589,20 +5671,7 @@ $("snap-arm").addEventListener("click", () => {
 });
 
 async function startPhoneCamera(): Promise<void> {
-  webcamStream?.getTracks().forEach((track) => track.stop());
-  webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-  const video = $<HTMLVideoElement>("video");
-  video.srcObject = webcamStream;
-  await video.play();
-  view.width = video.videoWidth || 640;
-  view.height = video.videoHeight || 480;
-  viewCtx.drawImage(video, 0, 0, view.width, view.height);
-  viewImage = viewCtx.getImageData(0, 0, view.width, view.height);
-  rectifiedCache = null;
-  mapLayerKey = "";
-  photoLayerKey = "";
-  $("camera-status").textContent = "Phone or webcam view. Calibrate this view at the capture pose before mapping to the arm.";
-  drawView();
+  throw new Error("Use the HUENIT camera. This app does not use the phone camera.");
 }
 
 $("webcam").addEventListener("click", () => {
@@ -6966,8 +7035,6 @@ async function currentHuenitJpeg(): Promise<{ bytes: Uint8Array; width: number; 
   throw new Error("Start the HUENIT camera first.");
 }
 
-let teachPhoneStream: MediaStream | null = null;
-
 function teachCameraChoice() {
   return chooseTeachCamera({
     huenitUsb: realCameraUsb,
@@ -6985,55 +7052,11 @@ function paintTeachCameraSource(): void {
   }
 }
 
-async function ensureTeachPhoneCamera(): Promise<HTMLVideoElement> {
-  if (nativeLinkActive()) {
-    try {
-      await LinkCameraPermission();
-    } catch {
-      // The WebView permission prompt still runs if the native request is unavailable.
-    }
-  }
-  const video = $<HTMLVideoElement>("teach-video");
-  if (!teachPhoneStream) {
-    teachPhoneStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-  }
-  video.srcObject = teachPhoneStream;
-  try {
-    await video.play();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (!/interrupted by a new load request/i.test(message)) throw error;
-    await video.play();
-  }
-  return video;
-}
-
-async function phoneTeachJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: "phone" }> {
-  const video = await ensureTeachPhoneCamera();
-  const width = video.videoWidth || 640;
-  const height = video.videoHeight || 480;
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Could not read the phone camera.");
-  ctx.drawImage(video, 0, 0, width, height);
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((next) => next ? resolve(next) : reject(new Error("Could not capture the phone camera.")), "image/jpeg", 0.82);
-  });
-  return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height, source: "phone" };
-}
-
 async function currentTeachJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: TeachSample["source"] }> {
   await refreshRealCameraUsb();
   paintTeachCameraSource();
   if (teachCameraChoice().kind === "huenit") return currentHuenitJpeg();
-  return phoneTeachJpeg();
-}
-
-async function LinkCameraPermission(): Promise<void> {
-  const { requestTeachCameraPermission } = await import("./lib/native-link");
-  await requestTeachCameraPermission();
+  throw new Error("Start the HUENIT camera first. Teach does not use the phone camera.");
 }
 
 function drawTeachCanvas(): void {
@@ -9980,39 +10003,8 @@ function wireSetupTransfer(): void {
   $("setup-import").addEventListener("click", () => void importPendingSetup());
   $("setup-scan-stop").addEventListener("click", () => stopSetupScan());
   $("setup-scan").addEventListener("click", () => {
-    void (async () => {
-      stopSetupScan();
-      try {
-        setupScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-      } catch {
-        $("setup-status").textContent = "Camera scan needs permission. Import the file or paste the code instead.";
-        return;
-      }
-      const video = $<HTMLVideoElement>("setup-scan-video");
-      video.srcObject = setupScanStream;
-      video.hidden = false;
-      await video.play();
-      const canvas = document.createElement("canvas");
-      const tick = () => {
-        if (!setupScanStream) return;
-        if (video.videoWidth) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(video, 0, 0);
-            const text = decodeQrImage(ctx.getImageData(0, 0, canvas.width, canvas.height));
-            if (text) {
-              void considerSetupText(text);
-              if (pendingSetup) return;
-            }
-          }
-        }
-        setupScanTimer = window.setTimeout(tick, 250);
-      };
-      tick();
-      $("setup-status").textContent = "Point the camera at the setup code.";
-    })();
+    stopSetupScan();
+    $("setup-status").textContent = "This app does not use the phone camera. Import the file or paste the code.";
   });
   const openHashSetup = () => {
     if (!location.hash.startsWith("#rd=")) return;
@@ -10026,6 +10018,7 @@ function wireSetupTransfer(): void {
 document.documentElement.classList.toggle("gpu-low", sceneQuality() === "low");
 refreshHomeMode();
 wireChrome();
+wireLandscapeToggle();
 wireSimpleFlow();
 wireHelp();
 wireSetupTransfer();

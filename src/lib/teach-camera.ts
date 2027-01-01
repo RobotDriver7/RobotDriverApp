@@ -1,6 +1,6 @@
-/** Teach uses the HUENIT camera when it is attached. Otherwise it uses the phone camera. */
+/** Teach uses the HUENIT camera or the mock camera. It does not use the phone camera. */
 
-export type TeachCameraKind = "huenit" | "phone";
+export type TeachCameraKind = "huenit" | "none";
 
 export interface TeachCameraChoice {
   kind: TeachCameraKind;
@@ -15,5 +15,5 @@ export function chooseTeachCamera(input: { huenitUsb: boolean; huenitBridge: boo
   if (input.huenitUsb || input.huenitBridge) {
     return { kind: "huenit", label: "HUENIT camera", huenitOnly: true };
   }
-  return { kind: "phone", label: "Phone camera", huenitOnly: false };
+  return { kind: "none", label: "HUENIT camera not connected", huenitOnly: true };
 }

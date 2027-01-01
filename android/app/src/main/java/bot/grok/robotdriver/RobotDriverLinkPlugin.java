@@ -19,6 +19,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
@@ -434,6 +435,30 @@ public class RobotDriverLinkPlugin extends Plugin {
     public void uiReady(PluginCall call) {
         if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).markUiReady();
         call.resolve();
+    }
+
+    @Override
+    public void load() {
+        applyLandscapePreference(allowLandscapePref());
+    }
+
+    @PluginMethod
+    public void setAllowLandscape(PluginCall call) {
+        boolean allow = Boolean.TRUE.equals(call.getBoolean("allow", false));
+        getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("allow-landscape", allow).apply();
+        applyLandscapePreference(allow);
+        call.resolve();
+    }
+
+    private boolean allowLandscapePref() {
+        return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("allow-landscape", false);
+    }
+
+    private void applyLandscapePreference(boolean allow) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> getActivity().setRequestedOrientation(
+            allow ? ActivityInfo.SCREEN_ORIENTATION_FULL_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        ));
     }
 
     @PluginMethod
