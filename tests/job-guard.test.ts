@@ -106,7 +106,7 @@ describe("job guard", () => {
 
   it("tells the operator the browser cannot guarantee a stop after close", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-    const sheet = html.slice(html.indexOf('id="interrupt-sheet"'), html.indexOf('id="help-sheet"'));
+    const sheet = html.slice(html.indexOf('id="interrupt-sheet"'), html.indexOf('id="plug-sheet"'));
     const burnNote = html.slice(html.indexOf("The screen stays awake"), html.indexOf("The screen stays awake") + 420);
     expect(burnNote).toMatch(/cannot promise that command arrives/);
     expect(burnNote).toMatch(/no laser timeout this app can rely on/);

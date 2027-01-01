@@ -87,6 +87,7 @@ import { bluetoothPreviewAllowed, previewOverBluetoothLabel, receiveArmCameraIma
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
 import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard } from "./lib/camera-wait";
+import { CAMERA_MANUAL_PROMPT, waitForManualCameraLaunch } from "./lib/camera-manual-launch";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { CAMERA_BRIDGE_VERSION } from "./lib/camera-bridge";
@@ -10625,10 +10626,51 @@ async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promis
   }
   logBle("setup: script was not up 30 s after reset; launcher did not start it");
   if (await peekStockHome()) {
-    throw new Error("HUENIT home is still on screen. Ctrl-C does not stop the stock UI loop. Setup stopped.");
+    throw new Error("HUENIT home is still on screen. Use the manual launch.");
   }
-  onStatus("Script did not start after reset. Launching it from the REPL.");
-  await relaunchCameraScript(onStatus, false);
+  onStatus("Script did not start after reset. Use the manual launch.");
+  throw new Error("The camera script did not start after reset.");
+}
+
+let manualLaunchCancel = false;
+let manualLaunchRetry = false;
+
+async function runManualCameraFallback(): Promise<boolean> {
+  showCameraButtonHelp(true);
+  $("plug-manual-prompt").textContent = CAMERA_MANUAL_PROMPT;
+  showPlugButton("plug-manual-retry", true);
+  showPlugButton("plug-manual-cancel", true);
+  while (!manualLaunchCancel) {
+    manualLaunchRetry = false;
+    try {
+      const heard = await waitForManualCameraLaunch({
+        open: () => openCameraWaitPort(115200),
+        onTick: (text) => plugStatus(text),
+        cancelled: () => manualLaunchCancel || manualLaunchRetry,
+      });
+      logBle(`setup: manual launch heard ${heard.line}`);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No script reply.";
+      logBle(`setup: manual launch ${message}`);
+      if (manualLaunchCancel) return false;
+      if (manualLaunchRetry) continue;
+      plugStatus("No script reply yet. Retry or Cancel.");
+      await new Promise((resolve) => window.setTimeout(resolve, 400));
+      if (!manualLaunchRetry && !manualLaunchCancel) {
+        // Keep the prompt up. Retry starts another listen.
+        await new Promise<void>((resolve) => {
+          const timer = window.setInterval(() => {
+            if (manualLaunchRetry || manualLaunchCancel) {
+              window.clearInterval(timer);
+              resolve();
+            }
+          }, 100);
+        });
+      }
+    }
+  }
+  return false;
 }
 
 async function finishCameraFrame(mock: boolean): Promise<void> {
@@ -10833,7 +10875,22 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     const active = plugSteps.find((step) => step.state === "active");
     if (active) setPlugStep(active.id, "fail");
     plugStatus(message);
-    if (
+    manualLaunchCancel = false;
+    manualLaunchRetry = false;
+    if (!mock && /manual launch|did not start after reset|HUENIT home is still|did not answer|probe timeout|No banner/i.test(message)) {
+      const manual = await runManualCameraFallback();
+      if (manual) {
+        await finishCameraFrame(false);
+        setPlugStep("done", "done");
+        plugStatus("Camera is ready.");
+        showCameraButtonHelp(false);
+        offerCalibrationIfBothReady();
+        void rememberDiagRun("ready", "");
+        return;
+      }
+      plugStatus("Camera setup cancelled.");
+      showCameraButtonHelp(false);
+    } else if (
       !mock
       && (plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
         || /test picture|10%|Standby|did not answer|banner or CAMPING/i.test(message))
@@ -10854,8 +10911,18 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         await runCameraSetup(false);
         return;
       }
-      plugStatus("Camera setup stopped. The script did not start, and the camera did not answer.");
-      showCameraButtonHelp(true);
+      const manual = await runManualCameraFallback();
+      if (manual) {
+        await finishCameraFrame(false);
+        setPlugStep("done", "done");
+        plugStatus("Camera is ready.");
+        showCameraButtonHelp(false);
+        offerCalibrationIfBothReady();
+        void rememberDiagRun("ready", "");
+        return;
+      }
+      plugStatus("Camera setup cancelled.");
+      showCameraButtonHelp(false);
     } else if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
     }
@@ -11025,6 +11092,13 @@ $("plug-mat").addEventListener("click", () => {
 $("plug-coin").addEventListener("click", () => {
   closeSetupAssistant();
   openTool("coin");
+});
+$("plug-manual-retry").addEventListener("click", () => {
+  manualLaunchRetry = true;
+});
+$("plug-manual-cancel").addEventListener("click", () => {
+  manualLaunchCancel = true;
+  plugStatus("Camera setup cancelled.");
 });
 $("plug-retry").addEventListener("click", () => {
   void (async () => {
