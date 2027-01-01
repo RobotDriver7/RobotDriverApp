@@ -8,8 +8,8 @@ export function armStatusLabel(link: "usb" | "ble" | "mock" | null, open: boolea
 }
 
 export function cameraStatusLabel(choice: CameraSourceChoice): string {
-  if (choice.kind === "real-usb") return "Camera: HUECAM real";
-  if (choice.kind === "real-arm") return "Camera: real";
+  if (choice.kind === "real-usb") return "Camera: phone USB";
+  if (choice.kind === "real-arm") return "Camera: on arm";
   if (choice.kind === "mock") return "Camera: mock";
   return "Camera: none";
 }

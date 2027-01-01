@@ -17,19 +17,19 @@ export interface CameraSourceChoice {
 
 export function chooseCameraSource(input: CameraSourceInput): CameraSourceChoice {
   if (input.realUsbCamera) {
-    return { kind: "real-usb", mock: false, label: "Real HUENIT camera on USB" };
+    return { kind: "real-usb", mock: false, label: "Camera on the phone USB" };
   }
   if (input.armLinkOpen && !input.armIsMock) {
     return {
       kind: "real-arm",
       mock: false,
       label: input.bridgeHeard
-        ? "Real HUENIT camera through the arm"
-        : "Real arm connected. Hold the unlabeled camera button about 2 seconds if no picture arrives.",
+        ? "Camera on the arm"
+        : "Real arm connected. The camera picture uses the arm only while the camera is mounted on the arm.",
     };
   }
   if (input.armIsMock) {
-    return { kind: "mock", mock: true, label: "Mock camera. No real camera is connected." };
+    return { kind: "mock", mock: true, label: "No camera on the phone USB. Mock pictures only." };
   }
   return { kind: "none", mock: false, label: "No camera connected." };
 }

@@ -1,14 +1,12 @@
 # RobotDriver camera screen for the HUENIT 320x240 LCD.
-# English labels sized to fit each tile. Touch opens a tile. The side button is not required
-# to move around this screen. Restore the camera backup to return to the factory screen.
+# Text labels only. Touch opens a tile. Restore the camera backup to return to the factory screen.
 
-MENU_VERSION = 2
+MENU_VERSION = 3
 W = 320
 H = 240
 
 BG = (28, 32, 40)
 TILE = (52, 60, 74)
-TILE_ON = (78, 92, 78)
 INK = (244, 241, 234)
 MUTED = (176, 184, 194)
 GOLD = (226, 197, 106)
@@ -16,33 +14,16 @@ GREEN = (143, 212, 168)
 LINE = (70, 78, 92)
 
 TILES = (
-    ("Robot Control", "robot"),
-    ("AI Models", "ai"),
-    ("Examples", "examples"),
-    ("Robot Data", "data"),
-    ("Trained AI Models", "trained"),
-    ("Language", "language"),
-)
-
-AI_MODES = (
-    "Face recognition",
-    "Image classification",
-    "Tag recognition",
-    "Object detection",
-    "Color recognition",
-    "QR code recognition",
-)
-
-EXAMPLES = (
-    "Blink the eyes",
-    "Show the camera",
-    "Read a color",
-    "Find the mat",
+    ("Preview", "preview"),
+    ("Snap test", "snap"),
+    ("Link", "link"),
+    ("Files", "files"),
+    ("About", "about"),
+    ("HUENIT home", "homeout"),
 )
 
 state = {
     "screen": "home",
-    "pick": 0,
     "status": "Starting",
     "phone": False,
     "streaming": False,
@@ -52,7 +33,8 @@ state = {
     "lcd": False,
     "usb": None,
     "arm": None,
-    "lang": "English",
+    "last_snap": 0,
+    "preview": None,
 }
 
 
@@ -63,7 +45,8 @@ def _lcd():
         import lcd
         lcd.init()
         try:
-            lcd.rotation(2)
+            # Previous build used rotation 2 and the owner saw the screen upside down.
+            lcd.rotation(0)
         except Exception:
             pass
         state["lcd"] = True
@@ -85,17 +68,8 @@ def _touch():
 
 
 def _usb():
-    if state["usb"] is not None:
-        return state["usb"]
-    try:
-        from machine import UART
-        from fpioa_manager import fm
-        fm.register(4, fm.fpioa.UART2_TX, force=True)
-        fm.register(5, fm.fpioa.UART2_RX, force=True)
-        state["usb"] = UART(UART.UART2, 1500000, 8, 0, 0, timeout=20, read_buf_len=2048)
-    except Exception:
-        state["usb"] = False
-    return state["usb"]
+    # The bridge owns the phone USB serial. The menu does not open a second port.
+    return None
 
 
 def boot(arm):
@@ -124,12 +98,11 @@ def _status_line():
     bits = []
     bits.append("Phone on" if state["phone"] else "Phone off")
     bits.append("Streaming" if state["streaming"] else "Not streaming")
-    bits.append("Model on" if state["model"] else "Model idle")
+    bits.append(state["model"] or "No model")
     return "  ".join(bits)
 
 
 def _fit(text, width):
-    # Built-in font is 8 px wide at scale 1.
     limit = max(1, width // 8)
     if len(text) <= limit:
         return text
@@ -155,27 +128,11 @@ def _eyes(img, mode):
             img.draw_rectangle(x + 8, 13, 6, 8, color=BG, fill=True)
 
 
-def _icon(img, kind, x, y):
-    if kind == "robot":
-        img.draw_rectangle(x, y + 8, 16, 10, color=GOLD, fill=True)
-        img.draw_rectangle(x + 6, y, 4, 10, color=GOLD, fill=True)
-    elif kind == "ai":
-        img.draw_rectangle(x + 2, y + 2, 12, 12, color=GREEN, fill=False)
-        img.draw_rectangle(x + 6, y + 6, 4, 4, color=GREEN, fill=True)
-    elif kind == "examples":
-        img.draw_rectangle(x, y + 10, 4, 6, color=GOLD, fill=True)
-        img.draw_rectangle(x + 6, y + 4, 4, 12, color=GOLD, fill=True)
-        img.draw_rectangle(x + 12, y, 4, 16, color=GOLD, fill=True)
-    elif kind == "data":
-        img.draw_rectangle(x, y, 16, 16, color=INK, fill=False)
-        img.draw_rectangle(x + 3, y + 4, 10, 2, color=INK, fill=True)
-        img.draw_rectangle(x + 3, y + 8, 10, 2, color=INK, fill=True)
-    elif kind == "trained":
-        img.draw_rectangle(x + 2, y, 12, 16, color=GREEN, fill=False)
-        img.draw_rectangle(x + 5, y + 4, 6, 2, color=GREEN, fill=True)
-    else:
-        img.draw_rectangle(x, y + 2, 16, 12, color=GOLD, fill=False)
-        img.draw_string(x + 3, y + 3, "A", color=GOLD, scale=1)
+def _header(img, title):
+    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
+    img.draw_string(8, 6, _fit(title, 200), color=GOLD, scale=2)
+    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
+    img.draw_string(260, 6, "Back", color=INK, scale=1)
 
 
 def _draw_home(img):
@@ -191,47 +148,43 @@ def _draw_home(img):
         x, y, w, h = _tile_box(i)
         img.draw_rectangle(x, y, w, h, color=TILE, fill=True)
         img.draw_rectangle(x, y, w, h, color=LINE, fill=False)
-        _icon(img, tile[1], x + 8, y + 18)
-        label_text = tile[0]
-        if label_text == "Trained AI Models":
-            img.draw_string(x + 32, y + 14, "Trained AI", color=INK, scale=1)
-            img.draw_string(x + 32, y + 30, "Models", color=INK, scale=1)
-        elif label_text == "Robot Control":
-            img.draw_string(x + 32, y + 14, "Robot", color=INK, scale=1)
-            img.draw_string(x + 32, y + 30, "Control", color=INK, scale=1)
-        else:
-            img.draw_string(x + 32, y + 22, _fit(label_text, w - 40), color=INK, scale=1)
+        img.draw_string(x + 10, y + 20, _fit(tile[0], w - 16), color=INK, scale=1)
 
 
-def _draw_list(img, title, rows):
+def _draw_preview(img, sensor_img):
     img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
-    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
-    img.draw_string(8, 6, _fit(title, 200), color=GOLD, scale=2)
-    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
-    img.draw_string(260, 6, "Back", color=INK, scale=1)
+    if sensor_img is not None:
+        try:
+            img.draw_image(sensor_img, 0, 0)
+        except Exception:
+            img.draw_string(8, 100, "Preview not ready", color=INK, scale=1)
+    _header(img, "Preview")
+    img.draw_string(8, 220, "Live camera for aiming", color=GREEN, scale=1)
+
+
+def _draw_snap(img):
+    img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
+    shot = state.get("preview")
+    if shot is not None:
+        try:
+            img.draw_image(shot, 0, 28)
+        except Exception:
+            pass
+    _header(img, "Snap test")
+    note = state["note"] or "Tap Snap to capture"
+    img.draw_rectangle(8, 196, 120, 36, color=TILE, fill=True)
+    img.draw_string(28, 206, "Snap", color=INK, scale=1)
+    img.draw_string(140, 206, _fit(note, 170), color=GREEN, scale=1)
+
+
+def _draw_text(img, title, rows):
+    img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
+    _header(img, title)
     for i, row in enumerate(rows):
-        y = 36 + i * 32
+        y = 40 + i * 28
         if y > 210:
             break
-        img.draw_rectangle(8, y, 304, 28, color=TILE, fill=True)
-        img.draw_string(16, y + 8, _fit(row, 288), color=INK, scale=1)
-    if state["note"]:
-        img.draw_string(8, 220, _fit(state["note"], 304), color=GREEN, scale=1)
-
-
-def _draw_robot(img):
-    img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
-    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
-    img.draw_string(8, 6, "Robot", color=GOLD, scale=2)
-    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
-    img.draw_string(260, 6, "Back", color=INK, scale=1)
-    labels = (("X-", 16, 48), ("X+", 88, 48), ("Y-", 160, 48), ("Y+", 232, 48),
-              ("Z-", 16, 112), ("Z+", 88, 112), ("Home", 160, 112))
-    for text, x, y in labels:
-        img.draw_rectangle(x, y, 64, 48, color=TILE, fill=True)
-        img.draw_string(x + 12, y + 16, text, color=INK, scale=1)
-    img.draw_string(8, 180, _fit(state["note"] or "Small moves only. No homing.", 304), color=MUTED, scale=1)
-    img.draw_string(8, 204, _fit(_status_line(), 304), color=GREEN, scale=1)
+        img.draw_string(12, y, _fit(row, 296), color=INK, scale=1)
 
 
 def _blank():
@@ -258,7 +211,8 @@ def _read_touch():
         import touchscreen as ts
         status, x, y = ts.read()
         if status == ts.TOUCH_BEGIN or status == getattr(ts, "TOUCH_END", -1):
-            return int(x), int(y)
+            # Match the 180 degree display flip.
+            return 319 - int(x), 239 - int(y)
     except Exception:
         return None
     return None
@@ -269,38 +223,6 @@ def _hit(x, y, box):
     return bx <= x <= bx + bw and by <= y <= by + bh
 
 
-def _arm_line(text):
-    arm = state["arm"]
-    if arm is None:
-        state["note"] = "Arm not connected"
-        return False
-    if "G28" in text:
-        state["note"] = "Homing is blocked"
-        return False
-    try:
-        arm.write((text + "\n").encode())
-        state["note"] = text
-        return True
-    except Exception:
-        state["note"] = "Arm did not answer"
-        return False
-
-
-def _open(name):
-    state["screen"] = name
-    state["note"] = ""
-    if name == "language":
-        state["lang"] = "English"
-        state["note"] = "English is the camera language"
-
-
-def _tap_home(x, y):
-    for i, tile in enumerate(TILES):
-        if _hit(x, y, _tile_box(i)):
-            _open(tile[1])
-            return
-
-
 def _tap_back(x, y):
     if _hit(x, y, (244, 4, 68, 22)):
         state["screen"] = "home"
@@ -309,100 +231,61 @@ def _tap_back(x, y):
     return False
 
 
-def _tap_robot(x, y):
-    if _tap_back(x, y):
-        return
-    moves = (
-        ((16, 48, 64, 48), "G91"),
-        ((88, 48, 64, 48), "G91"),
-        ((160, 48, 64, 48), "G91"),
-        ((232, 48, 64, 48), "G91"),
-        ((16, 112, 64, 48), "G91"),
-        ((88, 112, 64, 48), "G91"),
-    )
-    deltas = ("G1 X-2 F600", "G1 X2 F600", "G1 Y-2 F600", "G1 Y2 F600", "G1 Z-1 F300", "G1 Z1 F300")
-    for box, _mode in moves:
-        if _hit(x, y, box):
-            _arm_line("G91")
-            _arm_line(deltas[moves.index((box, _mode))])
-            _arm_line("G90")
+def _tap_home(x, y):
+    for i, tile in enumerate(TILES):
+        if _hit(x, y, _tile_box(i)):
+            state["screen"] = tile[1]
+            state["note"] = ""
+            if tile[1] == "homeout":
+                state["note"] = "Short-press Standby for the HUENIT home screen"
             return
-    if _hit(x, y, (160, 112, 64, 48)):
-        # Raise Z, then move to the safe pose. Never G28.
-        _arm_line("G90")
-        _arm_line("G1 Z30 F300")
-        _arm_line("G1 X0 Y180 F1200")
 
 
-def _rows_for(screen):
-    if screen == "ai":
-        return AI_MODES
-    if screen == "examples":
-        return EXAMPLES
-    if screen == "data":
-        return _file_rows(("/flash/RobotData.json", "/flash/RobotDatainfo.json", "/flash/HuenitDatainfo.json"))
-    if screen == "trained":
-        return _file_rows(("/flash/model_info.json", "/flash/rd_model.json", "/flash/camOption.json"))
-    if screen == "language":
-        return ("English",)
-    return ()
-
-
-def _file_rows(paths):
+def _file_rows():
     rows = []
-    for path in paths:
-        try:
-            f = open(path)
-            text = f.read()
-            f.close()
-            rows.append(path.split("/")[-1] + "  " + str(len(text)) + " bytes")
-        except Exception:
-            rows.append(path.split("/")[-1] + "  empty")
-    if not rows:
-        rows.append("Nothing saved yet")
-    return tuple(rows)
+    try:
+        import os
+        for name in os.listdir("/flash"):
+            rows.append(name)
+    except Exception:
+        rows.append("Flash list failed")
+    return rows or ["No files"]
 
 
-def _run_ai(name):
-    state["note"] = name
+def _link_rows():
+    return (
+        "USB picture stream on",
+        "Arm UART " + ("ready" if state["arm"] else "missing"),
+        "Phone " + ("seen" if state["phone"] else "not seen"),
+        "Bridge " + (state["model"] or "idle"),
+        state["note"] or "Waiting for the phone",
+    )
+
+
+def _about_rows():
+    return (
+        "RobotDriver camera",
+        "Menu version %d" % MENU_VERSION,
+        "Bridge screen",
+        "HUENIT camera only",
+    )
+
+
+def _take_snap():
     try:
         import sensor
-        img = sensor.snapshot()
-        if name == "Color recognition":
-            blobs = img.find_blobs([(0, 80, 20, 80, 10, 80)], pixels_threshold=80, area_threshold=80)
-            state["note"] = "Color found" if blobs else "No strong color"
-            state["model"] = "Color"
-        elif name == "QR code recognition":
-            codes = img.find_qrcodes()
-            state["note"] = codes[0].payload()[:28] if codes else "No QR code"
-            state["model"] = "QR"
-        elif name == "Face recognition":
-            state["note"] = "Face mode uses the phone Teach project"
-            state["model"] = "Face"
-        else:
-            state["note"] = name + " ready"
-            state["model"] = name.split()[0]
-    except Exception:
-        state["note"] = "Camera picture not ready"
-
-
-def _tap_list(x, y, screen):
-    if _tap_back(x, y):
-        return
-    rows = _rows_for(screen)
-    for i, row in enumerate(rows):
-        box = (8, 36 + i * 32, 304, 28)
-        if _hit(x, y, box):
-            if screen == "ai":
-                _run_ai(AI_MODES[i])
-            elif screen == "examples":
-                state["note"] = EXAMPLES[i]
-            elif screen == "language":
-                state["lang"] = "English"
-                state["note"] = "English"
-            else:
-                state["note"] = row
+        if not _sensor():
+            state["note"] = "Camera not ready"
             return
+        img = sensor.snapshot()
+        state["preview"] = img
+        jpg = img.compress(quality=35)
+        state["last_snap"] = len(jpg.to_bytes())
+        state["note"] = "Saved %d bytes" % state["last_snap"]
+        state["status"] = "Ready"
+    except Exception:
+        state["status"] = "Failed"
+        state["note"] = "Snap failed"
 
 
 def _stream(img):
@@ -438,10 +321,10 @@ def _sensor():
 
 def tick():
     try:
-        import sensor
         sensor_img = None
         try:
             if _sensor():
+                import sensor
                 sensor_img = sensor.snapshot()
         except Exception:
             sensor_img = None
@@ -449,28 +332,39 @@ def tick():
         screen = state["screen"]
         if screen == "home":
             _draw_home(canvas)
-        elif screen == "robot":
-            _draw_robot(canvas)
+        elif screen == "preview":
+            _draw_preview(canvas, sensor_img)
+        elif screen == "snap":
+            _draw_snap(canvas)
+        elif screen == "link":
+            _draw_text(canvas, "Link", _link_rows())
+        elif screen == "files":
+            _draw_text(canvas, "Files", _file_rows())
+        elif screen == "about":
+            _draw_text(canvas, "About", _about_rows())
+        elif screen == "homeout":
+            _draw_text(canvas, "HUENIT home", (
+                "This stops the RobotDriver screen.",
+                "Short-press Standby once.",
+                "Wait for the HUENIT home screen.",
+                state["note"],
+            ))
         else:
-            title = {
-                "ai": "AI Models",
-                "examples": "Examples",
-                "data": "Robot Data",
-                "trained": "Trained AI Models",
-                "language": "Language",
-            }.get(screen, "RobotDriver")
-            _draw_list(canvas, title, _rows_for(screen))
+            _draw_home(canvas)
         _show(canvas)
-        if sensor_img is not None:
+        if sensor_img is not None and screen != "preview":
+            _stream(sensor_img)
+        elif sensor_img is not None:
             _stream(sensor_img)
         tap = _read_touch()
         if tap:
             x, y = tap
             if screen == "home":
                 _tap_home(x, y)
-            elif screen == "robot":
-                _tap_robot(x, y)
+            elif screen == "snap":
+                if not _tap_back(x, y) and _hit(x, y, (8, 196, 120, 36)):
+                    _take_snap()
             else:
-                _tap_list(x, y, screen)
+                _tap_back(x, y)
     except Exception:
         pass

@@ -82,6 +82,7 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
+import { pingCameraUsbScript, snapCameraUsbScript } from "./lib/camera-usb-script";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
 import { retryCameraInstall } from "./lib/camera-retry";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
@@ -112,6 +113,7 @@ import {
   cameraBackupListing,
   cameraBackupReady,
   captureCameraTestPicture,
+  disconnectCameraInstall,
   startCameraSoftware,
   writeCameraModelFile,
   checkCameraBridgeVersion,
@@ -122,7 +124,6 @@ import {
   cameraInstallSupported,
   cameraInstallConnected,
   cameraInstallStatusText,
-  disconnectCameraInstall,
   readInstalledCameraVersion,
 } from "./lib/camera-install";
 import { downloadText, rememberedCameraBackup } from "./lib/camera-repl";
@@ -5396,6 +5397,9 @@ async function waitForPong(state: ReturnType<typeof emptyAssembly>, timeoutMs: n
 }
 
 async function snapArmCamera(): Promise<Uint8Array> {
+  if (lastLink === "mock") {
+    throw new Error("The mock arm cannot reach the real camera. Connect the camera USB cable, or connect the real arm.");
+  }
   const state = emptyAssembly();
   const stop = session.onLine((line) => ingestCameraLine(state, line));
   try {
@@ -5455,8 +5459,23 @@ $("snap-arm").addEventListener("click", () => {
       $("lineup").click();
       return;
     }
-    if (!session.isOpen) {
-      noteCameraFailure("Snap camera", "Connect the arm first.");
+    if (realCameraUsb) {
+      $("camera-status").textContent = "Taking a picture over the phone USB cable…";
+      try {
+        const usbBytes = await snapCameraUsbScript();
+        await readCapturePose();
+        await showJpeg(usbBytes);
+        $("camera-status").textContent = "Picture received from the camera on the phone USB cable.";
+        $("lineup").click();
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "USB picture failed";
+        noteCameraFailure("Snap camera", `${message} The camera is on the phone USB, so the arm is not used.`);
+        return;
+      }
+    }
+    if (!session.isOpen || lastLink === "mock") {
+      noteCameraFailure("Snap camera", "The camera is not on the phone USB. Mount the camera on the real arm to take a picture through the arm.");
       return;
     }
     const frame = cameraLink?.latestFrame();
@@ -10074,7 +10093,7 @@ function waitForPlugTap(buttonId: string): Promise<boolean> {
 
 function offerCalibrationIfBothReady(): void {
   if (!session.isOpen || !cameraInstallConnected()) return;
-  plugStatus("Camera and arm are both connected. You can calibrate with the mat or a coin.");
+  plugStatus("The camera is on the phone USB. Mat calibration needs the camera mounted on the real arm, not on the phone.");
   showPlugButton("plug-mat", true);
   showPlugButton("plug-coin", true);
   logBle("setup: both camera and arm are connected");
@@ -10090,21 +10109,35 @@ async function finishCameraFrame(mock: boolean): Promise<void> {
   setPlugStep("frame", "active");
   showCameraButtonHelp(false);
   let bytes: Uint8Array | null = null;
-  try {
-    bytes = await captureCameraTestPicture(plugStatus, mock);
-  } catch (error) {
-    logBle(`setup: camera snapshot failed: ${error instanceof Error ? error.message : "snapshot"}`);
-    const captured = await captureCameraFrames(mock, 1);
-    bytes = captured.frames[0]?.bytes ?? null;
+  if (!mock) {
+    try {
+      plugStatus("Starting the camera script on the phone USB cable…");
+      await startCameraSoftware(plugStatus, false);
+    } catch (error) {
+      logBle(`setup: camera script start skipped: ${error instanceof Error ? error.message : "start"}`);
+    }
+    await disconnectCameraInstall();
+    try {
+      plugStatus("Asking the camera script for a picture over the phone USB cable…");
+      const ping = await pingCameraUsbScript();
+      if (!ping.running) {
+        showCameraButtonHelp(true);
+        throw new Error("The camera script is not answering on the phone USB cable. If the HUENIT home screen is showing, hold the unlabeled button about 2 seconds, then tap Retry.");
+      }
+      logBle(`setup: camera USB script answered ${ping.line}`);
+      bytes = await snapCameraUsbScript();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "USB picture failed";
+      logBle(`setup: camera USB picture failed: ${message}`);
+      showCameraButtonHelp(true);
+      throw new Error(message);
+    }
+  } else {
+    bytes = await captureCameraTestPicture(plugStatus, true);
   }
   if (!bytes) {
     showCameraButtonHelp(true);
-    throw new Error(`The test picture did not arrive. ${CAMERA_START_SCRIPT} ${CAMERA_RESET_STANDBY}`);
-  }
-  try {
-    await startCameraSoftware(plugStatus, mock);
-  } catch (error) {
-    logBle(`setup: camera screen start skipped: ${error instanceof Error ? error.message : "start"}`);
+    throw new Error("The test picture did not arrive on the phone USB cable.");
   }
   const image = $("plug-frame") as HTMLImageElement;
   image.src = URL.createObjectURL(new Blob([jpegBuffer(bytes)], { type: "image/jpeg" }));
@@ -10299,7 +10332,22 @@ async function handleUsbAttach(device: UsbIdentity & { id?: string; permitted?: 
     device = { ...device, ...permitted, permitted: true };
   }
   if (usbRole(device) === "camera") await runCameraSetup(false);
-  else await runArmSetup(false);
+  else await preferRealArm();
+}
+
+async function preferRealArm(): Promise<void> {
+  if (session.isOpen && lastLink === "usb") return;
+  if (session.isOpen && lastLink === "mock") {
+    $("disconnect").click();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  try {
+    await connectGrantedArm();
+    logBle("setup: real arm selected");
+  } catch (error) {
+    logBle(`setup: real arm not opened: ${error instanceof Error ? error.message : "arm"}`);
+    await runArmSetup(false);
+  }
 }
 
 $("plug-close").addEventListener("click", () => closeSetupAssistant());

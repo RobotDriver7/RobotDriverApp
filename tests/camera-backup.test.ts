@@ -131,6 +131,7 @@ describe("camera source and buttons", () => {
     expect(menu).toMatch(/READY/);
     expect(menu).toMatch(/def set_mode/);
     expect(menu).toMatch(/def _eyes/);
+    expect(menu).toMatch(/lcd\.rotation\(0\)/);
     expect(bridge).toMatch(/set_mode\("Capturing"\)/);
     expect(bridge).toMatch(/set_mode\("Failed"\)/);
     expect(html).toMatch(/Restore original camera software/);

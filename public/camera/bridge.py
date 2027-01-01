@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 4
+BRIDGE_VERSION = 6
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -58,11 +58,31 @@ except Exception:
     menu = None
 
 
+# Phone USB-C is the camera serial on pins 4/5. The arm UART is pins 6/7.
+# The camera is on the phone or on the arm, never both. Replies go back on the port that asked.
+usb = None
+reply_usb = False
+try:
+    fm.register(4, fm.fpioa.UART2_TX, force=True)
+    fm.register(5, fm.fpioa.UART2_RX, force=True)
+    usb = UART(UART.UART2, 115200, 8, 0, 0, timeout=20, read_buf_len=2048)
+except Exception:
+    usb = None
+
+
 def send(text):
+    if reply_usb and usb:
+        usb.write((text + "\n").encode())
+        return
     u.write(("M118 P0 " + text + "\n").encode())
 
 
 def send_wait(text):
+    # USB replies do not wait for the arm. Arm replies wait for Marlin ok.
+    if reply_usb and usb:
+        usb.write((text + "\n").encode())
+        time.sleep_ms(8)
+        return True
     # one line at a time: Marlin answers "ok" on THIS port when it has taken the line (keeps its small RX buffer from overflowing)
     u.write(("M118 P0 " + text + "\n").encode())
     t = time.ticks_ms()
@@ -646,10 +666,49 @@ n = 0
 t0 = time.ticks_ms()
 last_beat = time.ticks_add(t0, -3000)
 send("CAMREADY v%d" % BRIDGE_VERSION)
+if usb:
+    reply_usb = True
+    send("CAMREADY v%d" % BRIDGE_VERSION)
+    reply_usb = False
+usb_buf = b""
+usb_pending = False
 while True:
     try:
         d = u.read()
+        if usb:
+            usb_d = usb.read()
+            if usb_d:
+                usb_buf += usb_d
+                if len(usb_buf) > 1024:
+                    usb_buf = usb_buf[-512:]
+                while b"\n" in usb_buf:
+                    usb_line, usb_buf = usb_buf.split(b"\n", 1)
+                    try:
+                        usb_text = usb_line.decode().strip()
+                    except Exception:
+                        usb_text = ""
+                    if usb_text:
+                        reply_usb = True
+                        if usb_text.startswith("CAMPING"):
+                            token = usb_text[7:].strip() or "1"
+                            send("CAMPONG " + token + " v%d" % BRIDGE_VERSION)
+                        elif usb_text.startswith("CAMSNAP"):
+                            try:
+                                if menu:
+                                    menu.set_mode("Capturing")
+                                    menu.tick()
+                                parts = usb_text.split()
+                                q = int(parts[1]) if len(parts) > 1 else 35
+                                snap(max(1, min(100, q)), len(parts) > 2 and parts[2] == "half")
+                                if menu:
+                                    menu.set_mode("Ready")
+                            except Exception as e:
+                                if menu:
+                                    menu.set_mode("Failed")
+                                send("CAMERR " + str(e)[:40].replace(" ", "_"))
+                        reply_usb = False
         if d:
+            reply_usb = False
             buf += d
             if len(buf) > 1024:
                 buf = buf[-512:]
@@ -753,7 +812,12 @@ while True:
         if time.ticks_diff(now, last_beat) >= 3000:
             last_beat = now
             n += 1
+            reply_usb = False
             send("CAMALIVE %d" % n)
+            if usb:
+                reply_usb = True
+                send("CAMALIVE %d" % n)
+                reply_usb = False
         ph = time.ticks_diff(now, t0) % 3000
         closed = ph >= 2400
         want = (col, closed and not rec, rec, not closed)

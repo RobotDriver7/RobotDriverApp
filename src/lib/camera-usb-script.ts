@@ -1,0 +1,64 @@
+import { CAMERA_REPL_BAUD, sleep } from "./camera-repl";
+import { emptyAssembly, finishCameraImage, ingestCameraLine } from "./camera-bridge";
+import { disconnectCameraInstall, cameraInstallConnected } from "./camera-install";
+import { openCameraDiagPort } from "./camera-report";
+
+async function withUsbScript<T>(run: (write: (line: string) => Promise<void>, lines: string[]) => Promise<T>): Promise<T> {
+  if (cameraInstallConnected()) await disconnectCameraInstall();
+  const opened = await openCameraDiagPort(CAMERA_REPL_BAUD, false);
+  const lines: string[] = [];
+  let pending = "";
+  await opened.port.start((chunk) => {
+    pending += new TextDecoder().decode(chunk);
+    const parts = pending.split(/\r?\n/);
+    pending = parts.pop() ?? "";
+    for (const line of parts) if (line.trim()) lines.push(line.trim());
+  }, () => undefined);
+  try {
+    return await run(async (line) => {
+      const text = line.endsWith("\n") ? line : `${line}\n`;
+      await opened.port.write(new TextEncoder().encode(text));
+    }, lines);
+  } finally {
+    await opened.port.close();
+  }
+}
+
+async function waitFor(lines: string[], test: (line: string) => boolean, timeoutMs: number): Promise<string | null> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const hit = lines.find(test);
+    if (hit) return hit;
+    await sleep(30);
+  }
+  return null;
+}
+
+/** Ask the running camera script over the phone USB cable. The arm is not used. */
+export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string }> {
+  return withUsbScript(async (write, lines) => {
+    await write("CAMPING 1");
+    const line = await waitFor(lines, (item) => /\bCAMPONG\b/i.test(item) || /\bCAMREADY\b/i.test(item) || /\bCAMALIVE\b/i.test(item), timeoutMs);
+    const version = line?.match(/\bv(\d+)\b/i)?.[1];
+    return { running: !!line, version: version ? Number(version) : null, line: line || "" };
+  });
+}
+
+/** Take a picture from the running camera script over the phone USB cable. */
+export async function snapCameraUsbScript(timeoutMs = 12000): Promise<Uint8Array> {
+  return withUsbScript(async (write, lines) => {
+    const state = emptyAssembly();
+    await write("CAMPING 1");
+    const pong = await waitFor(lines, (item) => /\bCAMPONG\b/i.test(item), 2500);
+    if (!pong) throw new Error("The camera script did not answer on the phone USB cable.");
+    await write("CAMSNAP 35 half");
+    const started = Date.now();
+    let seen = 0;
+    while (Date.now() - started < timeoutMs) {
+      while (seen < lines.length) ingestCameraLine(state, lines[seen++]!);
+      if (state.done) return finishCameraImage(state);
+      await sleep(30);
+    }
+    throw new Error("The camera script answered, but the USB picture did not finish.");
+  });
+}

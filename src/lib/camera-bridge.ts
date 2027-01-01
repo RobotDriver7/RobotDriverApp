@@ -5,7 +5,7 @@ export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
 export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMERA_CHUNK_BYTES = 45;
 export const CAMERA_HEARTBEAT_STALE_MS = 8000;
-export const CAMERA_BRIDGE_VERSION = 4;
+export const CAMERA_BRIDGE_VERSION = 6;
 
 export interface CameraImageHeader {
   bytes: number;

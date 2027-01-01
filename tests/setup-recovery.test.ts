@@ -62,15 +62,27 @@ describe("setup recovery", () => {
       bridgeHeard: false,
     });
     expect(armStatusLabel("mock", true)).toBe("Arm: mock");
-    expect(cameraStatusLabel(camera)).toBe("Camera: HUECAM real");
+    expect(cameraStatusLabel(camera)).toBe("Camera: phone USB");
     expect(formatSplitStatus({
       arm: "Arm: mock",
-      camera: "Camera: HUECAM real",
+      camera: "Camera: phone USB",
       pose: "X0 Y180",
       laser: "Laser off",
-    })).toBe("Arm: mock, X0 Y180 · Camera: HUECAM real · Laser off");
+    })).toBe("Arm: mock, X0 Y180 · Camera: phone USB · Laser off");
     expect(html).toMatch(/id="pill-camera"/);
     expect(html).not.toMatch(/Mock connected/);
+    expect(html).not.toMatch(/The camera script is not running yet/);
+    expect(html).toMatch(/phone USB cable/);
+    const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
+    expect(bridge).toMatch(/reply_usb/);
+    expect(bridge).toMatch(/CAMPING/);
+    const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
+    expect(menu).toMatch(/lcd\.rotation\(0\)/);
+    expect(menu).toMatch(/Preview/);
+    expect(menu).toMatch(/Snap test/);
+    expect(menu).toMatch(/HUENIT home/);
+    expect(menu).not.toMatch(/Robot Control/);
+    expect(menu).not.toMatch(/def _icon/);
   });
 
   it("does not reset the camera while entering the setup REPL", async () => {
