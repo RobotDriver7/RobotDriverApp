@@ -298,6 +298,7 @@ public class RobotDriverLinkPlugin extends Plugin {
         ensureUsbReceiver();
         ensureAttachReceiver();
         noteLaunchAttach();
+        applyLandscapePreference(allowLandscapePref());
     }
 
     @PluginMethod
@@ -435,11 +436,6 @@ public class RobotDriverLinkPlugin extends Plugin {
     public void uiReady(PluginCall call) {
         if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).markUiReady();
         call.resolve();
-    }
-
-    @Override
-    public void load() {
-        applyLandscapePreference(allowLandscapePref());
     }
 
     @PluginMethod

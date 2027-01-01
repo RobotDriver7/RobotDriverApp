@@ -4,9 +4,11 @@ RobotDriver is an unofficial phone and desktop app for placing and running light
 
 Live app: [https://robotdriver.apps.grok.bot](https://robotdriver.apps.grok.bot)
 
-Android download: [https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-26/RobotDriver.apk](https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-26/RobotDriver.apk)
+Android download: [https://robotdriver.apps.grok.bot/download/RobotDriver.apk](https://robotdriver.apps.grok.bot/download/RobotDriver.apk)
 
-The APK is a GitHub Release asset. It is not stored in this GitHub repository. The live app Help link and `/download/RobotDriver.apk` point at that release.
+The APK is served by the live app. It is not stored in this GitHub repository. The in-app Help link and the README both use that one download URL.
+
+The signing key changed. Anyone upgrading from an older RobotDriver build has to uninstall the old app once, then install this APK. Later builds signed with the new key can install as updates.
 
 ## What you can do
 

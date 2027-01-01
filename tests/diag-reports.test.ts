@@ -16,7 +16,7 @@ function report(index: number): DiagReport {
   return {
     id: `report-${index}`,
     time: `2027-01-01T00:00:0${index}Z`,
-    appVersion: "v-camera-fix-26",
+    appVersion: "1.30",
     cameraVersion: "v20",
     result: "ready",
     failingStep: "",
@@ -32,7 +32,7 @@ describe("diagnostics reports", () => {
     expect(reports).toHaveLength(DIAG_REPORT_LIMIT);
     expect(reports[0]?.id).toBe("report-2");
     expect(reports[6]?.id).toBe("report-8");
-    expect(compactDiagSummary(reports[6]!)).toContain("App v-camera-fix-26");
+    expect(compactDiagSummary(reports[6]!)).toContain("App 1.30");
     expect(formatDiagReport(reports[6]!)).toContain("detail 8");
   });
 

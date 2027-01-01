@@ -1,18 +1,39 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vitest/config";
 
-const APK_RELEASE_URL =
-  "https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-26/RobotDriver.apk";
-
 function apkDownloadHeaders(): Plugin {
-  const apply = (server: { middlewares: { use: (fn: (req: { url?: string }, res: { statusCode: number; setHeader: (name: string, value: string) => void; end: () => void }, next: () => void) => void) => void } }) => {
+  const apply = (server: {
+    middlewares: {
+      use: (
+        fn: (
+          req: { url?: string },
+          res: {
+            statusCode: number;
+            setHeader: (name: string, value: string) => void;
+            end: (chunk?: unknown) => void;
+          },
+          next: () => void,
+        ) => void,
+      ) => void;
+    };
+  }) => {
     server.middlewares.use((req, res, next) => {
-      if (req.url?.split("?")[0] === "/download/RobotDriver.apk") {
-        res.statusCode = 302;
-        res.setHeader("Location", APK_RELEASE_URL);
+      if (req.url?.split("?")[0] !== "/download/RobotDriver.apk") {
+        next();
+        return;
+      }
+      const file = resolve("public/download/RobotDriver.apk");
+      if (!existsSync(file)) {
+        res.statusCode = 404;
         res.end();
         return;
       }
-      next();
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Content-Disposition", 'attachment; filename="RobotDriver.apk"');
+      res.setHeader("Content-Length", String(statSync(file).size));
+      createReadStream(file).pipe(res as unknown as NodeJS.WritableStream);
     });
   };
   return {

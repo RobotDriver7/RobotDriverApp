@@ -8,12 +8,20 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 def signingProps = new Properties()
-def signingFile = rootProject.file("signing/signing.properties")
-if (!signingFile.exists()) {
-    signingFile = file("/cursor/stores/bot/robotdriver-signing/signing.properties")
-}
-if (signingFile.exists()) {
-    signingFile.withInputStream { signingProps.load(it) }
+def envStore = System.getenv("ROBOTDRIVER_STORE_FILE")
+if (envStore) {
+    signingProps["storeFile"] = envStore
+    signingProps["storePassword"] = System.getenv("ROBOTDRIVER_STORE_PASSWORD") ?: ""
+    signingProps["keyAlias"] = System.getenv("ROBOTDRIVER_KEY_ALIAS") ?: "robotdriver"
+    signingProps["keyPassword"] = System.getenv("ROBOTDRIVER_KEY_PASSWORD") ?: signingProps["storePassword"]
+} else {
+    def signingFile = file("/cursor/stores/self/signing/signing.properties")
+    if (!signingFile.exists()) {
+        signingFile = rootProject.file("signing/signing.properties")
+    }
+    if (signingFile.exists()) {
+        signingFile.withInputStream { signingProps.load(it) }
+    }
 }
 
 android {
@@ -22,8 +30,8 @@ android {
     defaultConfig {
         applicationId "bot.grok.robotdriver"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 26
-        versionName "1.25"
+        versionCode 30
+        versionName "1.30"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -48,7 +56,10 @@ android {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (signingProps["storeFile"]) signingConfig signingConfigs.stable
+            if (!signingProps["storeFile"]) {
+                throw new GradleException("Release signing key is missing. Set ROBOTDRIVER_STORE_FILE or place signing.properties in the agent store. See SIGNING.md.")
+            }
+            signingConfig signingConfigs.stable
         }
     }
 }
