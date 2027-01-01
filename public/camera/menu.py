@@ -2,7 +2,7 @@
 # English labels sized to fit each tile. Touch opens a tile. The side button is not required
 # to move around this screen. Restore the camera backup to return to the factory screen.
 
-MENU_VERSION = 1
+MENU_VERSION = 2
 W = 320
 H = 240
 
@@ -136,14 +136,20 @@ def _tile_box(index):
     col = index % 2
     row = index // 2
     x = 8 + col * 156
-    y = 48 + row * 62
+    y = 52 + row * 60
     return x, y, 148, 56
 
 
 def _draw_home(img):
-    img.draw_rectangle(0, 0, W, 44, color=BG, fill=True)
-    img.draw_string(8, 4, "RobotDriver", color=GOLD, scale=1)
-    img.draw_string(8, 22, _fit(_status_line(), 304), color=MUTED, scale=1)
+    img.draw_rectangle(0, 0, W, 50, color=BG, fill=True)
+    img.draw_string(8, 4, "RobotDriver", color=GOLD, scale=2)
+    img.draw_string(8, 26, _fit(_status_line(), 304), color=MUTED, scale=1)
+    # Pixel eyes: open when ready, shut while a picture is being taken.
+    eye = GREEN if state["status"] != "Failed" else (220, 90, 70)
+    img.draw_rectangle(248, 8, 18, 12, color=eye, fill=True)
+    img.draw_rectangle(274, 8, 18, 12, color=eye, fill=True)
+    img.draw_rectangle(254, 12, 6, 6, color=BG, fill=True)
+    img.draw_rectangle(280, 12, 6, 6, color=BG, fill=True)
     for i, tile in enumerate(TILES):
         x, y, w, h = _tile_box(i)
         img.draw_rectangle(x, y, w, h, color=TILE, fill=True)

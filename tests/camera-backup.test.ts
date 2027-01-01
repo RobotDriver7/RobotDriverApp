@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import {
+  looksLikeBridgeMain,
+  memoryBackupStore,
+  readOriginalStockBackup,
+  restorePlan,
+  saveDatedCameraBackup,
+  saveOriginalStockBackup,
+} from "../src/lib/camera-backup";
+import { chooseCameraRoot, parseCameraListings } from "../src/lib/camera-repl";
+import { CAMERA_START_SCRIPT, cameraButtonForStep } from "../src/lib/camera-buttons";
+import { chooseCameraSource } from "../src/lib/camera-source";
+import { readFileSync } from "node:fs";
+
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const launcher = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
+
+function store() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+}
+
+describe("camera original backup", () => {
+  it("keeps the first stock backup byte-identical across a second and third install", () => {
+    const target = store();
+    const stock = {
+      root: "/flash",
+      files: [
+        { path: "/flash/boot.py", text: "# stock boot\n" },
+        { path: "/flash/RobotData.json", text: "{}" },
+      ],
+      mainText: null,
+      bootText: "# stock boot\n",
+    };
+    const first = saveOriginalStockBackup(stock, target);
+    const original = target.getItem("huenit-camera-original-stock");
+    saveDatedCameraBackup([{ path: "/flash/main.py", text: launcher }], target, new Date("2027-01-01T00:00:00Z"));
+    const second = saveOriginalStockBackup({
+      ...stock,
+      files: [...stock.files, { path: "/flash/main.py", text: launcher }],
+      mainText: launcher,
+    }, target);
+    saveDatedCameraBackup([{ path: "/flash/bridge.py", text: "BRIDGE_VERSION = 4\n" }], target, new Date("2027-01-02T00:00:00Z"));
+    const third = saveOriginalStockBackup({
+      ...stock,
+      mainText: launcher,
+    }, target);
+    expect(first.wrote).toBe(true);
+    expect(second.wrote).toBe(false);
+    expect(third.wrote).toBe(false);
+    expect(target.getItem("huenit-camera-original-stock")).toBe(original);
+    expect(readOriginalStockBackup(target)?.hadMain).toBe(false);
+    expect(readOriginalStockBackup(target)?.mainText).toBe("");
+  });
+
+  it("never saves a bridge main.py as the original", () => {
+    const target = store();
+    expect(looksLikeBridgeMain(launcher)).toBe(true);
+    expect(() => saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/main.py", text: launcher }],
+      mainText: launcher,
+      bootText: "# stock boot\n",
+    }, target)).toThrow(/bridge launcher/);
+    expect(readOriginalStockBackup(target)).toBeNull();
+  });
+
+  it("restores by removing main.py when stock never had one", () => {
+    const target = store();
+    const saved = saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/boot.py", text: "# stock boot\n" }],
+      mainText: null,
+      bootText: "# stock boot\n",
+    }, target);
+    expect(restorePlan(saved.backup)).toEqual({
+      writeMain: null,
+      removeMain: true,
+      removeBridgeFiles: ["bridge.py", "menu.py", "main.py.bak"],
+    });
+  });
+
+  it("treats a stock /flash with boot.py and no main.py as the camera root", () => {
+    const listings = parseCameraListings("/|flash\n/flash|boot.py,RobotData.json,freq.conf\n/sd|ERR [Errno 19] ENODEV");
+    expect(chooseCameraRoot(listings)).toBe("/flash");
+  });
+});
+
+describe("camera source and buttons", () => {
+  it("uses the real camera whenever USB sees one, and mock only as a fallback", () => {
+    expect(chooseCameraSource({
+      realUsbCamera: true,
+      armLinkOpen: true,
+      armIsMock: true,
+      bridgeHeard: false,
+      userAskedMockCamera: true,
+    }).mock).toBe(false);
+    expect(chooseCameraSource({
+      realUsbCamera: false,
+      armLinkOpen: true,
+      armIsMock: true,
+      bridgeHeard: false,
+      userAskedMockCamera: false,
+    }).kind).toBe("mock");
+  });
+
+  it("names Standby and the unlabeled button in the app", () => {
+    expect(CAMERA_START_SCRIPT).toMatch(/unlabeled button about 2 seconds/);
+    expect(CAMERA_START_SCRIPT).toMatch(/Do not press Standby/);
+    expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
+    expect(html).toMatch(/id="camera-source"/);
+    expect(html).toMatch(/Hold the unlabeled button about 2 seconds/);
+    expect(html).toMatch(/id="lineup-preview"/);
+    expect(html).toMatch(/id="nudge-up"/);
+    expect(html).toMatch(/id="scale-up"/);
+    expect(html).not.toMatch(/Press the side button once/);
+    expect(html).not.toMatch(/hold BACK/i);
+  });
+});
+
+describe("memory store stays available for tests", () => {
+  it("exposes a memory backup store", () => {
+    expect(typeof memoryBackupStore.getItem).toBe("function");
+  });
+});

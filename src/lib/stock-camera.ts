@@ -105,6 +105,6 @@ export function chooseCameraPath(input: {
 }): CameraPath {
   if (input.mock) return input.mockPicture === false ? "register" : "mock-stock";
   if (input.stockFrame) return "stock-frame";
-  if (input.bridgeEnabled && input.bridgeHeard) return "bridge";
+  if (input.bridgeHeard || input.bridgeEnabled) return "bridge";
   return "register";
 }

@@ -245,6 +245,11 @@ export class MockCameraPort implements BytePort {
         if (!version) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${version}\n`, stderr: "" };
       }
+      if (/os\.remove\(/.test(code)) {
+        const removed = code.match(/os\.remove\((['"])(\/[^'"]+)\1\)/)?.[2];
+        if (removed) this.files.delete(removed);
+        return { stdout: "", stderr: "" };
+      }
       if (/machine\.reset|soft.?reset/i.test(code)) {
         return { stdout: "", stderr: "" };
       }

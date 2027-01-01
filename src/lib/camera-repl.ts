@@ -56,13 +56,13 @@ export function cameraFilePath(root: string, name: string): string {
   return root === "/" ? `/${name}` : `${root}/${name}`;
 }
 
-/** Prefer the root that holds main.py: /flash, then /sd, then /. */
+/** Prefer the stock root: /flash, then /sd, then /. Stock HUENIT cameras often have boot.py and no main.py. */
 export function chooseCameraRoot(listings: readonly CameraListing[]): string | null {
   const order = ["/flash", "/sd", "/"];
   const ok = order
     .map((path) => listings.find((item) => item.path === path && item.ok))
     .filter((item): item is CameraListing => !!item);
-  return ok.find((item) => item.names.includes("main.py"))?.path
+  return ok.find((item) => item.names.includes("boot.py") || item.names.includes("main.py"))?.path
     ?? ok.find((item) => item.names.some((name) => name !== "flash" && name !== "sd"))?.path
     ?? ok[0]?.path
     ?? null;
@@ -300,7 +300,8 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
       } catch (error) {
         log(`camera reset failed: ${error instanceof Error ? error.message : "reset failed"}`);
       }
-      await waitForPromptOrOutput(repl, fast ? 40 : 8000);
+      await waitForPromptOrOutput(repl, fast ? 40 : 12000);
+      log(`camera waiting for the home screen after reset. ${"If the loading screen stays at 10%, short-press Standby."}`);
       for (let attempt = 0; attempt < 3; attempt++) {
         log(`camera REPL interrupt after reset baud ${baud} attempt ${attempt + 1}`);
         if (await tryRawBanner(repl, fast, bannerWait)) {
@@ -437,38 +438,60 @@ function chunkHash(bytes: Uint8Array): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+function parseCameraSize(text: string): number {
+  const lines = text.replace(/\r/g, "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const size = Number(lines.at(-1));
+  return size;
+}
+
+function parseCameraChunk(text: string): { bytes: Uint8Array; reported: number } {
+  const lines = text.replace(/\r/g, "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const reported = Number(lines.at(-1));
+  const encoded = lines.slice(0, -1).join("");
+  return { bytes: base64ToBytes(encoded), reported };
+}
+
 export async function readCameraFile(
   repl: RawRepl,
   path: string,
   paste = true,
   onProgress?: (done: number, total: number) => void,
 ): Promise<string> {
-  const sizeText = (await execRaw(repl, `f=open(${JSON.stringify(path)},'rb')\nd=f.read()\nf.close()\nprint(len(d))`, CAMERA_FILE_TIMEOUT_MS, paste)).trim();
-  const size = Number(sizeText.split(/\s+/).pop());
-  if (!Number.isFinite(size) || size < 0) throw new Error(`Could not read ${path}.`);
-  if (size === 0) return "";
-  const bytes: number[] = [];
-  const total = Math.ceil(size / CAMERA_CHUNK_BYTES);
-  let part = 0;
-  for (let offset = 0; offset < size; offset += CAMERA_CHUNK_BYTES) {
-    const chunk = await execRaw(
-      repl,
-      `import ubinascii\nf=open(${JSON.stringify(path)},'rb')\nf.seek(${offset})\nd=f.read(${CAMERA_CHUNK_BYTES})\nf.close()\nprint(ubinascii.b2a_base64(d).decode().strip())\nprint(len(d))`,
-      CAMERA_FILE_TIMEOUT_MS,
-      paste,
-    );
-    const lines = chunk.trim().split(/\s+/);
-    const reported = Number(lines.at(-1));
-    const decoded = base64ToBytes(lines.slice(0, -1).join(""));
-    if (!Number.isFinite(reported) || decoded.length !== reported) {
-      throw new Error(`Camera chunk from ${path} did not match its length.`);
+  let lastError = `Could not read ${path}.`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const sizeText = await execRaw(repl, `f=open(${JSON.stringify(path)},'rb')\nd=f.read()\nf.close()\nprint(len(d))`, CAMERA_FILE_TIMEOUT_MS, paste);
+      const size = parseCameraSize(sizeText);
+      if (!Number.isFinite(size) || size < 0) throw new Error(`Could not read ${path}.`);
+      if (size === 0) return "";
+      const bytes: number[] = [];
+      const total = Math.ceil(size / CAMERA_CHUNK_BYTES);
+      let part = 0;
+      for (let offset = 0; offset < size; offset += CAMERA_CHUNK_BYTES) {
+        const want = Math.min(CAMERA_CHUNK_BYTES, size - offset);
+        const chunk = await execRaw(
+          repl,
+          `import ubinascii\nf=open(${JSON.stringify(path)},'rb')\nf.seek(${offset})\nd=f.read(${want})\nf.close()\nprint(ubinascii.b2a_base64(d).decode().strip())\nprint(len(d))`,
+          CAMERA_FILE_TIMEOUT_MS,
+          paste,
+        );
+        const parsed = parseCameraChunk(chunk);
+        if (!Number.isFinite(parsed.reported) || parsed.bytes.length !== parsed.reported || parsed.bytes.length !== want) {
+          throw new Error(`Camera chunk from ${path} did not match its length.`);
+        }
+        for (const value of parsed.bytes) bytes.push(value);
+        part += 1;
+        onProgress?.(part, total);
+      }
+      if (bytes.length !== size) throw new Error(`Read ${bytes.length} of ${size} bytes from ${path}.`);
+      return new TextDecoder().decode(Uint8Array.from(bytes));
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : lastError;
+      if (attempt === 3) break;
+      await sleep(40 * attempt);
     }
-    for (const value of decoded) bytes.push(value);
-    part += 1;
-    onProgress?.(part, total);
   }
-  if (bytes.length !== size) throw new Error(`Read ${bytes.length} of ${size} bytes from ${path}.`);
-  return new TextDecoder().decode(Uint8Array.from(bytes));
+  throw new Error(lastError);
 }
 
 export async function writeCameraFile(

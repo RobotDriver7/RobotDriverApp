@@ -160,7 +160,7 @@ export function classifyCameraPing(input: {
   return {
     kind: "no-pong",
     message:
-      "The arm answered ok, but the camera did not reply CAMPONG. Press the camera button to start the bridge. If the eye LEDs turn amber, the launcher failed. The bridge needs both /flash/bridge.py and /flash/main.py.",
+      "The arm answered ok, but the camera did not reply CAMPONG. Wait for the HUENIT home screen, then hold the unlabeled button about 2 seconds. Do not press Standby for this step. If the eye LEDs turn amber, the launcher failed. The bridge needs both /flash/bridge.py and /flash/main.py. If the camera is stuck on the loading screen, short-press Standby.",
   };
 }
 

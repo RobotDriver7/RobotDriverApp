@@ -29,7 +29,7 @@ describe("stock camera path", () => {
     expect(chooseCameraPath({ mock: true, mockPicture: false, bridgeEnabled: false, bridgeHeard: false, stockFrame: false })).toBe("register");
     expect(chooseCameraPath({ mock: false, bridgeEnabled: false, bridgeHeard: true, stockFrame: true })).toBe("stock-frame");
     expect(chooseCameraPath({ mock: false, bridgeEnabled: true, bridgeHeard: true, stockFrame: false })).toBe("bridge");
-    expect(chooseCameraPath({ mock: false, bridgeEnabled: false, bridgeHeard: true, stockFrame: false })).toBe("register");
+    expect(chooseCameraPath({ mock: false, bridgeEnabled: false, bridgeHeard: true, stockFrame: false })).toBe("bridge");
   });
 
   it("parses stock YOLO and LAB result fields without inventing rotation", () => {

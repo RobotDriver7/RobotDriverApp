@@ -659,6 +659,8 @@ while True:
                 s = line.decode().strip()
             except Exception:
                 continue
+            if s.startswith("M118 "):
+                s = s.split(" ", 2)[-1] if s.startswith("M118 P") else s[5:].strip()
             if s.startswith("CAMEYES "):
                 name = s[8:].strip()
                 if name in COLORS:
@@ -729,7 +731,7 @@ while True:
                         pass
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
                 buf = b""
-            elif s.startswith("CAMSNAP"):
+            elif s.startswith("CAMSNAP") or s.startswith("M118 P0 CAMSNAP") or s.startswith("M118 CAMSNAP"):
                 try:
                     parts = s.split()
                     q = int(parts[1]) if len(parts) > 1 else 35

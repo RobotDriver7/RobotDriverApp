@@ -59,7 +59,7 @@ The dumped `main.py` streams pictures on the camera USB port:
 - It does not run color, shape, blob, or line detection
 - It does not accept host commands that return a bounding box
 
-After every power cycle the factory camera screen starts first. A `main.py` script runs only after the camera button is held, or after the screen is stopped from the REPL.
+After every power cycle the factory camera screen starts first. A `main.py` script runs only after the unlabeled button is held about 2 seconds, or after the screen is stopped from the REPL. Standby is the power/reset button: a short press returns to the home screen. The camera has no button labeled BACK.
 
 ## On-camera vision APIs
 

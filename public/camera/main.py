@@ -1,6 +1,7 @@
 # RobotDriver camera launcher.
-# The factory screen starts first. This script runs after the camera button is pressed,
-# or after the phone stops that screen and starts the script.
+# The factory screen starts first. This script runs after the unlabeled button is held
+# about 2 seconds at the HUENIT home screen, or after the phone starts the script.
+# Standby is power/reset. A short Standby press stops this script and returns home.
 # It runs bridge.py, which draws the English camera screen and answers the phone and the arm.
 try:
     f = open('/flash/bridge.py')

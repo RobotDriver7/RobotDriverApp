@@ -64,7 +64,7 @@ The camera bridge is optional and lives under Advanced. The camera cannot be pro
 
 Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.
 
-The bridge needs both `/flash/bridge.py` and the launcher `/flash/main.py`. Stock firmware runs `/flash/main.py` only when the camera button is pressed at the stock screen, so the button must be pressed after every power-up. The eye LEDs change when the bridge starts. Amber means the launcher failed.
+The bridge needs both `/flash/bridge.py` and the launcher `/flash/main.py`. Stock firmware runs `/flash/main.py` only when the unlabeled button is held about 2 seconds at the HUENIT home screen. Standby is power/reset: a short press stops a running script and returns to the home screen. The eye LEDs change when the bridge starts. Amber means the launcher failed. If the loading screen stays at 10%, short-press Standby.
 
 The camera then sends `CAMREADY`, then `CAMALIVE` every 3 seconds. The app shows Camera bridge running while that heartbeat is fresh. If it is absent, press the camera button.
 

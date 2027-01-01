@@ -80,6 +80,8 @@ import {
 } from "./lib/mat-locate";
 import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
+import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
+import { chooseCameraSource } from "./lib/camera-source";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
 import { detectFace, trackColor } from "./lib/builtin-vision";
@@ -712,6 +714,61 @@ function setLaserState(text: string): void {
 function bridgeEnabled(): boolean {
   const box = document.getElementById("use-bridge") as HTMLInputElement | null;
   return !!box?.checked;
+}
+
+let realCameraUsb = false;
+let cameraInstallMock = false;
+
+async function refreshRealCameraUsb(): Promise<boolean> {
+  try {
+    const native = nativeLinkActive() ? await listNativeUsb() : [];
+    const granted = navigator.usb ? await navigator.usb.getDevices() : [];
+    realCameraUsb = [...native, ...granted].some((device) => usbRole(device) === "camera");
+  } catch {
+    realCameraUsb = false;
+  }
+  paintCameraSource();
+  return realCameraUsb;
+}
+
+function cameraPrefersMock(): boolean {
+  const choice = chooseCameraSource({
+    realUsbCamera: realCameraUsb,
+    armLinkOpen: session.isOpen,
+    armIsMock: lastLink === "mock",
+    bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
+    userAskedMockCamera: cameraInstallMock,
+  });
+  return choice.mock;
+}
+
+function paintCameraSource(): void {
+  const choice = chooseCameraSource({
+    realUsbCamera: realCameraUsb,
+    armLinkOpen: session.isOpen,
+    armIsMock: lastLink === "mock",
+    bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
+    userAskedMockCamera: cameraInstallMock,
+  });
+  for (const id of ["camera-source", "camera-source-lineup", "camera-source-diag"]) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = `Camera: ${choice.label}`;
+  }
+}
+
+function showLineupPreview(image: ImageData | null): void {
+  const canvas = document.getElementById("lineup-preview") as HTMLCanvasElement | null;
+  if (!canvas || !image) return;
+  canvas.width = image.width;
+  canvas.height = image.height;
+  canvas.getContext("2d")?.putImageData(image, 0, 0);
+}
+
+function noteCameraFailure(where: string, message: string): void {
+  $("camera-status").textContent = message;
+  showCameraNext(message);
+  logBle(`! ${where}: ${message}`);
+  logLine(`! ${where}: ${message}`);
 }
 
 function updateAppState(): void {
@@ -3598,7 +3655,7 @@ $("connect-camera-usb").addEventListener("click", () => {
       const label = await link.connect();
       cameraLink = link;
       setLink(label);
-      $("camera-status").textContent = `${label}. Waiting for a picture. If none arrives, hold the camera button so the stock script starts streaming.`;
+      $("camera-status").textContent = `${label}. Waiting for a picture. ${CAMERA_START_SCRIPT}`;
       const started = Date.now();
       const timer = window.setInterval(() => {
         const frame = cameraLink?.latestFrame();
@@ -3608,7 +3665,7 @@ $("connect-camera-usb").addEventListener("click", () => {
           $("camera-status").textContent = `Picture received from ${label}.`;
         } else if (Date.now() - started > 6000) {
           window.clearInterval(timer);
-          $("camera-status").textContent = `${label} is open, but no picture arrived. Hold the camera button and try again.`;
+          $("camera-status").textContent = `${label} is open, but no picture arrived. ${CAMERA_START_SCRIPT}`;
         }
       }, 200);
     } catch (error) {
@@ -4856,7 +4913,7 @@ async function pumpLiveView(): Promise<void> {
       $("live-status").textContent = `Bridge frame. The next picture arrives after this snapshot.${liveAlignNote()}`;
       return;
     }
-    $("live-status").textContent = "Waiting for a camera picture. If the camera menu is showing, press the side button once.";
+    $("live-status").textContent = `Waiting for a camera picture. ${CAMERA_START_SCRIPT}`;
   } catch (error) {
     $("live-status").textContent = error instanceof Error ? error.message : "Live view stopped.";
   } finally {
@@ -5119,7 +5176,8 @@ async function shareCameraReport(): Promise<void> {
   $("cam-report-status").textContent = "Collecting a read-only camera report…";
   await releaseCameraUsb();
   await readUsbInfo(true);
-  const preferMock = lastLink === "mock";
+  await refreshRealCameraUsb();
+  const preferMock = cameraPrefersMock();
   try {
     const probe = await probeCameraRepl(preferMock);
     cameraReplText = probe.text;
@@ -5186,7 +5244,8 @@ $("cam-console-open")?.addEventListener("click", () => {
     await releaseCameraUsb();
     const baud = Number($<HTMLSelectElement>("cam-console-baud").value) || 115200;
     const started = Date.now();
-    const label = await cameraConsole.open(baud, lastLink === "mock");
+    await refreshRealCameraUsb();
+    const label = await cameraConsole.open(baud, cameraPrefersMock());
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Console open");
     cameraReportTimings.push({ name: "Console open", ms: Date.now() - started });
     $("cam-report-status").textContent = `${label} console open at ${baud}.`;
@@ -5212,10 +5271,11 @@ $("cam-boot-capture")?.addEventListener("click", () => {
   void (async () => {
     if (!cameraConsole.label) {
       await releaseCameraUsb();
-      await cameraConsole.open(Number($<HTMLSelectElement>("cam-console-baud").value) || 115200, lastLink === "mock");
+      await refreshRealCameraUsb();
+      await cameraConsole.open(Number($<HTMLSelectElement>("cam-console-baud").value) || 115200, cameraPrefersMock());
     }
     const started = Date.now();
-    cameraBootText = await cameraConsole.captureBoot(lastLink === "mock" ? 200 : 2800);
+    cameraBootText = await cameraConsole.captureBoot(cameraPrefersMock() ? 200 : 2800);
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Boot capture");
     cameraReportTimings.push({ name: "Boot capture", ms: Date.now() - started });
     refreshCameraConsole();
@@ -5228,7 +5288,8 @@ $("cam-repl-probe")?.addEventListener("click", () => {
   void (async () => {
     $("cam-report-status").textContent = "Reading the camera REPL…";
     await releaseCameraUsb();
-    const probe = await probeCameraRepl(lastLink === "mock");
+    await refreshRealCameraUsb();
+    const probe = await probeCameraRepl(cameraPrefersMock());
     cameraReplText = probe.text;
     cameraReportFiles = probe.files;
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
@@ -5243,7 +5304,8 @@ $("cam-frame-test")?.addEventListener("click", () => {
   void (async () => {
     $("cam-report-status").textContent = "Capturing test frames from the HUENIT camera…";
     await releaseCameraUsb();
-    const frames = await captureCameraFrames(lastLink === "mock", 2);
+    await refreshRealCameraUsb();
+    const frames = await captureCameraFrames(cameraPrefersMock(), 2);
     cameraReportFrames = frames.frames;
     cameraFrameNotes = frames.notes;
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Test frames");
@@ -5301,6 +5363,7 @@ async function showJpeg(frame: Uint8Array): Promise<void> {
   mapLayerKey = "";
   photoLayerKey = "";
   bitmap.close();
+  showLineupPreview(viewImage);
   drawView();
 }
 
@@ -5371,48 +5434,48 @@ async function snapArmCamera(): Promise<Uint8Array> {
 
 $("snap-arm").addEventListener("click", () => {
   void (async () => {
-    if (lastLink === "mock") {
+    logBle("snap: Line up asked for a camera picture");
+    await refreshRealCameraUsb();
+    if (cameraPrefersMock() && lastLink === "mock" && !realCameraUsb) {
       await readCapturePose();
       showRgba(renderPhotoMat());
       $("camera-status").textContent = "Mock camera photo. The workpiece is found on this picture.";
+      $("lineup").click();
       return;
     }
     if (!session.isOpen) {
-      $("camera-status").textContent = "Connect the arm first.";
+      noteCameraFailure("Snap camera", "Connect the arm first.");
       return;
     }
-    if (!bridgeEnabled()) {
-      const frame = cameraLink?.latestFrame();
-      if (frame) {
-        await readCapturePose();
-        await showJpeg(frame);
-        $("camera-status").textContent = "Picture received from the stock camera.";
-        return;
-      }
-      $("camera-status").textContent = STOCK_CAMERA_UNAVAILABLE;
-      showCameraNext(STOCK_CAMERA_UNAVAILABLE);
+    const frame = cameraLink?.latestFrame();
+    if (frame) {
+      await readCapturePose();
+      await showJpeg(frame);
+      $("camera-status").textContent = "Picture received from the real HUENIT camera.";
+      $("lineup").click();
       return;
     }
     const usbOnly = usbOnlyNote();
     if (usbOnly) {
-      $("camera-status").textContent = usbOnly;
+      noteCameraFailure("Snap camera", usbOnly);
       return;
     }
     if (!capturePose) {
-      $("camera-status").textContent = "Move to the capture pose before snapping.";
+      noteCameraFailure("Snap camera", "Move to the capture pose before snapping.");
       return;
     }
-    $("camera-status").textContent = "Asking the camera bridge for a picture…";
+    $("camera-status").textContent = "Asking the camera for a picture…";
     hideCameraNext();
     try {
       await readCapturePose();
-      const frame = await snapArmCamera();
-      await showJpeg(frame);
-      $("camera-status").textContent = "Frame received through the arm link. Line up the workpiece next.";
+      const snap = await snapArmCamera();
+      await showJpeg(snap);
+      $("camera-status").textContent = "Frame received through the arm link. Finding the workpiece.";
+      logBle(`snap: received ${snap.length} bytes`);
+      $("lineup").click();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Camera snapshot failed.";
-      $("camera-status").textContent = message;
-      showCameraNext(message);
+      noteCameraFailure("Snap camera", `${message} ${CAMERA_START_SCRIPT} ${CAMERA_RESET_STANDBY}`);
     }
   })();
 });
@@ -5471,7 +5534,6 @@ $("cam-serial").addEventListener("click", () => {
   })();
 });
 
-let cameraInstallMock = false;
 
 function refreshCameraPortStatus(): void {
   $("camera-port-status").textContent = cameraInstallStatusText();
@@ -5512,13 +5574,23 @@ $("restore-bridge-advanced").addEventListener("click", () => runRestore());
 $("camera-open-tools").addEventListener("click", () => openTool("camera"));
 $("camera-open-diag").addEventListener("click", () => openTool("camera"));
 $("camera-mock").addEventListener("click", () => {
-  cameraInstallMock = true;
-  void connectCameraInstall(setInstallStatus, true).then(() => {
-    refreshCameraPortStatus();
-  }).catch((error: unknown) => {
-    refreshCameraPortStatus();
-    setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
-  });
+  void (async () => {
+    if (await refreshRealCameraUsb()) {
+      cameraInstallMock = false;
+      setInstallStatus("A real HUENIT camera is connected. The mock camera stays off.");
+      paintCameraSource();
+      return;
+    }
+    cameraInstallMock = true;
+    paintCameraSource();
+    try {
+      await connectCameraInstall(setInstallStatus, true);
+      refreshCameraPortStatus();
+    } catch (error) {
+      refreshCameraPortStatus();
+      setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
+    }
+  })();
 });
 if (!cameraInstallSupported()) $("camera-phone-note").classList.remove("hidden");
 $("camera-connect").addEventListener("click", () => {
@@ -5639,6 +5711,26 @@ $("nudge-left").addEventListener("click", () => {
 $("nudge-right").addEventListener("click", () => {
   const place = placementFromInputs();
   writePlacement({ ...place, centerX: place.centerX + 1 });
+});
+$("nudge-up").addEventListener("click", () => {
+  const place = placementFromInputs();
+  writePlacement({ ...place, centerY: place.centerY + 1 });
+});
+$("nudge-down").addEventListener("click", () => {
+  const place = placementFromInputs();
+  writePlacement({ ...place, centerY: place.centerY - 1 });
+});
+$("scale-up").addEventListener("click", () => {
+  const place = placementFromInputs();
+  writePlacement({ ...place, widthMm: place.widthMm + 1, heightMm: place.heightMm + 1 });
+});
+$("scale-down").addEventListener("click", () => {
+  const place = placementFromInputs();
+  writePlacement({
+    ...place,
+    widthMm: Math.max(1, place.widthMm - 1),
+    heightMm: Math.max(1, place.heightMm - 1),
+  });
 });
   const nudgeRotation = (delta: number) => {
     const place = placementFromInputs();
@@ -7543,6 +7635,7 @@ function showRgba(image: RgbaImage): void {
   rectifiedCache = null;
   mapLayerKey = "";
   photoLayerKey = "";
+  showLineupPreview(viewImage);
 }
 
 function flowStatus(text: string): void {
@@ -9519,7 +9612,7 @@ window.setInterval(() => {
   }
   if (lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS) return;
   $("camera-bridge-status").textContent =
-    "Camera bridge not running. Press the camera button. Amber eye LEDs mean the launcher failed.";
+    `Camera bridge not running. ${CAMERA_START_SCRIPT}`;
 }, 1000);
 void ensureFilledFonts().catch(() => undefined);
 
@@ -10002,7 +10095,7 @@ async function finishCameraFrame(mock: boolean): Promise<void> {
   }
   if (!bytes) {
     showCameraButtonHelp(true);
-    throw new Error("The test picture did not arrive. Press the side button once, then tap Retry.");
+    throw new Error(`The test picture did not arrive. ${CAMERA_START_SCRIPT} ${CAMERA_RESET_STANDBY}`);
   }
   try {
     await startCameraSoftware(plugStatus, mock);
@@ -10267,6 +10360,7 @@ navigator.usb?.addEventListener?.("connect", (event) => {
 
 void (async () => {
   try {
+    await refreshRealCameraUsb();
     const native = nativeLinkActive() ? await listNativeUsb() : [];
     const granted = navigator.usb ? await navigator.usb.getDevices() : [];
     const rows = [...native, ...granted];
