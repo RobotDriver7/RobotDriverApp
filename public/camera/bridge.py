@@ -733,10 +733,17 @@ while True:
                 buf = b""
             elif s.startswith("CAMSNAP") or s.startswith("M118 P0 CAMSNAP") or s.startswith("M118 CAMSNAP"):
                 try:
+                    if menu:
+                        menu.set_mode("Capturing")
+                        menu.tick()
                     parts = s.split()
                     q = int(parts[1]) if len(parts) > 1 else 35
                     snap(max(1, min(100, q)), len(parts) > 2 and parts[2] == "half")
+                    if menu:
+                        menu.set_mode("Ready")
                 except Exception as e:
+                    if menu:
+                        menu.set_mode("Failed")
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
                 buf = b""
             elif s.startswith("CAMPING"):
@@ -754,6 +761,8 @@ while True:
             draw(col, want[1], rec, want[3])
             lit = want
         if menu:
+            if menu.state.get("status") not in ("Capturing", "Failed"):
+                menu.set_mode("Ready")
             menu.set_status(model="Bridge" if rec else "")
             menu.tick()
     except Exception:

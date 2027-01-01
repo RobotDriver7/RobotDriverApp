@@ -98,15 +98,42 @@ describe("camera source and buttons", () => {
       armLinkOpen: true,
       armIsMock: true,
       bridgeHeard: false,
-      userAskedMockCamera: true,
     }).mock).toBe(false);
     expect(chooseCameraSource({
       realUsbCamera: false,
       armLinkOpen: true,
       armIsMock: true,
       bridgeHeard: false,
-      userAskedMockCamera: false,
     }).kind).toBe("mock");
+    expect(chooseCameraSource({
+      realUsbCamera: false,
+      armLinkOpen: true,
+      armIsMock: false,
+      bridgeHeard: false,
+    }).mock).toBe(false);
+  });
+
+  it("refuses a silent mock fallback while a real camera is connected", () => {
+    expect(html).not.toMatch(/id="camera-mock"(?![^>]*hidden)/);
+    expect(html).toMatch(/id="plug-mock-camera" class="hidden"/);
+    const source = readFileSync(new URL("../src/lib/camera-source.ts", import.meta.url), "utf8");
+    expect(source).toMatch(/mockCameraAllowed/);
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    expect(main).toMatch(/The mock camera was not used/);
+    expect(main).toMatch(/cameraPrefersMock\(\)/);
+  });
+
+  it("ships ready, capturing, and failed pixel states on the camera screen", () => {
+    const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
+    const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
+    expect(menu).toMatch(/CAPTURING/);
+    expect(menu).toMatch(/FAILED/);
+    expect(menu).toMatch(/READY/);
+    expect(menu).toMatch(/def set_mode/);
+    expect(menu).toMatch(/def _eyes/);
+    expect(bridge).toMatch(/set_mode\("Capturing"\)/);
+    expect(bridge).toMatch(/set_mode\("Failed"\)/);
+    expect(html).toMatch(/Restore original camera software/);
   });
 
   it("names Standby and the unlabeled button in the app", () => {

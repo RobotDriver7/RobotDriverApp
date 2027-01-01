@@ -81,7 +81,7 @@ import {
 import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImage } from "./lib/mat-synth";
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
-import { chooseCameraSource } from "./lib/camera-source";
+import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
 import { detectFace, trackColor } from "./lib/builtin-vision";
@@ -737,7 +737,6 @@ function cameraPrefersMock(): boolean {
     armLinkOpen: session.isOpen,
     armIsMock: lastLink === "mock",
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
-    userAskedMockCamera: cameraInstallMock,
   });
   return choice.mock;
 }
@@ -748,7 +747,6 @@ function paintCameraSource(): void {
     armLinkOpen: session.isOpen,
     armIsMock: lastLink === "mock",
     bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
-    userAskedMockCamera: cameraInstallMock,
   });
   for (const id of ["camera-source", "camera-source-lineup", "camera-source-diag"]) {
     const node = document.getElementById(id);
@@ -5546,23 +5544,23 @@ function setInstallStatus(text: string): void {
 }
 
 function runInstall(): void {
-  void installCameraBridge(setInstallStatus, cameraInstallMock).then((result) => {
+  void refreshRealCameraUsb().then(() => installCameraBridge(setInstallStatus, cameraPrefersMock())).then((result) => {
     $("camera-version").textContent = `Installed version ${result.version}`;
     refreshCameraPortStatus();
-    if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraInstallMock ? "Mock camera HUECAM" : "Camera install finished.";
+    if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraPrefersMock() ? "Mock camera. No real camera is connected." : "Camera install finished.";
   }).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : "Camera bridge install failed";
     setInstallStatus(message);
     if (!cameraBackupReady()) return;
     setInstallStatus("Install failed. Restoring the camera backup.");
-    void restoreCameraBridge(setInstallStatus, cameraInstallMock).catch((restoreError: unknown) => {
+    void restoreCameraBridge(setInstallStatus, cameraPrefersMock()).catch((restoreError: unknown) => {
       setInstallStatus(restoreError instanceof Error ? restoreError.message : "Camera restore failed");
     });
   });
 }
 
 function runRestore(): void {
-  void restoreCameraBridge(setInstallStatus, cameraInstallMock).catch((error: unknown) => {
+  void refreshRealCameraUsb().then(() => restoreCameraBridge(setInstallStatus, cameraPrefersMock())).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
   });
 }
@@ -5573,43 +5571,35 @@ $("restore-bridge").addEventListener("click", () => runRestore());
 $("restore-bridge-advanced").addEventListener("click", () => runRestore());
 $("camera-open-tools").addEventListener("click", () => openTool("camera"));
 $("camera-open-diag").addEventListener("click", () => openTool("camera"));
-$("camera-mock").addEventListener("click", () => {
+$("camera-mock").classList.add("hidden");
+if (!cameraInstallSupported()) $("camera-phone-note").classList.remove("hidden");
+$("camera-connect").addEventListener("click", () => {
   void (async () => {
-    if (await refreshRealCameraUsb()) {
-      cameraInstallMock = false;
-      setInstallStatus("A real HUENIT camera is connected. The mock camera stays off.");
-      paintCameraSource();
+    await refreshRealCameraUsb();
+    const mock = cameraPrefersMock();
+    cameraInstallMock = mock;
+    if (!mock && !cameraInstallSupported() && !realCameraUsb) {
+      $("camera-phone-note").classList.remove("hidden");
+      setInstallStatus("Use the Android app or a PC. This browser cannot open the camera USB connection.");
       return;
     }
-    cameraInstallMock = true;
-    paintCameraSource();
+    $("camera-port-status").textContent = mock
+      ? "No real camera is connected. Using the mock camera."
+      : "Opening the real HUENIT camera.";
     try {
-      await connectCameraInstall(setInstallStatus, true);
+      await connectCameraInstall(setInstallStatus, mock, !mock);
       refreshCameraPortStatus();
+      paintCameraSource();
     } catch (error) {
       refreshCameraPortStatus();
-      setInstallStatus(error instanceof Error ? error.message : "Mock camera failed");
+      const message = error instanceof Error ? error.message : "Could not connect the camera";
+      setInstallStatus(message);
+      logBle(`! Camera connect: ${message}`);
     }
   })();
 });
-if (!cameraInstallSupported()) $("camera-phone-note").classList.remove("hidden");
-$("camera-connect").addEventListener("click", () => {
-  cameraInstallMock = false;
-  if (!cameraInstallSupported()) {
-    $("camera-phone-note").classList.remove("hidden");
-    setInstallStatus("Use the Android app or a PC. This browser cannot open the camera USB connection.");
-    return;
-  }
-  $("camera-port-status").textContent = "Pick the camera port. It is often named HUECAM.";
-  void connectCameraInstall(setInstallStatus, false).then(() => {
-    refreshCameraPortStatus();
-  }).catch((error: unknown) => {
-    refreshCameraPortStatus();
-    setInstallStatus(error instanceof Error ? error.message : "Could not connect the camera");
-  });
-});
 $("camera-backup").addEventListener("click", () => {
-  void backupCameraMain(setInstallStatus, cameraInstallMock).then(() => {
+  void refreshRealCameraUsb().then(() => backupCameraMain(setInstallStatus, cameraPrefersMock())).then(() => {
     refreshCameraPortStatus();
   }).catch((error: unknown) => {
     refreshCameraPortStatus();
@@ -5617,7 +5607,7 @@ $("camera-backup").addEventListener("click", () => {
   });
 });
 $("camera-check").addEventListener("click", () => {
-  void checkCameraBridgeVersion(setInstallStatus, cameraInstallMock).then((version) => {
+  void refreshRealCameraUsb().then(() => checkCameraBridgeVersion(setInstallStatus, cameraPrefersMock())).then((version) => {
     $("camera-version").textContent = `Bridge version ${version}`;
   }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Could not check the bridge version");
@@ -10111,14 +10101,26 @@ async function finishCameraFrame(mock: boolean): Promise<void> {
 
 async function runCameraSetup(mock: boolean): Promise<void> {
   if (plugBusy) return;
+  await refreshRealCameraUsb();
+  if (mock && !mockCameraAllowed({ realUsbCamera: realCameraUsb, armLinkOpen: session.isOpen, armIsMock: lastLink === "mock" })) {
+    mock = false;
+  }
+  if (!mock && realCameraUsb === false && !mockCameraAllowed({ realUsbCamera: false, armLinkOpen: session.isOpen, armIsMock: lastLink === "mock" }) && !realCameraUsb) {
+    // Real setup stays on the real camera. A failed open is shown; it does not switch to mock.
+  }
   plugBusy = true;
   plugMock = mock;
-  openSetupAssistant(mock ? "Mock camera setup." : "Setting up the camera.");
+  cameraInstallMock = mock;
+  openSetupAssistant(mock ? "Mock camera setup. No real camera is connected." : "Setting up the real HUENIT camera.");
+  paintCameraSource();
   plugSteps = cameraSetupSteps(true);
   paintPlugSteps();
   try {
     setPlugStep("open", "active");
     await connectCameraInstall(plugStatus, mock, !mock);
+    if (!mock && /Mock camera/i.test(cameraInstallStatusText())) {
+      throw new Error("The real camera did not open. The mock camera was not used.");
+    }
     setPlugStep("open", "done");
     setPlugStep("repl", "done");
     setPlugStep("version", "active");
@@ -10346,7 +10348,18 @@ $("plug-restore").addEventListener("click", () => {
     }
   })();
 });
-$("plug-mock-camera").addEventListener("click", () => { void runCameraSetup(true); });
+$("plug-mock-camera").classList.add("hidden");
+$("plug-mock-camera").addEventListener("click", () => {
+  void (async () => {
+    await refreshRealCameraUsb();
+    if (!mockCameraAllowed({ realUsbCamera: realCameraUsb, armLinkOpen: session.isOpen, armIsMock: lastLink === "mock" })) {
+      plugStatus("A real camera or real arm is connected. The mock camera stays off.");
+      logBle("! Setup refused mock camera because a real camera or arm is connected");
+      return;
+    }
+    await runCameraSetup(true);
+  })();
+});
 $("plug-mock-arm").addEventListener("click", () => { void runArmSetup(true); });
 
 window.addEventListener("robotdriver-usb-attached", (event) => {

@@ -116,6 +116,10 @@ def set_status(phone=None, streaming=None, model=None):
         state["model"] = model or ""
 
 
+def set_mode(mode):
+    state["status"] = mode or "Ready"
+
+
 def _status_line():
     bits = []
     bits.append("Phone on" if state["phone"] else "Phone off")
@@ -136,42 +140,75 @@ def _tile_box(index):
     col = index % 2
     row = index // 2
     x = 8 + col * 156
-    y = 52 + row * 60
-    return x, y, 148, 56
+    y = 58 + row * 58
+    return x, y, 148, 54
+
+
+def _eyes(img, mode):
+    shut = mode == "Capturing"
+    color = GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70) if mode == "Failed" else MUTED
+    for x in (246, 276):
+        if shut:
+            img.draw_rectangle(x, 16, 22, 4, color=color, fill=True)
+        else:
+            img.draw_rectangle(x, 8, 22, 18, color=color, fill=True)
+            img.draw_rectangle(x + 8, 13, 6, 8, color=BG, fill=True)
+
+
+def _icon(img, kind, x, y):
+    if kind == "robot":
+        img.draw_rectangle(x, y + 8, 16, 10, color=GOLD, fill=True)
+        img.draw_rectangle(x + 6, y, 4, 10, color=GOLD, fill=True)
+    elif kind == "ai":
+        img.draw_rectangle(x + 2, y + 2, 12, 12, color=GREEN, fill=False)
+        img.draw_rectangle(x + 6, y + 6, 4, 4, color=GREEN, fill=True)
+    elif kind == "examples":
+        img.draw_rectangle(x, y + 10, 4, 6, color=GOLD, fill=True)
+        img.draw_rectangle(x + 6, y + 4, 4, 12, color=GOLD, fill=True)
+        img.draw_rectangle(x + 12, y, 4, 16, color=GOLD, fill=True)
+    elif kind == "data":
+        img.draw_rectangle(x, y, 16, 16, color=INK, fill=False)
+        img.draw_rectangle(x + 3, y + 4, 10, 2, color=INK, fill=True)
+        img.draw_rectangle(x + 3, y + 8, 10, 2, color=INK, fill=True)
+    elif kind == "trained":
+        img.draw_rectangle(x + 2, y, 12, 16, color=GREEN, fill=False)
+        img.draw_rectangle(x + 5, y + 4, 6, 2, color=GREEN, fill=True)
+    else:
+        img.draw_rectangle(x, y + 2, 16, 12, color=GOLD, fill=False)
+        img.draw_string(x + 3, y + 3, "A", color=GOLD, scale=1)
 
 
 def _draw_home(img):
-    img.draw_rectangle(0, 0, W, 50, color=BG, fill=True)
-    img.draw_string(8, 4, "RobotDriver", color=GOLD, scale=2)
-    img.draw_string(8, 26, _fit(_status_line(), 304), color=MUTED, scale=1)
-    # Pixel eyes: open when ready, shut while a picture is being taken.
-    eye = GREEN if state["status"] != "Failed" else (220, 90, 70)
-    img.draw_rectangle(248, 8, 18, 12, color=eye, fill=True)
-    img.draw_rectangle(274, 8, 18, 12, color=eye, fill=True)
-    img.draw_rectangle(254, 12, 6, 6, color=BG, fill=True)
-    img.draw_rectangle(280, 12, 6, 6, color=BG, fill=True)
+    mode = state["status"] if state["status"] in ("Ready", "Capturing", "Failed", "Starting") else "Ready"
+    img.draw_rectangle(0, 0, W, 36, color=(18, 22, 28), fill=True)
+    img.draw_string(8, 8, "RobotDriver", color=GOLD, scale=2)
+    _eyes(img, mode)
+    img.draw_rectangle(0, 36, W, 16, color=(36, 42, 52), fill=True)
+    label = {"Ready": "READY", "Capturing": "CAPTURING", "Failed": "FAILED", "Starting": "STARTING"}.get(mode, "READY")
+    img.draw_string(8, 38, label, color=GREEN if mode == "Ready" else GOLD if mode == "Capturing" else (220, 90, 70), scale=1)
+    img.draw_string(88, 38, _fit(_status_line(), 220), color=MUTED, scale=1)
     for i, tile in enumerate(TILES):
         x, y, w, h = _tile_box(i)
         img.draw_rectangle(x, y, w, h, color=TILE, fill=True)
         img.draw_rectangle(x, y, w, h, color=LINE, fill=False)
-        label = tile[0]
-        if label == "Trained AI Models":
-            img.draw_string(x + 10, y + 14, "Trained AI", color=INK, scale=1)
-            img.draw_string(x + 10, y + 32, "Models", color=INK, scale=1)
-        elif label == "Robot Control":
-            img.draw_string(x + 10, y + 14, "Robot", color=INK, scale=1)
-            img.draw_string(x + 10, y + 32, "Control", color=INK, scale=1)
+        _icon(img, tile[1], x + 8, y + 18)
+        label_text = tile[0]
+        if label_text == "Trained AI Models":
+            img.draw_string(x + 32, y + 14, "Trained AI", color=INK, scale=1)
+            img.draw_string(x + 32, y + 30, "Models", color=INK, scale=1)
+        elif label_text == "Robot Control":
+            img.draw_string(x + 32, y + 14, "Robot", color=INK, scale=1)
+            img.draw_string(x + 32, y + 30, "Control", color=INK, scale=1)
         else:
-            img.draw_string(x + 10, y + 22, _fit(label, w - 16), color=INK, scale=1)
-        # simple icon mark
-        img.draw_rectangle(x + w - 22, y + 22, 10, 10, color=GOLD, fill=True)
+            img.draw_string(x + 32, y + 22, _fit(label_text, w - 40), color=INK, scale=1)
 
 
 def _draw_list(img, title, rows):
     img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
-    img.draw_string(8, 8, _fit(title, 220), color=GOLD, scale=1)
-    img.draw_string(250, 8, "Back", color=INK, scale=1)
-    img.draw_rectangle(244, 4, 68, 22, color=LINE, fill=False)
+    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
+    img.draw_string(8, 6, _fit(title, 200), color=GOLD, scale=2)
+    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
+    img.draw_string(260, 6, "Back", color=INK, scale=1)
     for i, row in enumerate(rows):
         y = 36 + i * 32
         if y > 210:
@@ -184,8 +221,10 @@ def _draw_list(img, title, rows):
 
 def _draw_robot(img):
     img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
-    img.draw_string(8, 8, "Robot Control", color=GOLD, scale=1)
-    img.draw_string(250, 8, "Back", color=INK, scale=1)
+    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
+    img.draw_string(8, 6, "Robot", color=GOLD, scale=2)
+    img.draw_rectangle(248, 4, 64, 20, color=TILE, fill=True)
+    img.draw_string(260, 6, "Back", color=INK, scale=1)
     labels = (("X-", 16, 48), ("X+", 88, 48), ("Y-", 160, 48), ("Y+", 232, 48),
               ("Z-", 16, 112), ("Z+", 88, 112), ("Home", 160, 112))
     for text, x, y in labels:
