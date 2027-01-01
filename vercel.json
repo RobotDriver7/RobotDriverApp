@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/download/RobotDriver.apk",
+      "destination": "https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-1/RobotDriver.apk",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/download/RobotDriver.apk",
