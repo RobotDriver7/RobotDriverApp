@@ -30,6 +30,7 @@ describe("camera setup progress", () => {
     expect(html).toMatch(/1\. Unplug the camera and plug it into this phone\./);
     expect(main).toMatch(/closeSetupAssistant/);
     expect(main).toMatch(/if \(!plugBusy\)/);
+    expect(main).toMatch(/openTool\("camera"\)/);
     expect(plugin).toMatch(/FLAG_KEEP_SCREEN_ON/);
     expect(plugin).toMatch(/setKeepScreenOn/);
   });

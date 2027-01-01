@@ -10648,7 +10648,8 @@ async function preferRealArm(): Promise<void> {
 
 $("plug-close").addEventListener("click", () => closeSetupAssistant());
 $("setup-chip").addEventListener("click", () => {
-  openSetupAssistant($("plug-status").textContent || "Camera setup");
+  if (plugBusy || plugSteps.length) openSetupAssistant($("plug-status").textContent || "Camera setup");
+  else openTool("camera");
   paintSetupProgress();
 });
 $("plug-install").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
