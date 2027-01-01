@@ -122,7 +122,7 @@ export function cameraReportZip(data: CameraReportData): Blob {
 }
 
 export async function openCameraDiagPort(baud: number, preferMock: boolean): Promise<CameraDiagPort> {
-  if (cameraInstallConnected()) await disconnectCameraInstall();
+  if (cameraInstallConnected()) await disconnectCameraInstall(false);
   if (preferMock) {
     const port = new MockCameraPort();
     return { port, label: "Mock camera HUECAM", mock: true, baud };

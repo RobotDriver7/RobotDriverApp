@@ -118,6 +118,7 @@ import {
 import {
   backupCameraMain,
   cameraBackupCount,
+  cameraOriginalBackupSkipped,
   cameraBackupListing,
   cameraBackupReady,
   captureCameraTestPicture,
@@ -10679,7 +10680,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       await backupCameraMain(plugStatus, mock);
       const backed = cameraBackupCount();
       plugSteps = plugSteps.map((step) => (
-        step.id === "backup" ? { ...step, label: backed ? `Backed up ${backed} file${backed === 1 ? "" : "s"}` : step.label } : step
+        step.id === "backup" ? { ...step, label: cameraOriginalBackupSkipped() ? "Original backup: already saved (skipped)" : backed ? `Backed up ${backed} file${backed === 1 ? "" : "s"}` : step.label } : step
       ));
       $("plug-backup-paths").textContent = cameraBackupListing();
       $("plug-backup-details").classList.toggle("hidden", !backed);

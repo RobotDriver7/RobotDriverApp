@@ -73,6 +73,7 @@ export function useCameraInstallPort(port: BytePort | null, info?: CameraPortInf
 let backedUp = false;
 let cameraRoot = "/flash";
 let backupFiles: string[] = [];
+let originalBackupSkipped = false;
 
 export function cameraBackupListing(): string {
   return backupFiles.join(", ");
@@ -80,6 +81,10 @@ export function cameraBackupListing(): string {
 
 export function cameraBackupCount(): number {
   return backupFiles.length;
+}
+
+export function cameraOriginalBackupSkipped(): boolean {
+  return originalBackupSkipped;
 }
 
 export function cameraSnapshotScript(): string {
@@ -392,6 +397,7 @@ async function readCameraOriginal(repl: RawRepl, root: string): Promise<Original
 
 async function backupDiscoveredFiles(repl: RawRepl, onStatus: (text: string) => void): Promise<string> {
   const existing = readOriginalStockBackup();
+  originalBackupSkipped = !!existing;
   if (existing) {
     backedUp = true;
     backupFiles = existing.files.map((file) => file.path);
@@ -756,10 +762,14 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
 
 export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
   const active = await requireSession(onStatus, preferMock);
-  const root = rememberedCameraRoot() || "/flash";
-  onStatus("Starting the camera script from the REPL.");
-  await execRaw(active.repl, `f=open(${JSON.stringify(cameraFilePath(root, "main.py"))})\ns=f.read()\nf.close()\nexec(s)`, preferMock ? 4000 : 20000);
-  // Ctrl-C here would stop the script that just started.
+  onStatus("Restarting the camera so the boot launcher can start the script.");
+  try {
+    await active.repl.write("\x02");
+    await sleep(preferMock ? 20 : 300);
+    await active.repl.write("\x04");
+  } catch {
+    // The port can drop as the camera restarts.
+  }
   await disconnectCameraInstall(false);
 }
 

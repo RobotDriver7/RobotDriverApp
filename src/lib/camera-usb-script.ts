@@ -6,7 +6,7 @@ import { stopCameraPhoneHeartbeat } from "./camera-phone-link";
 
 async function withUsbScript<T>(run: (write: (line: string) => Promise<void>, lines: string[]) => Promise<T>): Promise<T> {
   stopCameraPhoneHeartbeat();
-  if (cameraInstallConnected()) await disconnectCameraInstall();
+  if (cameraInstallConnected()) await disconnectCameraInstall(false);
   const opened = await openCameraDiagPort(CAMERA_REPL_BAUD, false);
   const lines: string[] = [];
   let pending = "";

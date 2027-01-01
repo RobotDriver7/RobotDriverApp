@@ -127,7 +127,6 @@ export async function runSimulatedCameraSetup(
       await installCameraBridge(note, true);
     }
     await startCameraSoftware(note, true);
-    sim.holdButton();
     const heard = cameraScriptHeard(await readFor(sim, 15));
     if (!heard) throw new Error("The simulated script did not start.");
     const pictureBytes = await snapScript(sim);

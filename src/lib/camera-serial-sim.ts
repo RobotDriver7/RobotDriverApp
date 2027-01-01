@@ -43,6 +43,7 @@ export class CameraSerialSim implements BytePort {
   private repl: MockCameraPort;
   private line = "";
   private closedOnce: boolean;
+  private raw = false;
 
   constructor(scenario: CameraSimScenario, scriptVersion = CAMERA_BRIDGE_VERSION) {
     this.mode = scenario;
@@ -105,6 +106,15 @@ export class CameraSerialSim implements BytePort {
     const text = new TextDecoder().decode(data);
     this.cameraWrites.push(text);
     if (this.mode === "no-camera" || this.mode === "zero-byte") return;
+    if (text.includes("\x01")) this.raw = true;
+    if (text.includes("\x02") || text.includes("\x03")) this.raw = false;
+    if (text === "\x04" && this.inRepl() && !this.raw) {
+      this.mode = "loading";
+      this.emit(OWNER_CAMERA_BYTES.loading);
+      this.finishLoadingToHome();
+      this.holdButton();
+      return;
+    }
     if (this.inRepl() || text.includes("\x01") || text.includes("\x03") || text.includes("\x05")) {
       if (!this.inRepl() && (text.includes("\x03") || text.includes("CAMREPL"))) {
         this.mode = "stock-repl";

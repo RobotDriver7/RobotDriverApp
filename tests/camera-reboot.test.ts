@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CameraSerialSim } from "../src/lib/camera-serial-sim";
+import { closeSimulatedSetup, runSimulatedCameraSetup } from "../src/lib/camera-setup-run";
+import { saveOriginalStockBackup } from "../src/lib/camera-backup";
+
+describe("camera install reboot", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value); },
+        removeItem: (key: string) => { store.delete(key); },
+      },
+    });
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { createElement: () => ({ href: "", download: "", click: () => undefined }) },
+    });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const path = String(input).replace(/^\//, "");
+      const text = readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8");
+      return new Response(text);
+    }) as typeof fetch;
+  });
+
+  afterEach(async () => { await closeSimulatedSetup(); });
+
+  it("installs, soft-resets, waits for the launcher reply, and takes the test picture", async () => {
+    const sim = new CameraSerialSim("stock-home");
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(sim.cameraWrites.some((line) => line.includes("\x04"))).toBe(true);
+    expect(sim.cameraWrites.some((line) => line.includes("\x03"))).toBe(true);
+    expect(result.pictureBytes).toBeGreaterThan(100);
+    expect(result.bootHealed).toBe(true);
+  }, 60000);
+
+  it("keeps the original backup unchanged on a later install", () => {
+    const store = new Map<string, string>();
+    const target = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+    const first = saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/boot.py", text: "stock boot" }],
+      mainText: null,
+      bootText: "stock boot",
+    }, target);
+    const second = saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/boot.py", text: "changed" }],
+      mainText: null,
+      bootText: "changed",
+    }, target);
+    expect(first.wrote).toBe(true);
+    expect(second.wrote).toBe(false);
+    expect(second.backup.bootText).toBe("stock boot");
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    expect(main).toMatch(/Original backup: already saved \(skipped\)/);
+  });
+});

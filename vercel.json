@@ -2,7 +2,7 @@
   "redirects": [
     {
       "source": "/download/RobotDriver.apk",
-      "destination": "https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-21/RobotDriver.apk",
+      "destination": "https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-22/RobotDriver.apk",
       "permanent": false
     }
   ],
