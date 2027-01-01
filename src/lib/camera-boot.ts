@@ -11,15 +11,19 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
   return pending
     || !text.startsWith("# " + CAMERA_BOOT_APPEND_MARK)
     || text.includes("start_new_thread")
-    || !text.includes("MaixPy runs boot.py, then main.py");
+    || text.includes("sys.exit")
+    || !text.includes("Firmware then runs main.py");
 }
 
 export function cameraBootWithAutoLaunch(stockBoot: string, append: string): string {
-  const stock = stockBoot.replace(/\s+$/, "");
   const body = append.replace(/^\s+/, "");
   if (!body.includes(CAMERA_BOOT_APPEND_MARK)) {
     throw new Error("The delayed camera launcher is missing its marker.");
   }
-  // Stock HUENIT boot can stay in its own loop, so the launcher starts first.
-  return `${body}\n\n${stock}\n`;
+  if (!stockBoot.trim()) {
+    throw new Error("The saved stock boot.py is missing.");
+  }
+  // Live boot.py is only the launcher. Stock stays in the backup and rd_stock_boot.py.
+  // Appending stock after the launcher lets the stock UI loop start, and main.py never runs.
+  return `${body.replace(/\s+$/, "")}\n`;
 }

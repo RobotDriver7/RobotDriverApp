@@ -11,11 +11,11 @@ describe("delayed camera auto launch", () => {
     const stock = "repl = UART.repl_uart()\nrepl.init(1500000)\n";
     const boot = cameraBootWithAutoLaunch(stock, append);
     expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);
-    expect(boot.indexOf(stock.trim())).toBeGreaterThan(boot.indexOf(CAMERA_BOOT_APPEND_MARK));
-    expect(append).toMatch(/MaixPy runs boot\.py, then main\.py/);
-    expect(append).toMatch(/sys\.exit/);
+    expect(boot).not.toContain(stock.trim());
+    expect(append).toMatch(/Firmware then runs main\.py/);
+    expect(append).not.toMatch(/sys\.exit\(\)/);
     expect(append).not.toMatch(/start_new_thread/);
-    expect(append).not.toMatch(/exec\(src\)/);
+    expect(append).toMatch(/exec\(src\)/);
     expect(append).toMatch(/launch-auto/);
     expect(append).toMatch(/rd_auto_pending/);
     expect(append).toMatch(/launch-auto-fallback/);

@@ -37,14 +37,14 @@ describe("camera connect flow", () => {
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
     expect(menu).toMatch(/show_error/);
     expect(menu).toMatch(/gc\.collect/);
-    expect(boot).toMatch(/delayed launcher/);
+    expect(boot).toMatch(/firmware runs main\.py/);
   });
 
   it("does not reset the camera during install or restore", () => {
     expect(install).not.toMatch(/softResetCamera\(active/);
     expect(install).toMatch(/original boot\.py/i);
-    expect(boot).toMatch(/delayed launcher/);
-    expect(boot).toMatch(/12 seconds/);
+    expect(boot).toMatch(/firmware runs main\.py/);
+    expect(boot).toMatch(/Stock HUENIT is saved apart/);
     const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
     expect(main).toMatch(/launch-manual/);
     expect(install).toMatch(/cameraBootWithAutoLaunch/);

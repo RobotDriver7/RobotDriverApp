@@ -10598,6 +10598,7 @@ async function continueCameraSetupWatch(): Promise<"picture" | "update" | "insta
     });
     if (action !== "wait") return action;
   }
+  cameraWatchStatus("Camera setup stopped. The script did not start.");
   return "wait";
   } finally {
     cameraWatchDepth = Math.max(0, cameraWatchDepth - 1);
@@ -10623,6 +10624,9 @@ async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promis
     }
   }
   logBle("setup: script was not up 30 s after reset; launcher did not start it");
+  if (await peekStockHome()) {
+    throw new Error("HUENIT home is still on screen. Ctrl-C does not stop the stock UI loop. Setup stopped.");
+  }
   onStatus("Script did not start after reset. Launching it from the REPL.");
   await relaunchCameraScript(onStatus, false);
 }
@@ -10844,12 +10848,14 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         void rememberDiagRun("ready", "");
         return;
       }
-      if (action === "install" || action === "update") {
+      if ((action === "install" || action === "update") && !/stock UI loop|script did not start|did not answer/i.test(message)) {
         plugStatus("Camera is ready to install. Continuing.");
         plugBusy = false;
         await runCameraSetup(false);
         return;
       }
+      plugStatus("Camera setup stopped. The script did not start, and the camera did not answer.");
+      showCameraButtonHelp(true);
     } else if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
     }

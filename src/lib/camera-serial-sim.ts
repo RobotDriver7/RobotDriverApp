@@ -47,6 +47,7 @@ export class CameraSerialSim implements BytePort {
   stale = false;
   pendingLaunch = false;
   launcherBroken = false;
+  stockLocked = false;
 
   constructor(scenario: CameraSimScenario, scriptVersion = CAMERA_BRIDGE_VERSION) {
     this.mode = scenario;
@@ -118,8 +119,16 @@ export class CameraSerialSim implements BytePort {
     if (text.includes("\x02") || text.includes("\x03")) this.raw = false;
     if ((text === "\x04" && this.inRepl() && !this.raw) || text.includes("machine.reset")) {
       this.stale = true;
-      this.pendingLaunch = !this.pendingFlag && !this.launcherBroken;
+      const boot = this.files.get("/flash/boot.py") || "";
+      const bootStartsMain = boot.includes("Firmware then runs main.py") && !boot.includes("sys.exit()") && !boot.includes("viewPage");
+      this.pendingLaunch = !this.pendingFlag && !this.launcherBroken && bootStartsMain;
+      this.stockLocked = !this.pendingLaunch;
       this.mode = "stock-home";
+      return;
+    }
+    if (this.mode === "stock-home" && this.stockLocked && (text.includes("\x03") || text.includes("\x01"))) {
+      // After a reset that left stock running, the UI loop ignores Ctrl-C.
+      this.emit(OWNER_CAMERA_BYTES.stockHome);
       return;
     }
     if (this.inRepl() || text.includes("\x01") || text.includes("\x03") || text.includes("\x05")) {

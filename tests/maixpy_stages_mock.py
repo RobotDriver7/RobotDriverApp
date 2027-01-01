@@ -15,9 +15,9 @@ for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job
 boot = open(os.path.join(CAM, "rd_boot_append.py")).read()
 bridge = open(os.path.join(CAM, "bridge.py")).read()
 menu = open(os.path.join(CAM, "menu.py")).read()
-assert "sys.exit" in boot and "exec(src)" not in boot
+assert "sys.exit()" not in boot and "exec(src)" in boot
 assert "start_new_thread" not in boot
-assert "MaixPy runs boot.py, then main.py" in boot
+assert "Firmware then runs main.py" in boot
 assert "to_bytes" not in bridge and "to_bytes" not in menu
 assert "dual_buff=True" not in bridge
 assert "stage" in menu
