@@ -235,10 +235,15 @@ a.filebtn { text-decoration: none; color: var(--ink); min-height: 48px; padding:
 .preview-toggle { margin-bottom: 8px; }
 .preview-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .card, .jog-pad, #reach-caption, #tab-arm label { scroll-margin-bottom: 120px; }
-#tab-tools, #tab-place, #tab-diagnostics, #tab-connect, #tab-arm { padding-bottom: 36px; }
+#tab-tools, #tab-place, #tab-diagnostics, #tab-connect, #tab-arm, #tab-help, #tab-run { padding-bottom: 120px; }
 .card, .note, .status, button { overflow-wrap: anywhere; }
 button { white-space: normal; }
 #tab-arm label { padding-right: 108px; }
+body:has(#tab-arm:not(.hidden)) .estop {
+  right: auto;
+  left: 16px;
+}
+#tab-arm .z-rocker { scroll-margin-bottom: 140px; }
 .estop {
   background: var(--stop);
   color: white;

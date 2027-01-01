@@ -62,6 +62,7 @@ describe("jog controls and landscape lock", () => {
     expect(css).toMatch(/--jog-z:/);
     expect(css).toMatch(/--jog-laser:/);
     expect(css).toMatch(/html\[data-landscape="on"\] \.jog-deck/);
+    expect(css).toMatch(/body:has\(#tab-arm:not\(\.hidden\)\) \.estop/);
     expect(main).toMatch(/refuseUncertainJog/);
     expect(main).toMatch(/jogTapInFlight/);
     expect(main).toMatch(/jogHoldSpeedMmS/);
