@@ -64,6 +64,8 @@ interface RobotDriverLinkPlugin {
   addListener(event: "bleDisconnected", listener: (event: { id: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: "usbAttached", listener: (event: NativeUsbRow) => void): Promise<PluginListenerHandle>;
   usbPermit(options: { id: string }): Promise<NativeUsbRow>;
+  saveSharedText(options: { name: string; text: string }): Promise<void>;
+  readSharedText(options: { name: string }): Promise<{ text: string }>;
 }
 
 const Link = registerPlugin<RobotDriverLinkPlugin>("RobotDriverLink");
@@ -87,6 +89,21 @@ export async function listNativeUsb(): Promise<NativeUsbRow[]> {
 export async function requestNativeUsbAccess(): Promise<void> {
   if (!nativeLinkActive()) return;
   await Link.usbRequest({ acceptAll: true });
+}
+
+export async function saveSharedBackup(name: string, text: string): Promise<void> {
+  if (!nativeLinkActive()) return;
+  await Link.saveSharedText({ name, text });
+}
+
+export async function readSharedBackup(name: string): Promise<string> {
+  if (!nativeLinkActive()) return "";
+  try {
+    const result = await Link.readSharedText({ name });
+    return result?.text || "";
+  } catch {
+    return "";
+  }
 }
 
 export async function markNativeUiReady(): Promise<void> {

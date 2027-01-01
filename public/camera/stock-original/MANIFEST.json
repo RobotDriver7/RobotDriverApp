@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "readOnly": true,
+  "ownerTrueOriginal": {
+    "source": "Owner real camera log, 2026-12-31T20:57:25Z, before any bridge write",
+    "root": "/flash",
+    "hadMain": false,
+    "listing": [
+      "freq.conf",
+      "RobotData.json",
+      "HuenitDatainfo.json",
+      "RobotDatainfo.json",
+      "boot.py",
+      "model_info.json",
+      "camOption.json"
+    ],
+    "bootPyChars": 1194,
+    "bootPyBytesCaptured": false,
+    "note": "The owner's camera had boot.py and no main.py. Exact boot.py bytes were not kept after the phone reinstall. Restore removes bridge main.py, bridge.py, and menu.py and leaves the camera boot.py in place."
+  },
+  "communityDump": {
+    "source": "https://github.com/jpwilhelms/huenit-robot-arm/tree/master/camera_flash_dump",
+    "zipCopy": "huenit-camera-bridge.zip stock-backup/main.py given to the owner on 2026-12-29",
+    "note": "This dump includes main.py. The owner's camera did not. It is a fallback reference only, not the owner's original."
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 1096,
+      "sha256": "b945eb9ab57d84b9642757469ff0da49304ae52f1ce99c9d32ca7149387fc757"
+    },
+    {
+      "path": "community-demo/boot.py",
+      "bytes": 100,
+      "sha256": "0ac749ded3206fb30cbc31b0ac2195a9ef797c19906232d43d0476f50a4a37f9"
+    },
+    {
+      "path": "community-dump/freq.conf",
+      "bytes": 16,
+      "sha256": "f86743bfce50e0fb5e49258ca045423610a84a2dcd05d208ba27af8fd4a4fe56"
+    },
+    {
+      "path": "community-dump/main.py",
+      "bytes": 2404,
+      "sha256": "63eaedcc2c25ae49374a908164bf60c8fbeca1a61121bce438967d249f9a234f"
+    },
+    {
+      "path": "community-dump/robot.py",
+      "bytes": 10962,
+      "sha256": "ffe30ecf228c9f1fcd601a68f32626a61e97a0fb6df92781f4aca7a95160fdee"
+    },
+    {
+      "path": "owner-real/LISTING.txt",
+      "bytes": 316,
+      "sha256": "2805848f7b9e5561d599b0453525ae2819eb0e52d835b67eca7ce827bda2e39b"
+    }
+  ]
+}

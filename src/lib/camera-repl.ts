@@ -258,6 +258,9 @@ export async function pulseCameraReset(port: BytePort, fast = false): Promise<vo
   await port.setSignals({ dataTerminalReady: false, requestToSend: false });
 }
 
+export const CAMERA_HANG_MESSAGE =
+  "The camera did not answer. If it is stuck on the 10% HUENIT loading screen, short-press Standby once and wait for the home screen. Setup will not reset the camera again.";
+
 export interface RawEnterOptions {
   bauds?: readonly number[];
   setBaud?: (baud: number) => Promise<void>;
@@ -265,12 +268,20 @@ export interface RawEnterOptions {
   log?: (line: string) => void;
   /** Short delays for the mock camera and unit tests. */
   fast?: boolean;
+  /** Setup uses one interrupt only. Extra attempts and RTS reset can leave the camera on the 10% screen. */
+  attempts?: number;
+  allowReset?: boolean;
+}
+
+export function cameraLooksHung(capture: string): boolean {
+  return /10\s*%/.test(capture) || /loading/i.test(capture);
 }
 
 /** Interrupt a running K210/MaixPy main.py and enter raw REPL. Backup must not continue without this. */
 export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Promise<"paste" | "raw"> {
-  const bauds = options.bauds ?? CAMERA_REPL_BAUDS;
+  const bauds = options.bauds ?? (options.fast ? CAMERA_REPL_BAUDS : [CAMERA_REPL_BAUD]);
   const fast = options.fast === true;
+  const attempts = options.attempts ?? (fast ? 2 : 1);
   const tried: number[] = [];
   const log = options.log ?? (() => undefined);
   const bannerWait = fast ? 400 : 3000;
@@ -285,7 +296,7 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
         continue;
       }
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       log(`camera REPL interrupt baud ${baud} attempt ${attempt + 1}`);
       if (await tryRawBanner(repl, fast, bannerWait + attempt * (fast ? 40 : 400))) {
         log(`camera raw REPL ready at ${baud}`);
@@ -293,7 +304,7 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
       }
       await sleep((fast ? 30 : 300) * (attempt + 1));
     }
-    if (options.reset) {
+    if (options.allowReset && options.reset) {
       log(`camera REPL RTS reset at ${baud}, then DTR and RTS off`);
       try {
         await options.reset();
@@ -301,20 +312,19 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
         log(`camera reset failed: ${error instanceof Error ? error.message : "reset failed"}`);
       }
       await waitForPromptOrOutput(repl, fast ? 40 : 12000);
-      log(`camera waiting for the home screen after reset. ${"If the loading screen stays at 10%, short-press Standby."}`);
-      for (let attempt = 0; attempt < 3; attempt++) {
-        log(`camera REPL interrupt after reset baud ${baud} attempt ${attempt + 1}`);
-        if (await tryRawBanner(repl, fast, bannerWait)) {
-          log(`camera raw REPL ready at ${baud} after reset`);
-          return "raw";
-        }
-        await sleep((fast ? 30 : 400) * (attempt + 1));
+      log(`camera waiting for the home screen after reset. ${CAMERA_HANG_MESSAGE}`);
+      if (await tryRawBanner(repl, fast, bannerWait)) {
+        log(`camera raw REPL ready at ${baud} after reset`);
+        return "raw";
       }
     }
   }
   const dump = formatReplCapture(repl.rawBytes(), tried);
   log(`camera raw REPL failed\n${dump}`);
-  throw new ReplEnterError(`Camera did not answer "raw REPL".\n${dump}`, dump);
+  const hang = cameraLooksHung(dump) || !dump.trim()
+    ? CAMERA_HANG_MESSAGE
+    : CAMERA_HANG_MESSAGE;
+  throw new ReplEnterError(`${hang}\nCamera did not answer "raw REPL".\n${dump}`, dump);
 }
 
 async function recoverRaw(repl: RawRepl): Promise<void> {

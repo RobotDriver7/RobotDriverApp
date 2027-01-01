@@ -1,0 +1,5 @@
+Owner camera /flash listing, read 2026-12-31T20:57:25Z before the first bridge write:
+freq.conf,RobotData.json,HuenitDatainfo.json,RobotDatainfo.json,boot.py,model_info.json,camOption.json
+
+No main.py was present.
+Later reads still reported boot.py as 1194 chars. The log recorded sizes only, not the boot.py bytes.

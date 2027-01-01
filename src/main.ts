@@ -82,6 +82,8 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
+import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
+import { retryCameraInstall } from "./lib/camera-retry";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
 import { detectFace, trackColor } from "./lib/builtin-vision";
@@ -728,6 +730,7 @@ async function refreshRealCameraUsb(): Promise<boolean> {
     realCameraUsb = false;
   }
   paintCameraSource();
+  updatePill();
   return realCameraUsb;
 }
 
@@ -796,9 +799,20 @@ function haptic(): void {
   }
 }
 
+function currentCameraChoice() {
+  return chooseCameraSource({
+    realUsbCamera: realCameraUsb,
+    armLinkOpen: session.isOpen,
+    armIsMock: lastLink === "mock",
+    bridgeHeard: !!lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS,
+  });
+}
+
 function updatePill(): void {
   updateAppState();
-  const linkName = lastLink === "usb" ? t("status.usb") : lastLink === "ble" ? t("status.ble") : lastLink === "mock" ? t("status.mock") : t("status.offline");
+  const cameraLabel = cameraStatusLabel(currentCameraChoice());
+  const cameraNode = document.getElementById("pill-camera");
+  if (cameraNode) cameraNode.textContent = cameraLabel;
   if (linkPhase === "reconnecting") {
     $("pill-link").textContent = t("status.reconnecting");
     $("pill-arm").textContent = "—";
@@ -807,14 +821,14 @@ function updatePill(): void {
     return;
   }
   if (!session.isOpen || linkPhase === "disconnected") {
-    $("pill-link").textContent = linkPhase === "disconnected" ? t("status.disconnected") : t("status.offline");
+    $("pill-link").textContent = armStatusLabel(lastLink, false);
     $("pill-arm").textContent = t("status.idle");
     $("pill-laser").textContent = linkPhase === "disconnected" && lastLink === "ble" ? t("status.laserUnknown") : t("status.laserOff");
     $("pill-laser").classList.remove("hot");
     return;
   }
   const pose = `X${currentPose.x.toFixed(0)} Y${currentPose.y.toFixed(0)}${poseIsEstimated() ? " est." : ""}`;
-  $("pill-link").textContent = `${linkName} ${t("status.connected")}, ${pose}`;
+  $("pill-link").textContent = `${armStatusLabel(lastLink, true)}, ${pose}`;
   refreshHomeMode();
   $("pill-arm").textContent = pose;
   const laserText = $("laser-state").textContent || "Laser off";
@@ -10150,15 +10164,21 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       showPlugButton("plug-install", false);
       if (!accepted) throw new Error("Install update was cancelled. The camera was not written.");
       try {
-        setPlugStep("install", "active");
-        const result = await installCameraBridge(plugStatus, mock);
-        setPlugStep("install", "done");
-        setPlugStep("verify", "active");
-        if (cameraNeedsUpdate(result.version)) throw new Error("The camera did not report the new version.");
-        setPlugStep("verify", "done");
+        const result = await retryCameraInstall(async (attempt) => {
+          setPlugStep("install", "active");
+          plugStatus(`Installing camera update, attempt ${attempt} of 3.`);
+          if (attempt > 1) await connectCameraInstall(plugStatus, mock, !mock);
+          const installedNow = await installCameraBridge(plugStatus, mock);
+          setPlugStep("install", "done");
+          setPlugStep("verify", "active");
+          if (cameraNeedsUpdate(installedNow.version)) throw new Error("The camera did not report the new version.");
+          setPlugStep("verify", "done");
+          return installedNow;
+        }, 3);
+        if (!result.version) throw new Error("The camera did not report the new version.");
       } catch (error) {
         setPlugStep("verify", "fail");
-        plugStatus("Install check failed. Restoring the camera backup.");
+        plugStatus("Install failed after 3 attempts. Restoring the camera backup.");
         await connectCameraInstall(plugStatus, mock, !mock);
         await restoreCameraBridge(plugStatus, mock);
         throw error;
@@ -10173,8 +10193,12 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     const active = plugSteps.find((step) => step.state === "active");
     if (active) setPlugStep(active.id, "fail");
     plugStatus(message);
-    if (plugSteps.some((step) => step.id === "frame" && step.state === "fail") || /test picture/i.test(message)) {
+    if (
+      plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
+      || /test picture|10%|Standby|did not answer/i.test(message)
+    ) {
       showCameraButtonHelp(true);
+      plugStatus(`${message} ${CAMERA_RESET_STANDBY}`);
     } else if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
     }

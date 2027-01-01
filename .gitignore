@@ -8,6 +8,7 @@ __pycache__/
 .env.*
 *.keystore
 *.jks
+android/signing/
 
 # Android build output
 android/.gradle/

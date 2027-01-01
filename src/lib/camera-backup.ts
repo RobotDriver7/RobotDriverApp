@@ -7,6 +7,8 @@ export const CAMERA_DATED_BACKUP_PREFIX = "huenit-camera-dated-backup-";
 export const CAMERA_ORIGINAL_MAIN_NAME = "rd_original_main.py";
 export const CAMERA_ORIGINAL_BOOT_NAME = "rd_original_boot.py";
 export const CAMERA_ORIGINAL_MARK_NAME = "rd_original.ok";
+export const CAMERA_ORIGINAL_JSON_NAME = "rd_original.json";
+export const CAMERA_ORIGINAL_EXPORT_NAME = "RobotDriver-camera-original-stock.json";
 export const CAMERA_NO_MAIN = "";
 
 export interface CameraBackupFile {
@@ -114,7 +116,7 @@ export function saveOriginalStockBackup(
   if (mainText && looksLikeBridgeMain(mainText)) {
     throw new Error("The current main.py is a bridge launcher, so it cannot be saved as the original stock backup.");
   }
-  if (input.files.some((file) => looksLikeBridgeFile(file.path, file.text) && file.path.endsWith("main.py"))) {
+  if (mainText && input.files.some((file) => looksLikeBridgeFile(file.path, file.text) && file.path.endsWith("main.py"))) {
     throw new Error("A bridge main.py cannot be saved as the original stock backup.");
   }
   const stockFiles = input.files.filter((file) => !looksLikeBridgeFile(file.path, file.text));
@@ -144,6 +146,64 @@ export function saveDatedCameraBackup(
   return key;
 }
 
+export function importOriginalStockBackup(raw: string, target: BackupStore = store()): OriginalStockBackup | null {
+  try {
+    const parsed = JSON.parse(raw) as OriginalStockBackup;
+    if (!parsed || typeof parsed.hash !== "string") return null;
+    if (originalBackupHash(parsed) !== parsed.hash) return null;
+    if (parsed.hadMain && looksLikeBridgeMain(parsed.mainText)) return null;
+    const existing = readOriginalStockBackup(target);
+    if (existing) return existing;
+    target.setItem(CAMERA_ORIGINAL_KEY, JSON.stringify(parsed));
+    target.setItem(CAMERA_ORIGINAL_META_KEY, JSON.stringify({ hash: parsed.hash, savedAt: parsed.savedAt, hadMain: parsed.hadMain }));
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Known stock HUENIT /flash: boot.py present, and no stock main.py. Bridge files are excluded. */
+export function knownStockBackupInput(input: {
+  root: string;
+  bootText: string;
+  mainText: string;
+  files: CameraBackupFile[];
+}): { root: string; files: CameraBackupFile[]; mainText: null; bootText: string } | null {
+  if (!looksLikeStockBoot(input.bootText)) return null;
+  if (input.mainText.trim() && !looksLikeBridgeMain(input.mainText)) return null;
+  return {
+    root: input.root,
+    files: input.files.filter((file) => !looksLikeBridgeFile(file.path, file.text)),
+    mainText: null,
+    bootText: input.bootText,
+  };
+}
+
+export function originalFromCameraCopies(input: {
+  root: string;
+  mark: string;
+  bootText: string;
+  mainText: string;
+}): OriginalStockBackup | null {
+  if (!input.mark.trim() || !looksLikeStockBoot(input.bootText)) return null;
+  if (input.mainText.trim() && looksLikeBridgeMain(input.mainText)) return null;
+  const backup: OriginalStockBackup = {
+    root: input.root,
+    savedAt: new Date().toISOString(),
+    hadMain: !!input.mainText.trim(),
+    mainText: input.mainText.trim() ? input.mainText : CAMERA_NO_MAIN,
+    bootText: input.bootText,
+    files: [
+      { path: `${input.root === "/" ? "" : input.root}/boot.py`, text: input.bootText },
+      ...(input.mainText.trim() ? [{ path: `${input.root === "/" ? "" : input.root}/main.py`, text: input.mainText }] : []),
+    ],
+    hash: "",
+  };
+  backup.hash = originalBackupHash(backup);
+  if (input.mark.trim() !== backup.hash && input.mark.trim().length < 4) return null;
+  return backup;
+}
+
 export function restorePlan(backup: OriginalStockBackup): {
   writeMain: string | null;
   removeMain: boolean;
@@ -156,11 +216,12 @@ export function restorePlan(backup: OriginalStockBackup): {
   };
 }
 
-export function cameraOriginalPaths(root: string): { main: string; boot: string; mark: string } {
+export function cameraOriginalPaths(root: string): { main: string; boot: string; mark: string; json: string } {
   const prefix = root === "/" ? "" : root;
   return {
     main: `${prefix}/${CAMERA_ORIGINAL_MAIN_NAME}`,
     boot: `${prefix}/${CAMERA_ORIGINAL_BOOT_NAME}`,
     mark: `${prefix}/${CAMERA_ORIGINAL_MARK_NAME}`,
+    json: `${prefix}/${CAMERA_ORIGINAL_JSON_NAME}`,
   };
 }

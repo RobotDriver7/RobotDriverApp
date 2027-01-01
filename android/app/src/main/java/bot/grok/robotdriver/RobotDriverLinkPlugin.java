@@ -26,10 +26,23 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.util.Base64;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -529,6 +542,97 @@ public class RobotDriverLinkPlugin extends Plugin {
             return;
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void saveSharedText(PluginCall call) {
+        String name = call.getString("name", "");
+        String text = call.getString("text", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+            call.reject("Backup file name is not allowed.");
+            return;
+        }
+        try {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContext().getContentResolver();
+                Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                resolver.delete(collection, MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{name});
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = resolver.insert(collection, values);
+                if (uri == null) throw new Exception("Downloads folder is not available.");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new Exception("Downloads file could not be opened.");
+                    out.write(bytes);
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            } else {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("Downloads folder is not available.");
+                try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
+                    out.write(bytes);
+                }
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(error.getMessage() == null ? "Could not save the backup to Downloads." : error.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void readSharedText(PluginCall call) {
+        String name = call.getString("name", "");
+        JSObject result = new JSObject();
+        result.put("text", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+            call.resolve(result);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContext().getContentResolver();
+                Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                try (android.database.Cursor cursor = resolver.query(
+                    collection,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + "=?",
+                    new String[]{name},
+                    MediaStore.Downloads.DATE_ADDED + " DESC"
+                )) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        long id = cursor.getLong(0);
+                        Uri uri = Uri.withAppendedPath(collection, String.valueOf(id));
+                        try (InputStream in = resolver.openInputStream(uri)) {
+                            result.put("text", readUtf8(in));
+                        }
+                    }
+                }
+            } else {
+                File file = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name);
+                if (file.isFile()) {
+                    try (FileInputStream in = new FileInputStream(file)) {
+                        result.put("text", readUtf8(in));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            result.put("text", "");
+        }
+        call.resolve(result);
+    }
+
+    private static String readUtf8(InputStream in) throws Exception {
+        if (in == null) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
+        return out.toString(StandardCharsets.UTF_8.name());
     }
 
     @PluginMethod

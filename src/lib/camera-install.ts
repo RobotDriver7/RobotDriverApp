@@ -4,7 +4,6 @@ import { logBle } from "./bluetooth";
 import {
   CAMERA_LIST_TIMEOUT_MS,
   CAMERA_REPL_BAUD,
-  CAMERA_REPL_BAUDS,
   CAMERA_RESET_WAIT_MS,
   RawRepl,
   cameraBackupPaths,
@@ -15,7 +14,6 @@ import {
   enterRaw,
   execRaw,
   parseCameraListings,
-  pulseCameraReset,
   readCameraFile,
   relocateCameraSource,
   rememberCameraBackup,
@@ -34,13 +32,20 @@ import { serialSupported, WebSerialPort } from "./web-serial";
 import { zipStore } from "./zip-store";
 import { base64ToBytes } from "./camera-repl";
 import {
+  CAMERA_ORIGINAL_EXPORT_NAME,
   cameraOriginalPaths,
+  importOriginalStockBackup,
+  knownStockBackupInput,
   looksLikeBridgeMain,
+  originalFromCameraCopies,
   readOriginalStockBackup,
   restorePlan,
   saveDatedCameraBackup,
   saveOriginalStockBackup,
+  type OriginalStockBackup,
 } from "./camera-backup";
+import { readSharedBackup, saveSharedBackup } from "./native-link";
+import { bundledOwnerOriginal } from "./stock-original";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./camera-buttons";
 
 export interface CameraPortInfo {
@@ -169,13 +174,11 @@ async function enterCameraRepl(active: CameraSession, onStatus: (text: string) =
   onStatus(`Connected to ${active.info.label}. Interrupting the camera app…`);
   logBle(`camera USB open ${active.info.label}`);
   await enterRaw(active.repl, {
-    bauds: CAMERA_REPL_BAUDS,
+    bauds: [CAMERA_REPL_BAUD],
     fast: active.info.mock,
+    attempts: active.info.mock ? 2 : 1,
+    allowReset: false,
     setBaud: (baud) => prepareCameraUart(active.port, baud),
-    reset: async () => {
-      logBle("camera RTS reset pulse, then DTR and RTS off");
-      await pulseCameraReset(active.port, active.info.mock);
-    },
     log: logBle,
   });
   active.replReady = true;
@@ -313,9 +316,103 @@ async function readBridgeVersion(repl: RawRepl, root: string): Promise<number> {
   return Number.isFinite(version) ? version : 0;
 }
 
+function backupSummary(backup: OriginalStockBackup): string {
+  return backup.hadMain
+    ? backup.mainText
+    : backup.files.map((file) => `# ${file.path}\n${file.text}`).join("\n");
+}
+
+async function persistOriginalBackup(repl: RawRepl, backup: OriginalStockBackup, onStatus: (text: string) => void): Promise<void> {
+  const paths = cameraOriginalPaths(backup.root);
+  const json = JSON.stringify(backup);
+  try {
+    let existing = "";
+    try {
+      existing = await readCameraFile(repl, paths.json);
+    } catch {
+      existing = "";
+    }
+    if (!existing.trim()) {
+      if (backup.bootText.trim()) await writeCameraFile(repl, paths.boot, backup.bootText);
+      if (backup.hadMain) await writeCameraFile(repl, paths.main, backup.mainText);
+      await writeCameraFile(repl, paths.mark, backup.hash);
+      await writeCameraFile(repl, paths.json, json);
+    }
+  } catch (error) {
+    logBle(`camera original copy failed: ${error instanceof Error ? error.message : "write"}`);
+  }
+  try {
+    await saveSharedBackup(CAMERA_ORIGINAL_EXPORT_NAME, JSON.stringify(backup, null, 2));
+  } catch (error) {
+    logBle(`Downloads backup copy failed: ${error instanceof Error ? error.message : "save"}`);
+  }
+  downloadText(CAMERA_ORIGINAL_EXPORT_NAME, JSON.stringify(backup, null, 2));
+  onStatus("Original stock backup is kept on this phone, in Downloads, and on the camera.");
+}
+
+async function readCameraOriginal(repl: RawRepl, root: string): Promise<OriginalStockBackup | null> {
+  const paths = cameraOriginalPaths(root);
+  try {
+    const json = await readCameraFile(repl, paths.json);
+    const imported = importOriginalStockBackup(json);
+    if (imported) return imported;
+  } catch {
+    // The camera may not have the JSON copy yet.
+  }
+  try {
+    const mark = await readCameraFile(repl, paths.mark);
+    const bootText = await readCameraFile(repl, paths.boot);
+    let mainText = "";
+    try {
+      mainText = await readCameraFile(repl, paths.main);
+    } catch {
+      mainText = "";
+    }
+    return originalFromCameraCopies({ root, mark, bootText, mainText });
+  } catch {
+    return null;
+  }
+}
+
 async function backupDiscoveredFiles(repl: RawRepl, onStatus: (text: string) => void): Promise<string> {
+  const existing = readOriginalStockBackup();
+  if (existing) {
+    backedUp = true;
+    backupFiles = existing.files.map((file) => file.path);
+    rememberCameraBackup(backupSummary(existing));
+    rememberCameraRoot(existing.root);
+    onStatus("Original stock backup already saved. Backup step skipped.");
+    await persistOriginalBackup(repl, existing, onStatus);
+    return backupSummary(existing);
+  }
+
+  const exported = await readSharedBackup(CAMERA_ORIGINAL_EXPORT_NAME);
+  if (exported && importOriginalStockBackup(exported)) {
+    const restored = readOriginalStockBackup();
+    if (restored) {
+      backedUp = true;
+      rememberCameraBackup(backupSummary(restored));
+      onStatus("Original stock backup restored from Downloads. Backup step skipped.");
+      await persistOriginalBackup(repl, restored, onStatus);
+      return backupSummary(restored);
+    }
+  }
+
   onStatus("Looking at the camera files…");
   const found = await discoverCamera(repl);
+  const onCamera = await readCameraOriginal(repl, found.root);
+  if (onCamera) {
+    importOriginalStockBackup(JSON.stringify(onCamera));
+    const restored = readOriginalStockBackup() || onCamera;
+    backedUp = true;
+    backupFiles = restored.files.map((file) => file.path);
+    rememberCameraBackup(backupSummary(restored));
+    rememberCameraRoot(found.root);
+    onStatus("Original stock backup found on the camera. Backup step skipped.");
+    await persistOriginalBackup(repl, restored, onStatus);
+    return backupSummary(restored);
+  }
+
   const files = await readExistingFiles(repl, found.paths);
   if (!files.length) {
     backedUp = false;
@@ -332,21 +429,34 @@ async function backupDiscoveredFiles(repl: RawRepl, onStatus: (text: string) => 
   }
   const boot = files.find((file) => file.path === cameraFilePath(found.root, "boot.py"))?.text ?? "";
   backupFiles = files.map((file) => file.path);
-  const stockMain = current.trim() && !looksLikeBridgeMain(current) ? current : null;
-  const original = saveOriginalStockBackup({
-    root: found.root,
-    files,
-    mainText: stockMain,
-    bootText: boot,
-  });
   saveDatedCameraBackup(files);
-  const saved = original.backup.hadMain
-    ? original.backup.mainText
-    : original.backup.files.map((file) => `# ${file.path}\n${file.text}`).join("\n");
-  if (original.wrote) downloadText("camera-original-stock.json", JSON.stringify(original.backup, null, 2));
+
+  let original;
+  if (current.trim() && looksLikeBridgeMain(current)) {
+    const known = knownStockBackupInput({ root: found.root, bootText: boot, mainText: current, files });
+    if (known) {
+      original = saveOriginalStockBackup(known);
+      onStatus("No earlier original backup was found. Recorded the known stock state: boot.py present, no stock main.py. The bridge file was not saved as the original.");
+    } else {
+      const bundled = bundledOwnerOriginal(found.root);
+      importOriginalStockBackup(JSON.stringify(bundled));
+      original = { backup: readOriginalStockBackup() || bundled, wrote: true, reason: "Used the recorded owner stock state: boot.py present, no stock main.py." };
+      onStatus("No phone backup was found. Using the recorded owner original: /flash had boot.py and no main.py. The bridge file was not saved as the original.");
+    }
+  } else {
+    const stockMain = current.trim() && !looksLikeBridgeMain(current) ? current : null;
+    original = saveOriginalStockBackup({
+      root: found.root,
+      files,
+      mainText: stockMain,
+      bootText: boot,
+    });
+  }
+  const saved = backupSummary(original.backup);
   rememberCameraBackup(saved);
   rememberCameraRoot(found.root);
   backedUp = true;
+  await persistOriginalBackup(repl, original.backup, onStatus);
   onStatus(`${original.reason} Backed up ${backupFiles.length} file${backupFiles.length === 1 ? "" : "s"}.`);
   return saved;
 }
@@ -433,9 +543,11 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
   onStatus("Looking for the saved camera backup…");
   const found = await discoverCamera(active.repl);
   const root = rememberedCameraRoot() || found.root;
-  const original = readOriginalStockBackup();
+  let original = readOriginalStockBackup();
   if (!original) {
-    throw new Error("Restore stopped. The original stock backup is missing, so the camera was not written.");
+    original = bundledOwnerOriginal(root);
+    importOriginalStockBackup(JSON.stringify(original));
+    onStatus("Phone backup is missing. Restore will use the recorded owner original: remove the bridge files and do not write the community main.py.");
   }
   const plan = restorePlan(original);
   onStatus("Restoring the original stock camera files…");

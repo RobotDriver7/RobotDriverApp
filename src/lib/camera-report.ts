@@ -225,9 +225,7 @@ export async function probeCameraRepl(preferMock: boolean): Promise<{ text: stri
           // Modem lines may be unavailable.
         }
       },
-      reset: async () => {
-        await pulseCameraReset(opened.port, opened.mock);
-      },
+      allowReset: false,
       log: (line) => {
         logBle(line);
         lines.push(line);
