@@ -8,7 +8,10 @@ export interface TeachCameraChoice {
   huenitOnly: boolean;
 }
 
-export function chooseTeachCamera(input: { huenitUsb: boolean; huenitBridge: boolean }): TeachCameraChoice {
+export function chooseTeachCamera(input: { huenitUsb: boolean; huenitBridge: boolean; mock?: boolean }): TeachCameraChoice {
+  if (input.mock) {
+    return { kind: "huenit", label: "Mock camera", huenitOnly: true };
+  }
   if (input.huenitUsb || input.huenitBridge) {
     return { kind: "huenit", label: "HUENIT camera", huenitOnly: true };
   }

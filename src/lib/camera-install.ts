@@ -641,7 +641,12 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
 export async function checkCameraBridgeVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
   const found = await discoverCamera(active.repl);
-  const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
+  let bridge = "";
+  try {
+    bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
+  } catch {
+    throw new Error("No camera bridge is installed on this camera.");
+  }
   const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
   if (!version) throw new Error("No camera bridge is installed on this camera.");
   const reported = await readBridgeVersion(active.repl, found.root);

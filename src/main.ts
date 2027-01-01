@@ -3888,6 +3888,7 @@ function showRoot(root: typeof navRoot): void {
   if (root === "diagnostics") {
     showTab("diagnostics");
     refreshBleDiagnostics();
+    void showCameraHeapLog();
     return;
   }
   showTab("help");
@@ -5309,6 +5310,9 @@ $("cam-boot-capture")?.addEventListener("click", () => {
     $("cam-report-status").textContent = error instanceof Error ? error.message : "Boot capture failed.";
   });
 });
+$("camera-heap-read")?.addEventListener("click", () => {
+  void showCameraHeapLog();
+});
 $("cam-repl-probe")?.addEventListener("click", () => {
   void (async () => {
     $("cam-report-status").textContent = "Reading the camera REPL…";
@@ -5606,6 +5610,23 @@ function paintSetupProgress(): void {
   const showChip = cameraWorkBusy || plugBusy || !$("plug-sheet").classList.contains("hidden") && plugSteps.length > 0;
   $("setup-chip").classList.toggle("hidden", !showChip && !cameraWorkBusy && !plugBusy);
   if (cameraWorkBusy || plugBusy) $("setup-chip").classList.remove("hidden");
+}
+
+async function showCameraHeapLog(): Promise<void> {
+  const out = document.getElementById("camera-heap-log");
+  if (!out) return;
+  if (lastLink === "mock" && !realCameraUsb) {
+    out.textContent = "Mock camera. No real heap log. A real camera writes gc and sys heap numbers to rd_crash.txt at launch.";
+    return;
+  }
+  out.textContent = "Reading the camera heap log…";
+  try {
+    const line = await readCameraCrashLog();
+    out.textContent = line || "The camera did not return a heap log.";
+    if (line) noteSetupDetail(line);
+  } catch (error) {
+    out.textContent = error instanceof Error ? error.message : "Could not read the camera heap log.";
+  }
 }
 
 function noteSetupDetail(text: string): void {
@@ -6776,6 +6797,7 @@ function teachCameraChoice() {
   return chooseTeachCamera({
     huenitUsb: realCameraUsb,
     huenitBridge: session.isOpen && lastLink !== "mock" && bridgeEnabled(),
+    mock: session.isOpen && lastLink === "mock",
   });
 }
 
