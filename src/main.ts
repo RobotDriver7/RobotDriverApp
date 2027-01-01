@@ -2869,6 +2869,7 @@ $("snow-test").addEventListener("click", () => {
 $("snow-seed").addEventListener("change", () => applySnowflakeDesign());
 $("snow-size").addEventListener("input", () => applySnowflakeDesign());
 $("snow-gap").addEventListener("input", () => {
+  $("snow-gap-out").textContent = `${(num("snow-gap") || 3).toFixed(1)} mm`;
   if (snowFill) applySnowflakeDesign();
 });
 $("snow-tabs").addEventListener("change", () => applySnowflakeDesign());
@@ -3700,10 +3701,26 @@ $("connect-camera-usb").addEventListener("click", () => {
 });
 
 $("motors-off").addEventListener("click", () => {
-  if (session.isOpen) void session.command(CMD_MOTORS_OFF, 5000);
+  if (!session.isOpen) {
+    $("jog-status").textContent = "Connect the arm or the mock arm first.";
+    return;
+  }
+  void session.command(CMD_MOTORS_OFF, 5000).then(() => {
+    $("jog-status").textContent = "Motors off. The arm holds its last position.";
+  }).catch((error: unknown) => {
+    $("jog-status").textContent = error instanceof Error ? error.message : "Motors did not turn off.";
+  });
 });
 $("motors-on").addEventListener("click", () => {
-  if (session.isOpen) void sendLines([CMD_MOTORS_ON, "M1008 A1", "G90"]);
+  if (!session.isOpen) {
+    $("jog-status").textContent = "Connect the arm or the mock arm first.";
+    return;
+  }
+  void sendLines([CMD_MOTORS_ON, "M1008 A1", "G90"]).then(() => {
+    $("jog-status").textContent = "Motors on.";
+  }).catch((error: unknown) => {
+    $("jog-status").textContent = error instanceof Error ? error.message : "Motors did not turn on.";
+  });
 });
 
 $("laser-on").addEventListener("click", () => {
@@ -5694,7 +5711,9 @@ function runInstall(): void {
 }
 
 function runRestore(): void {
-  void refreshRealCameraUsb().then(() => restoreCameraBridge(setInstallStatus, cameraPrefersMock())).catch((error: unknown) => {
+  void refreshRealCameraUsb().then(() => restoreCameraBridge(setInstallStatus, cameraPrefersMock())).then(() => {
+    $("camera-version").textContent = "Original camera software restored.";
+  }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
   });
 }
@@ -6828,7 +6847,13 @@ async function ensureTeachPhoneCamera(): Promise<HTMLVideoElement> {
     teachPhoneStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
   }
   video.srcObject = teachPhoneStream;
-  await video.play();
+  try {
+    await video.play();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!/interrupted by a new load request/i.test(message)) throw error;
+    await video.play();
+  }
   return video;
 }
 
@@ -7006,18 +7031,23 @@ $("teach-project-capture")?.addEventListener("click", () => {
       width: frame.width,
       height: frame.height,
       jpeg: copy.buffer,
-      boxes: [],
       pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
       wristDeg: liveWristDeg,
       lighting: $<HTMLInputElement>("teach-lighting").value || "room",
       source: frame.source,
+      boxes: [{ className: project.labels[teachProjectLabel] || project.labels[0] || "object", x: 0, y: 0, w: frame.width, h: frame.height }],
     });
+    const label = project.labels[teachProjectLabel] || project.labels[0] || "object";
+    const count = Math.min(project.examplesPerLabel, (teachProjectCounts.get(label) ?? 0) + 1);
+    teachProjectCounts.set(label, count);
+    if (count >= project.examplesPerLabel && teachProjectLabel < project.labels.length - 1) teachProjectLabel += 1;
     teachJpeg = frame.bytes;
     teachSize = { width: frame.width, height: frame.height };
     teachBoxes = [];
     drawTeachCanvas();
     await refreshTeachBrowser();
-    $("teach-status").textContent = "Photo captured. Label it after you finish shooting.";
+    refreshTeachProjectProgress();
+    $("teach-status").textContent = `Captured ${label}.`;
   })().catch((error: unknown) => {
     $("teach-status").textContent = error instanceof Error ? error.message : "Could not capture from the camera.";
   });
@@ -10605,6 +10635,11 @@ async function runArmSetup(mock: boolean): Promise<void> {
     setPlugStep("defaults", "active");
     await sendLines([RECOMMENDED_SPEED_MULTIPLIER, RECOMMENDED_ACCEL], INTERACTIVE_TIMEOUT_MS, false);
     setPlugStep("defaults", "done");
+    if (plugSteps.find((step) => step.id === "bluetooth")?.state !== "done") {
+      plugSteps = plugSteps.map((step) => (
+        step.id === "bluetooth" ? { ...step, state: "done", label: "Bluetooth name optional" } : step
+      ));
+    }
     setPlugStep("done", "done");
     const summary = $("plug-summary");
     summary.classList.remove("hidden");

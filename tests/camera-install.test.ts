@@ -30,8 +30,9 @@ describe("camera bridge installer", () => {
     expect(html).toMatch(/id="camera-check"/);
     expect(html).toMatch(/Restore original camera software/);
     expect(html).toMatch(/Download bridge files/);
-    expect(html).toMatch(/1\. Unplug the camera/);
-    expect(html).toMatch(/3\. Put the camera back/);
+    expect(html).toMatch(/Unplug the camera/);
+    expect(html).toMatch(/Put the camera back/);
+    expect(html).not.toMatch(/1\. Unplug the camera/);
     expect(html).toMatch(/id="show-tutorial"/);
     expect(html).toMatch(/About & credits/);
     expect(html).toMatch(/HUECAM/);

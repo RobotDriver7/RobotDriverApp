@@ -28,7 +28,8 @@ describe("camera setup progress", () => {
     expect(html).toMatch(/id="setup-chip"/);
     expect(html).toMatch(/id="plug-progress"/);
     expect(html).toMatch(/id="setup-detail-log"/);
-    expect(html).toMatch(/1\. Unplug the camera and plug it into this phone\./);
+    expect(html).toMatch(/Unplug the camera and plug it into this phone\./);
+    expect(html).not.toMatch(/1\. Unplug the camera/);
     expect(main).toMatch(/closeSetupAssistant/);
     expect(main).toMatch(/if \(!plugBusy\)/);
     expect(main).toMatch(/openTool\("camera"\)/);
