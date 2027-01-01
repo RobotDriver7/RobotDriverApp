@@ -718,10 +718,11 @@
             <button class="help-btn" type="button" data-tool-tour="teach" aria-label="Replay the Teach tutorial">?</button>
           </div>
           <div class="guide">
-            <p class="guide-lead"><strong>Capture HUENIT camera frames.</strong> <em>Teach never writes to the camera.</em></p>
+            <p class="guide-lead"><strong>Train a simple model on this phone.</strong> <em>Teach never writes to the camera.</em></p>
+            <p id="teach-camera-source" class="note">Camera: checking…</p>
             <details class="why">
               <summary>Details</summary>
-              <div class="why-body"><div><p>Plug the HUENIT camera into the phone with USB-C. This does not use the phone camera.</p></div></div>
+              <div class="why-body"><div><p>If the HUENIT camera is plugged into the phone, Teach uses it. If it is not attached, Teach uses the phone camera. Models stay on this phone.</p></div></div>
             </details>
           </div>
           <div class="teach-projects" id="teach-projects"></div>
@@ -731,38 +732,35 @@
             <p id="teach-project-progress" class="note"></p>
             <div class="teach-progress" aria-hidden="true"><span id="teach-project-bar"></span></div>
             <div class="row">
-              <button id="teach-project-capture" class="primary" type="button">Capture example</button>
+              <button id="teach-project-capture" class="primary" type="button">Capture photo</button>
               <button id="teach-builtin" type="button">Start built-in detector</button>
-              <button id="teach-send-camera" type="button">Send model to camera</button>
+              <button id="teach-send-camera" class="teach-huenit-only" type="button">Send model to camera</button>
             </div>
           </div>
-          <canvas id="teach-canvas" width="320" height="240" aria-label="HUENIT camera frame for labeling"></canvas>
-          <p id="teach-empty" class="note">No frame yet. Start the HUENIT camera, then capture.</p>
+          <video id="teach-video" class="hidden" playsinline muted></video>
+          <canvas id="teach-canvas" width="320" height="240" aria-label="Camera frame for labeling"></canvas>
+          <p id="teach-empty" class="note">No frame yet. Start the camera, then capture.</p>
           <div class="row">
             <button id="teach-live" class="primary" type="button">Start camera</button>
             <button id="teach-capture" type="button">Capture frame</button>
-            <button id="teach-sweep" type="button">Auto-capture sweep</button>
+            <button id="teach-sweep" class="teach-huenit-only" type="button">Auto-capture sweep</button>
           </div>
           <label>Lighting <input id="teach-lighting" type="text" value="room" /></label>
-          <div class="seg" id="teach-class-seg" role="group" aria-label="Label class">
-            <button type="button" data-class="workpiece" class="active">Workpiece</button>
-            <button type="button" data-class="mat corner">Mat corner</button>
-            <button type="button" data-class="burned mark">Burned mark</button>
-            <button type="button" data-class="coin">Coin</button>
-            <button type="button" data-class="custom">Custom</button>
-          </div>
           <button id="teach-coin-examples" type="button">Load coin starter frames</button>
-          <p class="note">Starter frames are drawn examples so Teach has a coin class. Real training should use the HUENIT camera.</p>
-          <label>Custom class <input id="teach-custom-class" type="text" placeholder="clip" /></label>
-          <p class="note">Drag a box on the frame to label it.</p>
+          <p class="note">Capture photos first. Labels are typed later on this phone. Nothing needs a physical label.</p>
           <div class="row">
-            <button id="teach-save" class="primary" type="button">Save labeled frame</button>
             <button id="teach-export" type="button">Export dataset</button>
             <label class="filebtn">Import dataset <input id="teach-import" type="file" accept=".zip,application/zip" /></label>
           </div>
-          <h3>Dataset</h3>
+          <h3>Review and label</h3>
+          <p class="note">Select one or more captures, then type a label. Existing labels appear as you type.</p>
+          <label>Label <input id="teach-label-input" type="text" maxlength="40" list="teach-label-list" autocomplete="off" placeholder="wood" /></label>
+          <datalist id="teach-label-list"></datalist>
+          <div class="row">
+            <button id="teach-label-apply" class="primary" type="button">Label selected</button>
+          </div>
           <div id="teach-browser" class="teach-browser">
-            <p class="empty-state" id="teach-browser-empty">No labeled frames yet. Capture a HUENIT camera frame and drag a box.</p>
+            <p class="empty-state" id="teach-browser-empty">No captures yet. Start the camera and capture photos.</p>
           </div>
           <h3>Train on this phone</h3>
           <div class="row">
@@ -770,6 +768,9 @@
             <button id="teach-test-live" type="button">Test on live view</button>
           </div>
           <p id="teach-train-status" class="note" role="status">No model trained yet.</p>
+          <h3>Saved models</h3>
+          <label>Model name <input id="teach-model-name" type="text" maxlength="40" placeholder="Workpiece" /></label>
+          <div id="teach-model-list" class="teach-browser"></div>
           <h3>K210 package</h3>
           <p class="note">Export a conversion package. Putting a model on the camera stays in the camera installer, after a backup. <a href="/k210-model-conversion.md">Conversion notes</a></p>
           <div class="row">
@@ -1613,7 +1614,7 @@
           <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
           <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
-          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-3/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
+          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-teach-1/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Debug build with Bluetooth and USB for the phone test.</p>
           <label>Language
             <div class="seg" id="lang-seg" role="group" aria-label="Language">

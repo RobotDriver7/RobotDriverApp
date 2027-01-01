@@ -84,8 +84,8 @@ export async function trainTeachModel(
   onProgress: (progress: TrainProgress) => void,
   epochs = 12,
 ): Promise<{ accuracy: number; classes: string[]; weights: ArrayBuffer }> {
-  const labeled = samples.filter((sample) => sample.boxes.length);
-  if (labeled.length < 2) throw new Error("Label at least two frames before training.");
+  const labeled = samples.filter((sample) => sample.boxes.some((box) => box.className.trim()));
+  if (labeled.length < 2) throw new Error("Label at least two captures before training.");
   const classes = teachClasses(labeled).filter((name) => labeled.some((sample) => sample.boxes.some((box) => box.className === name)));
   if (classes.length < 2) throw new Error("Use at least two classes so the model can tell them apart.");
   await ensureBackbone();

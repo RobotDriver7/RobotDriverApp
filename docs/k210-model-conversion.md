@@ -2,6 +2,8 @@
 
 Teach trains a small classifier on the phone with TensorFlow.js and a MobileNet backbone. The camera itself is not updated from Teach.
 
+Putting that model on the HUENIT K210 is not done on the phone. The K210 needs a `.kmodel` built with nncase on a computer, and the phone cannot run that conversion. Trained models stay on the phone. The export package is only a handoff for that computer step.
+
 ## What the export contains
 
 The K210 package includes:

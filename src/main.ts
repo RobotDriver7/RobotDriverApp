@@ -89,6 +89,7 @@ import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVEL
 import { fitMatPlane, heightToMm, planeZ, surfaceNote, workZFromSurface, type MatPlane } from "./lib/surface";
 import { detectFace, trackColor } from "./lib/builtin-vision";
 import { TEACH_PROJECTS, teachProject, type TeachProject } from "./lib/teach-projects";
+import { chooseTeachCamera } from "./lib/teach-camera";
 import { DEFAULT_TOUCH_LIMITS, judgeTouchSample, paperStepZ } from "./lib/touchoff";
 import { detectLaserDot, workpieceHeightFromDot, type HeightCalibration } from "./lib/triangulate";
 import {
@@ -340,9 +341,15 @@ import {
 } from "./lib/tools-catalog";
 import { guidedTourDefs, toolTourDefs, type ToolTourDef } from "./lib/tool-tours";
 import {
+  deleteTeachModel,
   deleteTeachSample,
+  labelTeachSamples,
+  listTeachModels,
   listTeachSamples,
+  loadTeachModelById,
   loadTeachModelRecord,
+  renameTeachModel,
+  sampleLabel,
   saveTeachModelRecord,
   saveTeachSample,
   teachExportZip,
@@ -6598,6 +6605,7 @@ function openTool(id: string, tour = true): void {
     openSetupAssistant();
   } else if (id === "sim-burn" || id === "make3d" || id === "teach" || id === "focus" || id === "materials" || id === "camera" || id === "setup" || id === "mat" || id === "lineup" || id === "placement" || id === "grid" || id === "jobs" || id === "path" || id === "commands" || id === "stop") {
     showToolsPage(id);
+    if (id === "teach") void refreshRealCameraUsb().then(() => paintTeachCameraSource());
   }
   if (tour) maybeToolTour(id);
 }
@@ -6683,7 +6691,70 @@ async function currentHuenitJpeg(): Promise<{ bytes: Uint8Array; width: number; 
     bitmap.close();
     return size;
   }
-  throw new Error("Start the HUENIT camera first. Teach does not use the phone camera.");
+  throw new Error("Start the HUENIT camera first.");
+}
+
+let teachPhoneStream: MediaStream | null = null;
+
+function teachCameraChoice() {
+  return chooseTeachCamera({
+    huenitUsb: realCameraUsb,
+    huenitBridge: session.isOpen && lastLink !== "mock" && bridgeEnabled(),
+  });
+}
+
+function paintTeachCameraSource(): void {
+  const choice = teachCameraChoice();
+  const node = document.getElementById("teach-camera-source");
+  if (node) node.textContent = `Camera: ${choice.label}`;
+  for (const button of document.querySelectorAll<HTMLElement>(".teach-huenit-only")) {
+    button.classList.toggle("hidden", !choice.huenitOnly);
+  }
+}
+
+async function ensureTeachPhoneCamera(): Promise<HTMLVideoElement> {
+  if (nativeLinkActive()) {
+    try {
+      await LinkCameraPermission();
+    } catch {
+      // The WebView permission prompt still runs if the native request is unavailable.
+    }
+  }
+  const video = $<HTMLVideoElement>("teach-video");
+  if (!teachPhoneStream) {
+    teachPhoneStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+  }
+  video.srcObject = teachPhoneStream;
+  await video.play();
+  return video;
+}
+
+async function phoneTeachJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: "phone" }> {
+  const video = await ensureTeachPhoneCamera();
+  const width = video.videoWidth || 640;
+  const height = video.videoHeight || 480;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not read the phone camera.");
+  ctx.drawImage(video, 0, 0, width, height);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((next) => next ? resolve(next) : reject(new Error("Could not capture the phone camera.")), "image/jpeg", 0.82);
+  });
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height, source: "phone" };
+}
+
+async function currentTeachJpeg(): Promise<{ bytes: Uint8Array; width: number; height: number; source: TeachSample["source"] }> {
+  await refreshRealCameraUsb();
+  paintTeachCameraSource();
+  if (teachCameraChoice().kind === "huenit") return currentHuenitJpeg();
+  return phoneTeachJpeg();
+}
+
+async function LinkCameraPermission(): Promise<void> {
+  const { requestTeachCameraPermission } = await import("./lib/native-link");
+  await requestTeachCameraPermission();
 }
 
 function drawTeachCanvas(): void {
@@ -6712,7 +6783,7 @@ async function refreshTeachBrowser(): Promise<void> {
   if (!root) return;
   const samples = await listTeachSamples();
   if (!samples.length) {
-    root.innerHTML = `<p class="empty-state" id="teach-browser-empty">No labeled frames yet. Capture a HUENIT camera frame and drag a box.</p>`;
+    root.innerHTML = `<p class="empty-state" id="teach-browser-empty">No captures yet. Start the camera and capture photos.</p>`;
     return;
   }
   root.replaceChildren();
@@ -6723,14 +6794,22 @@ async function refreshTeachBrowser(): Promise<void> {
     image.alt = "";
     image.src = URL.createObjectURL(new Blob([sample.jpeg], { type: "image/jpeg" }));
     const label = document.createElement("span");
-    label.textContent = `${sample.boxes.length} labels · Z ${sample.pose.z.toFixed(0)} · ${sample.lighting}`;
+    label.textContent = sampleLabel(sample) || "Unlabeled";
+    const pick = document.createElement("input");
+    pick.type = "checkbox";
+    pick.dataset.teachPick = sample.id;
+    pick.setAttribute("aria-label", `Select capture ${sampleLabel(sample) || "unlabeled"}`);
     button.append(image, label);
     button.addEventListener("click", () => {
       teachJpeg = new Uint8Array(sample.jpeg);
       teachBoxes = sample.boxes.map((box) => ({ ...box }));
       teachSize = { width: sample.width, height: sample.height };
       drawTeachCanvas();
+      pick.checked = !pick.checked;
+      const input = document.getElementById("teach-label-input") as HTMLInputElement | null;
+      if (input && sampleLabel(sample)) input.value = sampleLabel(sample);
     });
+    root.append(pick);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Delete";
@@ -6739,6 +6818,9 @@ async function refreshTeachBrowser(): Promise<void> {
     });
     root.append(button, remove);
   }
+  const labels = [...new Set(samples.map((sample) => sampleLabel(sample)).filter(Boolean))];
+  const list = document.getElementById("teach-label-list");
+  if (list) list.innerHTML = labels.map((name) => `<option value="${name.replace(/"/g, "")}"></option>`).join("");
 }
 
 function teachPoint(event: PointerEvent): { x: number; y: number } {
@@ -6808,8 +6890,7 @@ $("teach-project-capture")?.addEventListener("click", () => {
   void (async () => {
     const project = teachProject(teachProjectId);
     if (!project) throw new Error("Choose a project first.");
-    const frame = await currentHuenitJpeg();
-    const label = project.labels[teachProjectLabel] ?? project.labels[0]!;
+    const frame = await currentTeachJpeg();
     const copy = new Uint8Array(frame.bytes.byteLength);
     copy.set(frame.bytes);
     await saveTeachSample({
@@ -6818,25 +6899,20 @@ $("teach-project-capture")?.addEventListener("click", () => {
       width: frame.width,
       height: frame.height,
       jpeg: copy.buffer,
-      boxes: [{ className: label, x: 0, y: 0, w: frame.width, h: frame.height }],
+      boxes: [],
       pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
       wristDeg: liveWristDeg,
       lighting: $<HTMLInputElement>("teach-lighting").value || "room",
-      source: lastLink === "mock" ? "mock" : "huenit-usb",
+      source: frame.source,
     });
-    teachProjectCounts.set(label, (teachProjectCounts.get(label) ?? 0) + 1);
-    if ((teachProjectCounts.get(label) ?? 0) >= project.examplesPerLabel && teachProjectLabel < project.labels.length - 1) {
-      teachProjectLabel += 1;
-    }
     teachJpeg = frame.bytes;
     teachSize = { width: frame.width, height: frame.height };
-    teachBoxes = [{ className: label, x: 8, y: 8, w: Math.max(8, frame.width - 16), h: Math.max(8, frame.height - 16) }];
+    teachBoxes = [];
     drawTeachCanvas();
     await refreshTeachBrowser();
-    refreshTeachProjectProgress();
-    $("teach-status").textContent = `Saved ${label}.`;
+    $("teach-status").textContent = "Photo captured. Label it after you finish shooting.";
   })().catch((error: unknown) => {
-    $("teach-status").textContent = error instanceof Error ? error.message : "Could not capture from the HUENIT camera.";
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not capture from the camera.";
   });
 });
 
@@ -6850,7 +6926,7 @@ $("teach-builtin")?.addEventListener("click", () => {
 async function runTeachBuiltin(): Promise<void> {
   if (!teachBuiltin) return;
   try {
-    const frame = await currentHuenitJpeg();
+    const frame = await currentTeachJpeg();
     const image = await frameImageData(frame.bytes);
     const hit = teachBuiltin === "face" ? detectFace(image.data, image.width, image.height) : trackColor(image.data, image.width, image.height);
     teachJpeg = frame.bytes;
@@ -6882,26 +6958,45 @@ $("teach-send-camera")?.addEventListener("click", () => {
 
 $("teach-live")?.addEventListener("click", () => {
   void (async () => {
-    await ensureLiveSource();
-    liveRunning = true;
-    await pumpLiveView();
-    const frame = await currentHuenitJpeg();
+    await refreshRealCameraUsb();
+    paintTeachCameraSource();
+    if (teachCameraChoice().kind === "huenit") {
+      await ensureLiveSource();
+      liveRunning = true;
+      await pumpLiveView();
+    }
+    const frame = await currentTeachJpeg();
     teachJpeg = frame.bytes;
     teachSize = { width: frame.width, height: frame.height };
     teachBoxes = [];
     drawTeachCanvas();
-    $("teach-status").textContent = "HUENIT camera frame ready. Drag a box to label it.";
+    $("teach-status").textContent = `${teachCameraChoice().label} frame ready. Drag a box to label it.`;
   })().catch((error: unknown) => {
-    $("teach-status").textContent = error instanceof Error ? error.message : "Could not start the HUENIT camera.";
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not start the camera.";
   });
 });
 $("teach-capture")?.addEventListener("click", () => {
-  void currentHuenitJpeg().then((frame) => {
+  void currentTeachJpeg().then(async (frame) => {
+    const copy = new Uint8Array(frame.bytes.byteLength);
+    copy.set(frame.bytes);
+    await saveTeachSample({
+      id: `${Date.now()}`,
+      createdAt: Date.now(),
+      width: frame.width,
+      height: frame.height,
+      jpeg: copy.buffer,
+      boxes: [],
+      pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
+      wristDeg: liveWristDeg,
+      lighting: $<HTMLInputElement>("teach-lighting").value || "room",
+      source: frame.source,
+    });
     teachJpeg = frame.bytes;
     teachSize = { width: frame.width, height: frame.height };
     teachBoxes = [];
     drawTeachCanvas();
-    $("teach-status").textContent = "Frame captured. Drag a box to label it.";
+    await refreshTeachBrowser();
+    $("teach-status").textContent = "Photo captured. Label it after you finish shooting.";
   }).catch((error: unknown) => {
     $("teach-status").textContent = error instanceof Error ? error.message : "Capture failed.";
   });
@@ -6969,28 +7064,16 @@ $("teach-canvas")?.addEventListener("pointerup", (event) => {
   teachBoxes.push(box);
   drawTeachCanvas();
 });
-$("teach-save")?.addEventListener("click", () => {
+$("teach-label-apply")?.addEventListener("click", () => {
   void (async () => {
-    if (!teachJpeg) throw new Error("Capture a HUENIT camera frame first.");
-    if (!teachBoxes.length) throw new Error("Drag at least one box before saving.");
-    const copy = new Uint8Array(teachJpeg.byteLength);
-    copy.set(teachJpeg);
-    await saveTeachSample({
-      id: `${Date.now()}`,
-      createdAt: Date.now(),
-      width: teachSize.width,
-      height: teachSize.height,
-      jpeg: copy.buffer,
-      boxes: teachBoxes,
-      pose: { x: currentPose.x, y: currentPose.y, z: currentPose.z },
-      wristDeg: liveWristDeg,
-      lighting: $<HTMLInputElement>("teach-lighting").value || "room",
-      source: lastLink === "mock" ? "mock" : bridgeEnabled() ? "bridge" : "huenit-usb",
-    });
+    const ids = [...document.querySelectorAll<HTMLInputElement>("#teach-browser input[data-teach-pick]:checked")].map((input) => input.dataset.teachPick || "").filter(Boolean);
+    if (!ids.length) throw new Error("Select one or more captures first.");
+    const label = $<HTMLInputElement>("teach-label-input").value;
+    const changed = await labelTeachSamples(ids, label);
     await refreshTeachBrowser();
-    $("teach-status").textContent = "Labeled frame saved on this device.";
+    $("teach-status").textContent = `Labeled ${changed} capture${changed === 1 ? "" : "s"} as ${label.trim()}.`;
   })().catch((error: unknown) => {
-    $("teach-status").textContent = error instanceof Error ? error.message : "Could not save the frame.";
+    $("teach-status").textContent = error instanceof Error ? error.message : "Could not save the label.";
   });
 });
 async function exportTeachDataset(statusId: "teach-status" | "work-status"): Promise<void> {
@@ -7031,8 +7114,13 @@ $("teach-train")?.addEventListener("click", () => {
     const result = await model.trainTeachModel(samples, (progress) => {
       $("teach-train-status").textContent = `Epoch ${progress.epoch} of ${progress.epochs}. Accuracy ${(progress.accuracy * 100).toFixed(0)}%.`;
     });
-    await saveTeachModelRecord({ id: "latest", classes: result.classes, weights: result.weights, accuracy: result.accuracy, trainedAt: Date.now() });
-    $("teach-train-status").textContent = `Trained. Accuracy ${(result.accuracy * 100).toFixed(0)}%.`;
+    const name = ($<HTMLInputElement>("teach-model-name").value || "Model").trim();
+    const trainedAt = Date.now();
+    const record = { id: `model-${trainedAt}`, name, classes: result.classes, weights: result.weights, accuracy: result.accuracy, trainedAt };
+    await saveTeachModelRecord(record);
+    await saveTeachModelRecord({ ...record, id: "latest" });
+    await refreshTeachModels();
+    $("teach-train-status").textContent = `Trained ${name}. Accuracy ${(result.accuracy * 100).toFixed(0)}%.`;
   })().catch((error: unknown) => {
     $("teach-train-status").textContent = error instanceof Error ? error.message : "Training failed.";
   });
@@ -7045,7 +7133,7 @@ $("teach-test-live")?.addEventListener("click", () => {
 async function runTeachLiveTest(): Promise<void> {
   if (!teachLiveTest) return;
   try {
-    const frame = await currentHuenitJpeg();
+    const frame = await currentTeachJpeg();
     const model = await import("./lib/teach-model");
     if (!model.taughtModelReady()) {
       const saved = await loadTeachModelRecord();
@@ -7305,7 +7393,44 @@ $("teach-suggest")?.addEventListener("click", () => {
     $("teach-assist-status").textContent = error instanceof Error ? error.message : "Suggestion failed.";
   });
 });
+async function refreshTeachModels(): Promise<void> {
+  const list = document.getElementById("teach-model-list");
+  if (!list) return;
+  const models = await listTeachModels();
+  if (!models.length) {
+    list.innerHTML = `<p class="empty-state">No saved models yet.</p>`;
+    return;
+  }
+  list.innerHTML = models.map((model) => `<div class="row"><span>${model.name || "Model"} · ${(model.accuracy * 100).toFixed(0)}%</span><button type="button" data-teach-load="${model.id}">Load</button><button type="button" data-teach-rename="${model.id}">Rename</button><button type="button" data-teach-delete="${model.id}">Delete</button></div>`).join("");
+}
+
+document.getElementById("teach-model-list")?.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("button");
+  if (!button) return;
+  void (async () => {
+    if (button.dataset.teachLoad) {
+      const record = await loadTeachModelById(button.dataset.teachLoad);
+      if (!record) throw new Error("That model is not saved on this phone.");
+      const model = await import("./lib/teach-model");
+      await model.restoreTeachModel(record.classes, record.weights);
+      await saveTeachModelRecord({ ...record, id: "latest" });
+      $("teach-train-status").textContent = `Loaded ${record.name || "model"}. Accuracy ${(record.accuracy * 100).toFixed(0)}%.`;
+    } else if (button.dataset.teachRename) {
+      const name = $<HTMLInputElement>("teach-model-name").value.trim();
+      if (!name) throw new Error("Type a model name first.");
+      await renameTeachModel(button.dataset.teachRename, name);
+      await refreshTeachModels();
+    } else if (button.dataset.teachDelete) {
+      await deleteTeachModel(button.dataset.teachDelete);
+      await refreshTeachModels();
+    }
+  })().catch((error: unknown) => {
+    $("teach-status").textContent = error instanceof Error ? error.message : "Model change failed.";
+  });
+});
 void refreshTeachBrowser().catch(() => undefined);
+void refreshTeachModels().catch(() => undefined);
+void refreshRealCameraUsb().then(() => paintTeachCameraSource()).catch(() => paintTeachCameraSource());
 void loadTeachModelRecord().then(async (saved) => {
   if (!saved) return;
   const model = await import("./lib/teach-model");

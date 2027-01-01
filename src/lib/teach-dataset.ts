@@ -21,7 +21,7 @@ export interface TeachSample {
   pose: { x: number; y: number; z: number };
   wristDeg: number;
   lighting: string;
-  source: "huenit-usb" | "bridge" | "mock";
+  source: "huenit-usb" | "bridge" | "mock" | "phone";
 }
 
 export interface TeachManifestSample {
@@ -79,6 +79,27 @@ export async function listTeachSamples(): Promise<TeachSample[]> {
   });
 }
 
+export function sampleLabel(sample: TeachSample): string {
+  return sample.boxes.map((box) => box.className.trim()).find(Boolean) || "";
+}
+
+export async function labelTeachSamples(ids: readonly string[], label: string): Promise<number> {
+  const name = label.trim();
+  if (!name) throw new Error("Type a label first.");
+  const samples = await listTeachSamples();
+  let changed = 0;
+  for (const sample of samples) {
+    if (!ids.includes(sample.id)) continue;
+    const box = sample.boxes[0] ?? { className: name, x: 0, y: 0, w: sample.width, h: sample.height };
+    await saveTeachSample({
+      ...sample,
+      boxes: [{ ...box, className: name, w: box.w || sample.width, h: box.h || sample.height }],
+    });
+    changed += 1;
+  }
+  return changed;
+}
+
 export async function deleteTeachSample(id: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(SAMPLES, "readwrite");
@@ -86,20 +107,66 @@ export async function deleteTeachSample(id: string): Promise<void> {
   await txDone(tx);
 }
 
-export async function saveTeachModelRecord(record: { id: string; classes: string[]; weights: ArrayBuffer; accuracy: number; trainedAt: number }): Promise<void> {
+export interface TeachModelRecord {
+  id: string;
+  name?: string;
+  classes: string[];
+  weights: ArrayBuffer;
+  accuracy: number;
+  trainedAt: number;
+}
+
+export async function saveTeachModelRecord(record: TeachModelRecord): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(MODELS, "readwrite");
   tx.objectStore(MODELS).put(record);
   await txDone(tx);
 }
 
-export async function loadTeachModelRecord(): Promise<{ id: string; classes: string[]; weights: ArrayBuffer; accuracy: number; trainedAt: number } | null> {
+export async function loadTeachModelRecord(): Promise<TeachModelRecord | null> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const request = db.transaction(MODELS, "readonly").objectStore(MODELS).get("latest");
-    request.onsuccess = () => resolve((request.result as { id: string; classes: string[]; weights: ArrayBuffer; accuracy: number; trainedAt: number } | undefined) ?? null);
+    request.onsuccess = () => resolve((request.result as TeachModelRecord | undefined) ?? null);
     request.onerror = () => reject(request.error ?? new Error("Could not read the trained model."));
   });
+}
+
+export async function listTeachModels(): Promise<TeachModelRecord[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(MODELS, "readonly").objectStore(MODELS).getAll();
+    request.onsuccess = () => {
+      const rows = (request.result as TeachModelRecord[]).filter((row) => row.id !== "latest");
+      rows.sort((a, b) => b.trainedAt - a.trainedAt);
+      resolve(rows);
+    };
+    request.onerror = () => reject(request.error ?? new Error("Could not list trained models."));
+  });
+}
+
+export async function loadTeachModelById(id: string): Promise<TeachModelRecord | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(MODELS, "readonly").objectStore(MODELS).get(id);
+    request.onsuccess = () => resolve((request.result as TeachModelRecord | undefined) ?? null);
+    request.onerror = () => reject(request.error ?? new Error("Could not read the trained model."));
+  });
+}
+
+export async function renameTeachModel(id: string, name: string): Promise<void> {
+  const record = await loadTeachModelById(id);
+  if (!record) throw new Error("That model is not saved on this phone.");
+  await saveTeachModelRecord({ ...record, name: name.trim() || record.name || "Model" });
+  const latest = await loadTeachModelRecord();
+  if (latest && latest.trainedAt === record.trainedAt) await saveTeachModelRecord({ ...latest, name: name.trim() || latest.name });
+}
+
+export async function deleteTeachModel(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(MODELS, "readwrite");
+  tx.objectStore(MODELS).delete(id);
+  await txDone(tx);
 }
 
 export function classIndex(classes: readonly string[], name: string): number {
@@ -147,7 +214,7 @@ export function vocXml(sample: Pick<TeachSample, "id" | "width" | "height" | "bo
 
 export function teachClasses(samples: readonly TeachSample[]): string[] {
   const names = new Set<string>(TEACH_CLASSES);
-  for (const sample of samples) for (const box of sample.boxes) names.add(box.className);
+  for (const sample of samples) for (const box of sample.boxes) if (box.className.trim()) names.add(box.className.trim());
   return [...names];
 }
 
@@ -230,7 +297,7 @@ export async function teachImportZip(buffer: ArrayBuffer): Promise<TeachSample[]
       pose: row.pose ?? { x: 0, y: 180, z: 60 },
       wristDeg: row.wristDeg ?? 0,
       lighting: row.lighting || "room",
-      source: row.source === "huenit-usb" || row.source === "bridge" ? row.source : "mock",
+      source: row.source === "huenit-usb" || row.source === "bridge" || row.source === "phone" ? row.source : "mock",
     });
   }
   if (!samples.length) throw new Error("That dataset zip has no camera frames.");

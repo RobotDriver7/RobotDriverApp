@@ -53,6 +53,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,7 +65,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-@CapacitorPlugin(name = "RobotDriverLink")
+@CapacitorPlugin(
+    name = "RobotDriverLink",
+    permissions = {
+        @Permission(alias = "camera", strings = { Manifest.permission.CAMERA })
+    }
+)
 public class RobotDriverLinkPlugin extends Plugin {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final String PREFS = "robotdriver-link";
@@ -542,6 +549,26 @@ public class RobotDriverLinkPlugin extends Plugin {
             return;
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void requestCameraPermission(PluginCall call) {
+        JSObject result = new JSObject();
+        boolean granted = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            result.put("granted", true);
+            call.resolve(result);
+            return;
+        }
+        requestPermissionForAlias("camera", call, "cameraPermissionResult");
+    }
+
+    @PermissionCallback
+    private void cameraPermissionResult(PluginCall call) {
+        JSObject result = new JSObject();
+        boolean granted = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        result.put("granted", granted);
+        call.resolve(result);
     }
 
     @PluginMethod

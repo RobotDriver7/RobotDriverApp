@@ -64,6 +64,7 @@ interface RobotDriverLinkPlugin {
   addListener(event: "bleDisconnected", listener: (event: { id: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: "usbAttached", listener: (event: NativeUsbRow) => void): Promise<PluginListenerHandle>;
   usbPermit(options: { id: string }): Promise<NativeUsbRow>;
+  requestCameraPermission(): Promise<{ granted: boolean }>;
   saveSharedText(options: { name: string; text: string }): Promise<void>;
   readSharedText(options: { name: string }): Promise<{ text: string }>;
 }
@@ -89,6 +90,12 @@ export async function listNativeUsb(): Promise<NativeUsbRow[]> {
 export async function requestNativeUsbAccess(): Promise<void> {
   if (!nativeLinkActive()) return;
   await Link.usbRequest({ acceptAll: true });
+}
+
+export async function requestTeachCameraPermission(): Promise<void> {
+  if (!nativeLinkActive()) return;
+  const result = await Link.requestCameraPermission();
+  if (!result.granted) throw new Error("Allow the phone camera so Teach can capture examples.");
 }
 
 export async function saveSharedBackup(name: string, text: string): Promise<void> {
