@@ -654,11 +654,9 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   });
   await verifyCameraFile(active.repl, mainPath, main);
   const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-  onStatus("Saving stock boot.py apart and writing a boot.py that returns so main.py can run.");
-  await writeCameraFile(active.repl, cameraFilePath(root, "rd_stock_boot.py"), original.bootText, true);
-  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_stock_boot.py"), original.bootText);
+  onStatus("Keeping stock boot.py and starting the delayed launcher first.");
   await writeCameraFile(active.repl, bootPath, autoBoot, true, (done, total) => {
-    onStatus(`Writing boot.py so firmware can run main.py, part ${done} of ${total}…`);
+    onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, bootPath, autoBoot);
   const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
@@ -666,15 +664,15 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
   const writtenBoot = await readCameraFile(active.repl, bootPath);
-  if (writtenBoot !== autoBoot || writtenBoot.includes(original.bootText.replace(/\s+$/, ""))) {
-    throw new Error("Install stopped. Live boot.py still contains the stock UI loop.");
+  if (writtenBoot !== autoBoot || !writtenBoot.includes(original.bootText.replace(/\s+$/, ""))) {
+    throw new Error("Install stopped. Stock boot.py was not kept with the delayed launcher.");
   }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   await healCameraBootLauncher(onStatus);
   await execRaw(active.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
   await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${version}\n`, true);
-  onStatus(`Camera update installed. Version ${version}. Stock boot.py is saved apart.`);
+  onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
 
@@ -705,8 +703,7 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     const original = readOriginalStockBackup();
     if (original?.bootText.trim()) {
       const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-      onStatus("Boot launcher was missing or still started the stock UI. Writing a boot.py that returns.");
-      await writeCameraFile(session.repl, cameraFilePath(root, "rd_stock_boot.py"), original.bootText, true);
+      onStatus("Boot launcher was missing. Writing the delayed launcher before stock boot.");
       await writeCameraFile(session.repl, bootPath, autoBoot, true);
       await verifyCameraFile(session.repl, bootPath, autoBoot);
     }
@@ -830,7 +827,7 @@ export async function relaunchCameraScript(onStatus: (text: string) => void, pre
 
 export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
   const active = await requireSession(onStatus, preferMock);
-  onStatus("Restarting the camera so the boot launcher can start the script.");
+  onStatus("Restarting the camera so HUENIT can load, then the delayed start runs main.py.");
   try {
     await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 1000 : 4000);
   } catch {

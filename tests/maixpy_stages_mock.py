@@ -15,9 +15,10 @@ for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job
 boot = open(os.path.join(CAM, "rd_boot_append.py")).read()
 bridge = open(os.path.join(CAM, "bridge.py")).read()
 menu = open(os.path.join(CAM, "menu.py")).read()
-assert "sys.exit()" not in boot and "exec(src)" in boot
-assert "start_new_thread" not in boot
-assert "Firmware then runs main.py" in boot
+assert "time.sleep(12)" in boot and "exec(src)" in boot
+assert "start_new_thread" in boot
+later = boot.split("def _rd_later", 1)[1]
+assert later.index("time.sleep(12)") < later.index("_rd_start_main()")
 assert "to_bytes" not in bridge and "to_bytes" not in menu
 assert "dual_buff=True" not in bridge
 assert "stage" in menu

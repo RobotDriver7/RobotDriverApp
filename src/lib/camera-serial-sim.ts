@@ -120,7 +120,7 @@ export class CameraSerialSim implements BytePort {
     if ((text === "\x04" && this.inRepl() && !this.raw) || text.includes("machine.reset")) {
       this.stale = true;
       const boot = this.files.get("/flash/boot.py") || "";
-      const bootStartsMain = boot.includes("Firmware then runs main.py") && !boot.includes("sys.exit()") && !boot.includes("viewPage");
+      const bootStartsMain = boot.includes("time.sleep(12)") && boot.includes("_rd_start_main") && !boot.includes("sys.exit()");
       this.pendingLaunch = !this.pendingFlag && !this.launcherBroken && bootStartsMain;
       this.stockLocked = !this.pendingLaunch;
       this.mode = "stock-home";

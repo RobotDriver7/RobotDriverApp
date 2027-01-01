@@ -10613,7 +10613,7 @@ async function leaveRunningCameraScript(baud: number): Promise<void> {
 
 async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promise<void> {
   const started = Date.now();
-  while (Date.now() - started < 30_000) {
+  while (Date.now() - started < 20_000) {
     try {
       const ping = await pingCameraUsbScript(1200);
       if (ping.running) {
@@ -10624,7 +10624,7 @@ async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promis
       logBle(`setup: script ping after reset: ${error instanceof Error ? error.message : "no reply"}`);
     }
   }
-  logBle("setup: script was not up 30 s after reset; launcher did not start it");
+  logBle("setup: script was not up after HUENIT load and the delayed main.py start");
   if (await peekStockHome()) {
     throw new Error("HUENIT home is still on screen. Use the manual launch.");
   }

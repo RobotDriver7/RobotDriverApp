@@ -54,7 +54,7 @@ describe("camera script wait", () => {
     expect(cameraLaunchWaitText(45_000)).toContain("waiting 0:45");
     expect(bridge).toMatch(/RDCAM READY v%d/);
     expect(bridge).toMatch(/banner_on/);
-    expect(install).toMatch(/Restarting the camera so the boot launcher can start the script/);
+    expect(install).toMatch(/Restarting the camera so HUENIT can load, then the delayed start runs main\.py/);
     expect(install).toMatch(/machine\.reset/);
     expect(main).toMatch(/probeCameraBeforeSetup/);
     expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));

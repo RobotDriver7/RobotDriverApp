@@ -1,11 +1,10 @@
-# boot.py returns, then firmware runs main.py. Stock runs only from rd_stock_boot.py.
+# Stock boot runs first after the launcher returns. The thread waits 12 s, then starts main.py.
 import sys
 import types
 
 events = []
 files = {
     "/flash/main.py": "events.append('main')\n",
-    "/flash/rd_stock_boot.py": "events.append('stock')\n",
 }
 
 import builtins
@@ -36,6 +35,12 @@ builtins.open = fake_open
 os_mod = types.ModuleType("os")
 os_mod.remove = lambda path: files.pop(path, None)
 sys.modules["os"] = os_mod
+time_mod = types.ModuleType("time")
+time_mod.sleep = lambda seconds: events.append("sleep-%s" % seconds)
+sys.modules["time"] = time_mod
+thread_mod = types.ModuleType("_thread")
+thread_mod.start_new_thread = lambda fn, args: fn()
+sys.modules["_thread"] = thread_mod
 gc = types.ModuleType("gc")
 gc.collect = lambda: events.append("gc")
 gc.mem_free = lambda: 180000
@@ -56,36 +61,28 @@ def fake_import(name, *args, **kwargs):
 
 builtins.__import__ = fake_import
 
-boot = real_open("/workspace/public/camera/rd_boot_append.py").read()
-assert "sys.exit()" not in boot
-
-
-def run_boot():
-    exec(boot, {"events": events, "__name__": "boot"})
-    # Firmware runs main.py only when boot.py returns and stock did not start.
-    if "stock" not in events:
-        exec(files["/flash/main.py"], {"events": events})
-
+stock = "events.append('stock')\n"
+append = real_open("/workspace/public/camera/rd_boot_append.py").read()
+boot = append + "\n" + stock
+assert "time.sleep(12)" in append
+assert "sys.exit()" not in append
 
 events.clear()
-run_boot()
-assert events == ["main"], events
+exec(boot, {"events": events, "__name__": "boot"})
+assert "stock" in events, events
+assert "sleep-12" in events, events
+assert events.index("main") > events.index("sleep-12"), events
 assert "launch-auto" in files.get("/flash/rd_crash.txt", "")
+assert "/flash/rd_auto_pending" in files
 
 files["/flash/rd_auto_pending"] = "1"
 events.clear()
-run_boot()
+exec(boot, {"events": events, "__name__": "boot"})
 assert events == ["stock"], events
 assert "launch-auto-fallback" in files.get("/flash/rd_crash.txt", "")
 assert "/flash/rd_auto_pending" not in files
 
 events.clear()
-run_boot()
-assert events == ["main"], events
-
-files["/flash/rd_session_stock"] = "1"
-events.clear()
-run_boot()
-assert events == ["stock"], events
-assert "/flash/rd_session_stock" not in files
+exec(boot, {"events": events, "__name__": "boot"})
+assert "main" in events, events
 print("boot fallback ok")

@@ -69,8 +69,8 @@ describe("camera script wait stall", () => {
 
   it("launches the script on arm power with no phone attached", () => {
     expect(boot).not.toMatch(/phone|CAMPING|USB/i);
-    expect(boot).not.toMatch(/sys\.exit\(\)/);
-    expect(boot).toMatch(/Firmware then runs main\.py/);
+    expect(boot).toMatch(/time\.sleep\(12\)/);
+    expect(boot).toMatch(/_rd_start_main/);
     expect(boot).toMatch(/main\.py/);
     expect(bridge).toMatch(/UART1/);
     expect(bridge).toMatch(/menu\.boot\(u\)/);
