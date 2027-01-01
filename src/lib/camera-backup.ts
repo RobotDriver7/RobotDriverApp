@@ -57,12 +57,13 @@ export function looksLikeBridgeMain(text: string): boolean {
 export function looksLikeBridgeFile(path: string, text: string): boolean {
   const name = path.split("/").pop() || path;
   if (name === "bridge.py" || name === "menu.py") return true;
+  if (name === "boot.py" && /RobotDriver camera boot/.test(text)) return true;
   if (name === "main.py" && looksLikeBridgeMain(text)) return true;
   return /BRIDGE_VERSION\s*=/.test(text) && /CAMREADY/.test(text);
 }
 
 export function looksLikeStockBoot(text: string): boolean {
-  return !!text.trim() && !looksLikeBridgeFile("boot.py", text);
+  return !!text.trim() && !looksLikeBridgeFile("/flash/boot.py", text);
 }
 
 export function originalBackupHash(backup: Pick<OriginalStockBackup, "root" | "hadMain" | "mainText" | "bootText" | "files">): string {
@@ -93,6 +94,26 @@ export function readOriginalStockBackup(target: BackupStore = store()): Original
 
 export function originalStockBackupReady(target: BackupStore = store()): boolean {
   return !!readOriginalStockBackup(target);
+}
+
+/** Fill in boot.py only when the saved original never kept those bytes. A saved boot.py is never replaced. */
+export function completeOriginalBootBackup(bootText: string, target: BackupStore = store()): OriginalStockBackup | null {
+  const existing = readOriginalStockBackup(target);
+  if (!existing) return null;
+  if (existing.bootText.trim()) return existing;
+  if (!looksLikeStockBoot(bootText)) return existing;
+  const backup: OriginalStockBackup = {
+    ...existing,
+    bootText,
+    files: existing.files.some((file) => file.path.endsWith("boot.py"))
+      ? existing.files.map((file) => file.path.endsWith("boot.py") ? { ...file, text: bootText } : file)
+      : [...existing.files, { path: `${existing.root === "/" ? "" : existing.root}/boot.py`, text: bootText }],
+    hash: "",
+  };
+  backup.hash = originalBackupHash(backup);
+  target.setItem(CAMERA_ORIGINAL_KEY, JSON.stringify(backup));
+  target.setItem(CAMERA_ORIGINAL_META_KEY, JSON.stringify({ hash: backup.hash, savedAt: backup.savedAt, hadMain: backup.hadMain }));
+  return backup;
 }
 
 /**
@@ -206,13 +227,15 @@ export function originalFromCameraCopies(input: {
 
 export function restorePlan(backup: OriginalStockBackup): {
   writeMain: string | null;
+  writeBoot: string | null;
   removeMain: boolean;
   removeBridgeFiles: string[];
 } {
   return {
     writeMain: backup.hadMain ? backup.mainText : null,
+    writeBoot: backup.bootText.trim() ? backup.bootText : null,
     removeMain: !backup.hadMain,
-    removeBridgeFiles: ["bridge.py", "menu.py", "main.py.bak"],
+    removeBridgeFiles: ["bridge.py", "menu.py", "main.py.bak", "rd_boot.log"],
   };
 }
 

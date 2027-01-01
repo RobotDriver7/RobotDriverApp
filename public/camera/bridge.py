@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 8
+BRIDGE_VERSION = 9
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -706,6 +706,13 @@ while True:
                     if usb_text.startswith("CAMPING"):
                         token = usb_text[7:].strip() or "1"
                         send("CAMPONG " + token + " v%d" % BRIDGE_VERSION)
+                    elif usb_text.startswith("CAMCOUNT"):
+                        try:
+                            if menu:
+                                menu.show_countdown(3)
+                        except Exception:
+                            pass
+                        send("CAMACK count")
                     elif usb_text.startswith("CAMSNAP"):
                         try:
                             if menu:

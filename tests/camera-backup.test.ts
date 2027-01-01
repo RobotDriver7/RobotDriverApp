@@ -80,8 +80,9 @@ describe("camera original backup", () => {
     }, target);
     expect(restorePlan(saved.backup)).toEqual({
       writeMain: null,
+      writeBoot: "# stock boot\n",
       removeMain: true,
-      removeBridgeFiles: ["bridge.py", "menu.py", "main.py.bak"],
+      removeBridgeFiles: ["bridge.py", "menu.py", "main.py.bak", "rd_boot.log"],
     });
   });
 
@@ -141,6 +142,7 @@ describe("camera source and buttons", () => {
     expect(CAMERA_START_SCRIPT).toMatch(/unlabeled button about 2 seconds/);
     expect(cameraButtonForStep("reset")).not.toMatch(/power the arm off/);
     expect(CAMERA_START_SCRIPT).toMatch(/Do not press Standby/);
+    expect(CAMERA_START_SCRIPT).toMatch(/powers on/);
     expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
     expect(html).toMatch(/id="camera-source"/);
     expect(html).toMatch(/Hold the unlabeled button about 2 seconds/);

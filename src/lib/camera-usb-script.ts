@@ -44,13 +44,21 @@ export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: 
   });
 }
 
-/** Take a picture from the running camera script over the phone USB cable. */
-export async function snapCameraUsbScript(timeoutMs = 12000): Promise<Uint8Array> {
+/** Show the same 3-second countdown on the camera, then take the picture. */
+export async function countdownAndSnapCameraUsb(
+  onTick: (left: number) => void,
+  timeoutMs = 12000,
+): Promise<Uint8Array> {
   return withUsbScript(async (write, lines) => {
     const state = emptyAssembly();
     await write("CAMPING 1");
     const pong = await waitFor(lines, (item) => /\bCAMPONG\b/i.test(item), 2500);
     if (!pong) throw new Error("The camera script did not answer on the phone USB cable.");
+    await write("CAMCOUNT 3");
+    for (const left of [3, 2, 1]) {
+      onTick(left);
+      await sleep(1000);
+    }
     await write("CAMSNAP 35 half");
     const started = Date.now();
     let seen = 0;
@@ -61,4 +69,9 @@ export async function snapCameraUsbScript(timeoutMs = 12000): Promise<Uint8Array
     }
     throw new Error("The camera script answered, but the USB picture did not finish.");
   });
+}
+
+/** Take a picture from the running camera script over the phone USB cable. */
+export async function snapCameraUsbScript(timeoutMs = 12000): Promise<Uint8Array> {
+  return countdownAndSnapCameraUsb(() => undefined, timeoutMs);
 }

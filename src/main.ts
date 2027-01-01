@@ -82,7 +82,9 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
-import { pingCameraUsbScript, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { countdownAndSnapCameraUsb, pingCameraUsbScript, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
+import { sleep } from "./lib/camera-repl";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
 import { retryCameraInstall } from "./lib/camera-retry";
 import { calibrationFromPicks, pointerBlockReason, pointerCommand, POINTER_LEVELS } from "./lib/pointer";
@@ -10230,39 +10232,49 @@ function showCameraButtonHelp(show: boolean): void {
   showPlugButton("plug-restore", show);
 }
 
+async function waitForCameraScript(attempts = 6): Promise<{ version: number | null; line: string }> {
+  let last = "No reply arrived.";
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    plugStatus(`Waiting for the camera script, try ${attempt} of ${attempts}…`);
+    logBle(`setup: camera script ping ${attempt} of ${attempts}`);
+    try {
+      const ping = await pingCameraUsbScript(2000);
+      logBle(`setup: camera script ping reply ${ping.line || "none"}`);
+      if (ping.running) return { version: ping.version, line: ping.line };
+      last = "The camera script did not answer CAMPING.";
+    } catch (error) {
+      last = error instanceof Error ? error.message : last;
+      logBle(`setup: camera script ping failed: ${last}`);
+    }
+    await sleep(700);
+  }
+  throw new Error(cameraConnectFailure("Wait for the camera script", last));
+}
+
 async function finishCameraFrame(mock: boolean): Promise<void> {
   setPlugStep("frame", "active");
   showCameraButtonHelp(false);
   let bytes: Uint8Array | null = null;
   if (!mock) {
     try {
-      plugStatus("Starting the camera script on the phone USB cable…");
-      await startCameraSoftware(plugStatus, false);
-    } catch (error) {
-      logBle(`setup: camera script start skipped: ${error instanceof Error ? error.message : "start"}`);
-    }
-    await disconnectCameraInstall();
-    try {
-      plugStatus("Asking the camera script for a picture over the phone USB cable…");
-      const ping = await pingCameraUsbScript();
-      if (!ping.running) {
-        showCameraButtonHelp(true);
-        throw new Error("The camera script is not answering on the phone USB cable. If the HUENIT home screen is showing, hold the unlabeled button about 2 seconds, then tap Retry.");
-      }
-      logBle(`setup: camera USB script answered ${ping.line}`);
-      bytes = await snapCameraUsbScript();
+      setPlugStep("countdown", "active");
+      bytes = await countdownAndSnapCameraUsb((left) => {
+        plugStatus(`Countdown ${left}`);
+        logBle(`setup: countdown ${left}`);
+      });
+      setPlugStep("countdown", "done");
     } catch (error) {
       const message = error instanceof Error ? error.message : "USB picture failed";
       logBle(`setup: camera USB picture failed: ${message}`);
       showCameraButtonHelp(true);
-      throw new Error(message);
+      throw new Error(cameraConnectFailure("Take a test picture", message));
     }
   } else {
     bytes = await captureCameraTestPicture(plugStatus, true);
   }
   if (!bytes) {
     showCameraButtonHelp(true);
-    throw new Error("The test picture did not arrive on the phone USB cable.");
+    throw new Error(cameraConnectFailure("Take a test picture", "The picture bytes did not arrive."));
   }
   const image = $("plug-frame") as HTMLImageElement;
   image.src = URL.createObjectURL(new Blob([jpegBuffer(bytes)], { type: "image/jpeg" }));
@@ -10294,17 +10306,43 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       throw new Error("The real camera did not open. The mock camera was not used.");
     }
     setPlugStep("open", "done");
-    setPlugStep("repl", "done");
-    setPlugStep("version", "active");
-    const installed = await readInstalledCameraVersion(plugStatus, mock);
-    setPlugStep("version", "done");
-    const needsUpdate = cameraNeedsUpdate(installed);
+    let pingVersion: number | null = null;
+    if (!mock) {
+      await disconnectCameraInstall();
+      try {
+        const early = await pingCameraUsbScript(1500);
+        pingVersion = early.version;
+        logBle(`setup: early camera ping ${early.line || "none"}`);
+      } catch (error) {
+        logBle(`setup: early camera ping failed: ${error instanceof Error ? error.message : "ping"}`);
+      }
+    }
+    let fileVersion: number | null = null;
+    if (planCameraConnect({ pingVersion, fileVersion: null }) !== "skip-install") {
+      setPlugStep("repl", "active");
+      await connectCameraInstall(plugStatus, mock, !mock);
+      setPlugStep("repl", "done");
+      setPlugStep("version", "active");
+      fileVersion = await readInstalledCameraVersion(plugStatus, mock);
+      setPlugStep("version", "done");
+    } else {
+      setPlugStep("repl", "done");
+      setPlugStep("version", "done");
+      plugStatus(`Camera script answered version ${pingVersion}. Install skipped.`);
+      logBle(`setup: version skip, script v${pingVersion}`);
+    }
+    const plan = planCameraConnect({ pingVersion, fileVersion });
+    const needsUpdate = plan === "install";
     plugSteps = cameraSetupSteps(needsUpdate).map((step) => (
       step.id === "open" || step.id === "repl" || step.id === "version" ? { ...step, state: "done" } : step
     ));
     paintPlugSteps();
-    if (!needsUpdate) {
+    if (plan === "skip-install") {
       plugStatus("Camera is up to date.");
+    } else if (plan === "start-only") {
+      plugStatus("Camera files are current. Starting the script.");
+      logBle("setup: files current, starting script without install");
+      await startCameraSoftware(plugStatus, mock);
     } else {
       setPlugStep("backup", "active");
       await backupCameraMain(plugStatus, mock);
@@ -10316,15 +10354,11 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       $("plug-backup-details").classList.toggle("hidden", !backed);
       setPlugStep("backup", "done");
       showPlugButton("plug-export", true);
-      plugStatus("Backup is saved on this phone. Tap Install update to write the camera.");
-      setPlugStep("install", "active");
-      const accepted = await waitForPlugTap("plug-install");
-      showPlugButton("plug-install", false);
-      if (!accepted) throw new Error("Install update was cancelled. The camera was not written.");
       try {
         const result = await retryCameraInstall(async (attempt) => {
           setPlugStep("install", "active");
           plugStatus(`Installing camera update, attempt ${attempt} of 3.`);
+          logBle(`setup: install attempt ${attempt}`);
           if (attempt > 1) await connectCameraInstall(plugStatus, mock, !mock);
           const installedNow = await installCameraBridge(plugStatus, mock);
           setPlugStep("install", "done");
@@ -10336,11 +10370,19 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         if (!result.version) throw new Error("The camera did not report the new version.");
       } catch (error) {
         setPlugStep("verify", "fail");
-        plugStatus("Install failed after 3 attempts. Restoring the camera backup.");
+        const reason = error instanceof Error ? error.message : "install failed";
+        plugStatus(cameraConnectFailure("Install update", reason));
         await connectCameraInstall(plugStatus, mock, !mock);
         await restoreCameraBridge(plugStatus, mock);
-        throw error;
+        throw new Error(cameraConnectFailure("Install update", reason));
       }
+      await startCameraSoftware(plugStatus, mock);
+    }
+    if (!mock) {
+      setPlugStep("wait", "active");
+      const heard = await waitForCameraScript();
+      setPlugStep("wait", "done");
+      logBle(`setup: camera script ready ${heard.line}`);
     }
     await finishCameraFrame(mock);
     setPlugStep("done", "done");

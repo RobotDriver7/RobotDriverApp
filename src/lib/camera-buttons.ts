@@ -15,7 +15,7 @@ export const CAMERA_BUTTON_GUIDE =
   "Two buttons sit on the camera. Standby is power/reset: a short press stops a running script and returns to the HUENIT home screen. The unlabeled button starts uploaded code: hold it about 2 seconds at the home screen. A short press of the unlabeled button does not start the script.";
 
 export const CAMERA_START_SCRIPT =
-  "Wait until the HUENIT home screen is showing, then hold the unlabeled button about 2 seconds. Do not press Standby for this step. Amber eyes mean the launcher failed.";
+  "RobotDriver starts when the camera powers on. To return from the stock HUENIT screen, hold the unlabeled button about 2 seconds. Do not press Standby for that step. Amber eyes mean the launcher failed.";
 
 export const CAMERA_RESET_STANDBY =
   "If the camera stays on the loading screen, short-press Standby once and wait for the home screen. If it is still stuck, unplug the camera, wait 5 seconds, and connect it again to the phone or to the arm.";

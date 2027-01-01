@@ -163,7 +163,11 @@ for label, screen, index in (
     box = menu._tile_box(index)
     tap(319 - (box[0] + 20), 239 - (box[1] + 20))
     assert menu.state["screen"] == screen, (label, menu.state["screen"])
-    tap(319 - 260, 239 - 14)
-    assert menu.state["screen"] == "home", label
+    if screen != "homeout":
+        tap(319 - 260, 239 - 14)
+        assert menu.state["screen"] == "home", label
+    else:
+        tap(319 - 260, 239 - 14)
+        assert menu.state["screen"] == "home", label
 
 print("menu touch ok")

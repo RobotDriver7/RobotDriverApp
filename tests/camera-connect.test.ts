@@ -1,0 +1,65 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { CAMERA_BRIDGE_VERSION } from "../src/lib/camera-bridge";
+import { cameraConnectFailure, planCameraConnect } from "../src/lib/camera-connect";
+import { completeOriginalBootBackup, memoryBackupStore, readOriginalStockBackup, saveOriginalStockBackup } from "../src/lib/camera-backup";
+
+const boot = readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8");
+const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
+const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8");
+
+describe("camera connect flow", () => {
+  it("skips install when the running script already reports the current version", () => {
+    expect(planCameraConnect({ pingVersion: CAMERA_BRIDGE_VERSION, fileVersion: null })).toBe("skip-install");
+    expect(planCameraConnect({ pingVersion: null, fileVersion: CAMERA_BRIDGE_VERSION })).toBe("start-only");
+    expect(planCameraConnect({ pingVersion: null, fileVersion: CAMERA_BRIDGE_VERSION - 1 })).toBe("install");
+    expect(planCameraConnect({ pingVersion: null, fileVersion: 0 })).toBe("install");
+  });
+
+  it("names the failed step in plain words", () => {
+    expect(cameraConnectFailure("Wait for the camera script", "No CAMPONG reply arrived.")).toBe(
+      "Wait for the camera script failed. No CAMPONG reply arrived.",
+    );
+  });
+
+  it("counts down on the phone and the camera before the test picture", () => {
+    expect(main).toMatch(/countdownAndSnapCameraUsb/);
+    expect(main).toMatch(/Countdown/);
+    expect(bridge).toMatch(/CAMCOUNT/);
+    expect(bridge).toMatch(/show_countdown/);
+  });
+
+  it("does not reset the camera during install or restore", () => {
+    expect(install).not.toMatch(/softResetCamera\(active/);
+    expect(install).toMatch(/original boot\.py/i);
+    expect(boot).toMatch(/rd_original_boot\.py/);
+    expect(boot).toMatch(/unlabeled button held/);
+    expect(boot).toMatch(/rd_session_stock/);
+    const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
+    expect(menu).toMatch(/rd_session_stock/);
+    expect(menu).toMatch(/Next power-on starts RobotDriver/);
+    expect(menu).not.toMatch(/open\([^\)]*boot\.py/);
+  });
+
+  it("fills a missing boot.py backup once and then leaves it unchanged", () => {
+    const data = new Map<string, string>();
+    const target = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        data.set(key, value);
+      },
+    };
+    saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/boot.py", text: "" }],
+      mainText: null,
+      bootText: "",
+    }, target);
+    const filled = completeOriginalBootBackup("# stock boot\n", target);
+    expect(filled?.bootText).toBe("# stock boot\n");
+    const again = completeOriginalBootBackup("# other boot\n", target);
+    expect(again?.bootText).toBe("# stock boot\n");
+    expect(readOriginalStockBackup(target)?.bootText).toBe("# stock boot\n");
+  });
+});

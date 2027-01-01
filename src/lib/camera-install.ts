@@ -4,7 +4,6 @@ import { logBle } from "./bluetooth";
 import {
   CAMERA_LIST_TIMEOUT_MS,
   CAMERA_REPL_BAUD,
-  CAMERA_RESET_WAIT_MS,
   RawRepl,
   cameraBackupPaths,
   cameraFilePath,
@@ -34,9 +33,11 @@ import { base64ToBytes } from "./camera-repl";
 import {
   CAMERA_ORIGINAL_EXPORT_NAME,
   cameraOriginalPaths,
+  completeOriginalBootBackup,
   importOriginalStockBackup,
   knownStockBackupInput,
   looksLikeBridgeMain,
+  looksLikeStockBoot,
   originalFromCameraCopies,
   readOriginalStockBackup,
   restorePlan,
@@ -289,21 +290,6 @@ async function requireSession(onStatus: (text: string) => void, preferMock: bool
   return session;
 }
 
-async function softResetCamera(active: CameraSession, preferMock: boolean, onStatus: (text: string) => void): Promise<void> {
-  onStatus("Restarting the camera…");
-  try {
-    await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 2000 : 4000);
-  } catch (error) {
-    logBle(`camera soft reset ended the USB reply: ${error instanceof Error ? error.message : "reset"}`);
-    try {
-      await active.repl.write("\x04");
-    } catch {
-      // The camera often drops the port as it restarts.
-    }
-  }
-  await sleep(preferMock ? 20 : CAMERA_RESET_WAIT_MS);
-}
-
 async function loadCameraText(path: string): Promise<string> {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`Could not load ${path}.`);
@@ -489,13 +475,27 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const current = await backupDiscoveredFiles(active.repl, onStatus);
   const root = cameraRoot || rememberedCameraRoot() || "/flash";
   const mainPath = cameraFilePath(root, "main.py");
-  const original = readOriginalStockBackup();
+  let original = readOriginalStockBackup();
   if (!original) throw new Error("Install stopped. The original stock backup is missing.");
+  const previousHash = original.hash;
+  if (!original.bootText.trim()) {
+    const liveBoot = await readCameraFile(active.repl, cameraFilePath(root, "boot.py"));
+    original = completeOriginalBootBackup(liveBoot) || original;
+    if (original.bootText.trim()) {
+      await writeCameraFile(active.repl, cameraOriginalPaths(root).boot, original.bootText);
+      await verifyCameraFile(active.repl, cameraOriginalPaths(root).boot, original.bootText);
+      onStatus("Original boot.py saved and checked. It will not be replaced.");
+    }
+  }
   const paths = cameraOriginalPaths(root);
   try {
     const existing = await readCameraFile(active.repl, paths.mark);
-    if (existing.trim() && existing.trim() !== original.hash) {
+    if (existing.trim() && existing.trim() !== original.hash && existing.trim() !== previousHash) {
       throw new Error("The camera already has a different original-stock mark. Install stopped so that mark is not overwritten.");
+    }
+    if (existing.trim() === previousHash && previousHash !== original.hash) {
+      await writeCameraFile(active.repl, paths.mark, original.hash);
+      await verifyCameraFile(active.repl, paths.mark, original.hash);
     }
   } catch (error) {
     if (error instanceof Error && /original-stock mark/.test(error.message)) throw error;
@@ -513,10 +513,24 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   if (original.hadMain && !looksLikeBridgeMain(original.mainText)) {
     onStatus("Original stock backup is already saved and will not be replaced.");
   }
-  onStatus("Backup saved. Writing the camera update…");
+  if (!original.bootText.trim() || !looksLikeStockBoot(original.bootText)) {
+    throw new Error("Install stopped. The original boot.py was not backed up, so boot.py was not changed.");
+  }
+  const bootPath = cameraFilePath(root, "boot.py");
+  let liveBoot = "";
+  try {
+    liveBoot = await readCameraFile(active.repl, bootPath);
+  } catch {
+    liveBoot = "";
+  }
+  if (liveBoot && looksLikeStockBoot(liveBoot) && liveBoot !== original.bootText) {
+    throw new Error("Install stopped. The camera boot.py does not match the saved original.");
+  }
+  onStatus("Original boot.py is backed up. Writing the camera update…");
   const bridge = relocateCameraSource(await loadCameraText("/camera/bridge.py"), root);
   const menu = relocateCameraSource(await loadCameraText("/camera/menu.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
+  const boot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
   });
@@ -531,11 +545,19 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, mainPath, main);
+  onStatus("Writing the camera boot launcher…");
+  await writeCameraFile(active.repl, bootPath, boot, true, (done, total) => {
+    onStatus(`Writing the camera boot launcher, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, bootPath, boot);
+  const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
+  if (savedBoot !== original.bootText) {
+    throw new Error("Install stopped. The saved original boot.py did not match after the write.");
+  }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
-  await softResetCamera(active, preferMock, onStatus);
   await disconnectCameraInstall();
-  onStatus(`Camera update installed. Version ${version}. ${CAMERA_START_SCRIPT}`);
+  onStatus(`Camera update installed. Version ${version}. The camera script starts at the next power-on, and setup starts it now without a reset.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
 
@@ -552,6 +574,13 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
   }
   const plan = restorePlan(original);
   onStatus("Restoring the original stock camera files…");
+  if (!plan.writeBoot) {
+    throw new Error("Restore stopped. The saved original boot.py is missing, so boot.py was left unchanged.");
+  }
+  await writeCameraFile(active.repl, cameraFilePath(root, "boot.py"), plan.writeBoot, true, (done, total) => {
+    onStatus(`Restoring boot.py, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "boot.py"), plan.writeBoot);
   if (plan.removeMain) {
     try {
       await execRaw(active.repl, `import os\nos.remove(${JSON.stringify(cameraFilePath(root, "main.py"))})`, CAMERA_LIST_TIMEOUT_MS);
@@ -571,9 +600,8 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
       // The factory camera may not have included this RobotDriver file.
     }
   }
-  await softResetCamera(active, preferMock, onStatus);
   await disconnectCameraInstall();
-  onStatus(`Original camera software restored. ${CAMERA_RESET_STANDBY}`);
+  onStatus("Original camera software restored, including boot.py. Unplug the camera, wait 5 seconds, and connect it again so the stock software starts.");
 }
 
 export async function checkCameraBridgeVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {

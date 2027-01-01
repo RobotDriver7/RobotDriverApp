@@ -29,6 +29,7 @@ TILES = (
 
 BACK_BOX = (220, 2, 96, 26)
 SNAP_BOX = (8, 196, 120, 36)
+STOCK_BOX = (8, 188, 180, 40)
 
 state = {
     "screen": "home",
@@ -111,6 +112,19 @@ def set_status(phone=None, streaming=None, model=None):
 
 def set_mode(mode):
     state["status"] = mode or "Ready"
+
+
+def show_countdown(seconds=3):
+    try:
+        import time
+        for left in range(int(seconds), 0, -1):
+            canvas = _blank()
+            canvas.draw_string(120, 90, str(left), color=GOLD, scale=4)
+            canvas.draw_string(70, 150, "Test picture", color=INK, scale=1)
+            _show(canvas)
+            time.sleep(1)
+    except Exception:
+        pass
 
 
 def _status_line():
@@ -336,7 +350,7 @@ def _tap_home(x, y):
             state["screen"] = tile[1]
             state["note"] = ""
             if tile[1] == "homeout":
-                state["note"] = "Short-press Standby for the HUENIT home screen"
+                state["note"] = "This visit only. Next power-on returns to RobotDriver."
             return True
     _mark_press(x, y, None)
     return False
@@ -421,9 +435,33 @@ def _sensor():
         return False
 
 
+def _leave_to_stock():
+    # Session only. The launcher file is left unchanged.
+    try:
+        f = open("/flash/rd_session_stock", "w")
+        f.write("1")
+        f.close()
+    except Exception:
+        state["note"] = "Could not open HUENIT home"
+        return
+    try:
+        import machine
+        machine.reset()
+    except Exception:
+        state["note"] = "Unplug and reconnect for HUENIT home"
+
+
 def _handle_tap(screen, x, y):
     if screen == "home":
         _tap_home(x, y)
+    elif screen == "homeout":
+        if _tap_back(x, y):
+            return
+        if _hit(x, y, STOCK_BOX):
+            _mark_press(x, y, STOCK_BOX)
+            _leave_to_stock()
+        else:
+            _mark_press(x, y, None)
     elif screen == "snap":
         if _tap_back(x, y):
             return
@@ -465,11 +503,15 @@ def tick():
             _draw_text(canvas, "About", _about_rows())
         elif screen == "homeout":
             _draw_text(canvas, "HUENIT home", (
-                "This stops the RobotDriver screen.",
-                "Short-press Standby once.",
-                "Wait for the HUENIT home screen.",
+                "Opens the stock HUENIT app now.",
+                "Next power-on starts RobotDriver.",
+                "To return sooner, hold the unlabeled",
+                "button about 2 seconds, or use the phone.",
                 state["note"],
             ))
+            fill = TILE_PRESS if _pressed(STOCK_BOX) else TILE
+            canvas.draw_rectangle(STOCK_BOX[0], STOCK_BOX[1], STOCK_BOX[2], STOCK_BOX[3], color=fill, fill=True)
+            canvas.draw_string(18, 200, "Open HUENIT", color=INK, scale=1)
         else:
             _draw_home(canvas)
         _draw_ripple(canvas)
