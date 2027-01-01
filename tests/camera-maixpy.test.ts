@@ -42,6 +42,10 @@ describe("MaixPy camera scripts", () => {
     expect(output).toMatch(/heap budget ok/);
     const stages = execFileSync("python3", ["tests/maixpy_stages_mock.py"], { encoding: "utf8" });
     expect(stages).toMatch(/stages ok/);
+    const loop = execFileSync("python3", ["tests/maixpy_loop_mock.py"], { encoding: "utf8" });
+    expect(loop).toMatch(/loop heap flat/);
+    expect(bridge).toMatch(/read_chunk/);
+    expect(bridge).not.toMatch(/buf \+=/);
     expect(bridge).toMatch(/release_for_capture/);
     expect(bridge).toMatch(/CAMREPL/);
     expect(bridge).toMatch(/ERR/);
@@ -57,7 +61,10 @@ describe("MaixPy camera scripts", () => {
     expect(heap).toMatch(/gc_heap_size\(\)/);
     expect(heap).toMatch(/freq\.conf\.bak/);
     expect(heap).not.toMatch(/gc_heap_size\([^)]/);
-    expect(boot).toMatch(/backup_freq_once/);
+    const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
+    expect(boot).toMatch(/launch-auto/);
+    expect(main).toMatch(/launch-manual/);
     expect(boot).not.toMatch(/gc_heap_size\(/);
+    expect(main).not.toMatch(/gc_heap_size\(/);
   });
 });

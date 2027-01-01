@@ -1,12 +1,22 @@
 # RobotDriver camera launcher.
-# Setup starts this script itself. No button press is required for the picture.
-# To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.
-# Standby is not used to start the script. A stuck loading screen is cleared with a short Standby press.
+# The factory screen starts first. This script runs after Standby returns to
+# HUENIT home and the unlabeled button is held about 2 seconds, or after the
+# phone starts the script. Stock firmware starts this file. boot.py is left stock.
 try:
     import gc
     gc.collect()
+    try:
+        import rd_heap
+        rd_heap.log("launch-manual")
+    except Exception:
+        pass
     import bridge
 except Exception as e:
+    try:
+        import rd_heap
+        rd_heap.log("launch-manual-fail", e)
+    except Exception:
+        pass
     try:
         import led
         led.init()

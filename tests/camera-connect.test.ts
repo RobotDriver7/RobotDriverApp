@@ -37,18 +37,22 @@ describe("camera connect flow", () => {
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
     expect(menu).toMatch(/show_error/);
     expect(menu).toMatch(/gc\.collect/);
-    expect(boot).toMatch(/no BOOT_KEY/);
+    expect(boot).toMatch(/rd_auto_launch/);
   });
 
   it("does not reset the camera during install or restore", () => {
     expect(install).not.toMatch(/softResetCamera\(active/);
     expect(install).toMatch(/original boot\.py/i);
     expect(boot).toMatch(/rd_original_boot\.py/);
-    expect(boot).toMatch(/unlabeled button held/);
-    expect(boot).toMatch(/rd_session_stock/);
+    expect(boot).toMatch(/rd_auto_launch/);
+    expect(boot).toMatch(/launch-auto/);
+    const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
+    expect(main).toMatch(/launch-manual/);
+    expect(install).toMatch(/Restoring stock boot\.py/);
+    expect(install).not.toMatch(/Writing the camera boot launcher/);
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
     expect(menu).toMatch(/rd_session_stock/);
-    expect(menu).toMatch(/Next power-on starts RobotDriver/);
+    expect(menu).toMatch(/Hold the unlabeled button/);
     expect(menu).not.toMatch(/open\([^\)]*boot\.py/);
   });
 

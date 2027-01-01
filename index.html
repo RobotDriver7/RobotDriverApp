@@ -870,7 +870,7 @@
                 <strong>3. Put the camera back</strong>
                 <button class="help-btn" type="button" data-help="Power the arm with DC before attaching the camera. Amber eyes mean the bridge did not start. Over Bluetooth with no replies, watch the frame trace. Stop still turns the laser off on the arm." aria-label="About putting the camera back">?</button>
               </div>
-              <p class="note">3. Power the arm, then put the camera back.</p>
+              <p class="note">3. Standby once, then hold the unlabeled button 2 seconds.</p>
             </li>
           </ol>
           <button id="camera-zip" type="button">Download bridge files (.zip)</button>
@@ -1021,7 +1021,8 @@
             <summary>Advanced camera</summary>
             <p class="note">The camera can send a picture after its software starts. The optional camera update can find the workpiece through the arm.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
-            <p class="note">Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. If the loading screen stays stuck, short-press Standby once.</p>
+            <p class="note">Press Standby once for HUENIT home. Hold the unlabeled button for 2 seconds.</p>
+            <label class="check"><input id="camera-auto-launch" type="checkbox" disabled /> Auto-launch stays off until it is proven</label>
             <button id="camera-open-tools" type="button">Open camera installer</button>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera USB</button>

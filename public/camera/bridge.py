@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 14
+BRIDGE_VERSION = 15
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -111,12 +111,16 @@ def send_wait(text):
     # one line at a time: Marlin answers "ok" on THIS port when it has taken the line (keeps its small RX buffer from overflowing)
     u.write(("M118 P0 " + text + "\n").encode())
     t = time.ticks_ms()
-    got = b""
+    got = bytearray(64)
+    n = 0
     while time.ticks_diff(time.ticks_ms(), t) < 500:
-        d = u.read()
+        d = u.read(32)
         if d:
-            got += d
-            if b"ok" in got:
+            for b in d:
+                if n < 64:
+                    got[n] = b
+                    n += 1
+            if b"ok" in got[:n]:
                 return True
     return False
 
@@ -300,7 +304,9 @@ load_lab()
 col = COLORS["green"]
 rec = 0
 lit = None
-buf = b""
+import rd_uart
+arm_ring = rd_uart.Ring()
+usb_rings = [rd_uart.Ring() for _ in usb_ports]
 n = 0
 t0 = time.ticks_ms()
 last_beat = time.ticks_add(t0, -3000)
@@ -309,7 +315,6 @@ for port in usb_ports:
     reply_port = port
     send("CAMREADY v%d" % BRIDGE_VERSION)
 reply_port = None
-usb_bufs = [b"" for _ in usb_ports]
 exit_to_repl = False
 
 
@@ -331,14 +336,21 @@ def pong_line(token):
 
 
 def want_repl(raw):
-    return raw and (b"\x03" in raw)
+    if not raw:
+        return False
+    for b in raw:
+        if b == 3:
+            return True
+    return False
 
 
 while True:
     try:
-        d = u.read()
+        arm_chunk = rd_uart.read_chunk(u, arm_ring.scratch)
+        if arm_chunk:
+            arm_ring.push(arm_chunk)
         for index, port in enumerate(usb_ports):
-            usb_d = port.read()
+            usb_d = rd_uart.read_chunk(port, usb_rings[index].scratch)
             if not usb_d:
                 continue
             if want_repl(usb_d):
@@ -347,11 +359,11 @@ while True:
                 reply_port = None
                 exit_to_repl = True
                 break
-            usb_bufs[index] += usb_d
-            if len(usb_bufs[index]) > 1024:
-                usb_bufs[index] = usb_bufs[index][-512:]
-            while b"\n" in usb_bufs[index]:
-                usb_line, usb_bufs[index] = usb_bufs[index].split(b"\n", 1)
+            usb_rings[index].push(usb_d)
+            while True:
+                usb_line = usb_rings[index].pop_line()
+                if usb_line is None:
+                    break
                 try:
                     usb_text = usb_line.decode().strip()
                 except Exception:
@@ -396,13 +408,11 @@ while True:
                                 menu.set_mode("Failed")
                             send("CAMERR " + str(e)[:40].replace(" ", "_"))
                     reply_port = None
-        if d:
+        while True:
+            line = arm_ring.pop_line()
+            if line is None:
+                break
             reply_port = None
-            buf += d
-            if len(buf) > 1024:
-                buf = buf[-512:]
-        while b"\n" in buf:
-            line, buf = buf.split(b"\n", 1)
             try:
                 s = line.decode().strip()
             except Exception:
@@ -429,13 +439,13 @@ while True:
                         find_work()
                     except Exception as e:
                         send("CAMERR " + str(e)[:40].replace(" ", "_"))
-                buf = b""
+                arm_ring.clear()
             elif s.startswith("CAMCAL"):
                 try:
                     calibrate_lab()
                 except Exception as e:
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
-                buf = b""
+                arm_ring.clear()
             elif s.startswith("CAMREG "):
                 try:
                     parts = s.split()
@@ -478,7 +488,7 @@ while True:
                     except Exception:
                         pass
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
-                buf = b""
+                arm_ring.clear()
             elif s.startswith("CAMSNAP") or s.startswith("M118 P0 CAMSNAP") or s.startswith("M118 CAMSNAP"):
                 try:
                     if menu:
@@ -493,7 +503,7 @@ while True:
                     if menu:
                         menu.set_mode("Failed")
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
-                buf = b""
+                arm_ring.clear()
             elif s.startswith("CAMREPL") or s.startswith("CAMEXIT"):
                 send("CAMACK repl")
                 exit_to_repl = True
@@ -521,6 +531,11 @@ while True:
                 menu.set_mode("Ready")
             menu.set_status(model="Bridge" if rec else "")
             menu.tick()
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
         if exit_to_repl:
             break
     except Exception as e:
@@ -543,7 +558,7 @@ while True:
         # CAMSNAP, and CAMREPL still have to be read.
         try:
             for index, port in enumerate(usb_ports):
-                usb_d = port.read()
+                usb_d = rd_uart.read_chunk(port, usb_rings[index].scratch)
                 if not usb_d:
                     continue
                 if want_repl(usb_d) or b"CAMREPL" in usb_d or b"CAMEXIT" in usb_d:
@@ -552,17 +567,20 @@ while True:
                     reply_port = None
                     exit_to_repl = True
                     break
-                usb_bufs[index] += usb_d
-                if b"CAMPING" in usb_bufs[index]:
+                usb_rings[index].push(usb_d)
+                usb_line = usb_rings[index].pop_line()
+                if usb_line is None:
+                    continue
+                if b"CAMPING" in usb_line:
                     reply_port = port
                     send(pong_line("1"))
                     reply_port = None
-                    usb_bufs[index] = b""
-                elif b"CAMLOG" in usb_bufs[index]:
+                    usb_rings[index].clear()
+                elif b"CAMLOG" in usb_line:
                     reply_port = port
                     send("CAMLOG " + (crash_text() or "none")[:400])
                     reply_port = None
-                    usb_bufs[index] = b""
+                    usb_rings[index].clear()
         except Exception:
             pass
         if exit_to_repl:

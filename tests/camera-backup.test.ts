@@ -82,7 +82,7 @@ describe("camera original backup", () => {
       writeMain: null,
       writeBoot: "# stock boot\n",
       removeMain: true,
-      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_find.py", "rd_job.py", "main.py.bak", "rd_boot.log"],
+      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_find.py", "rd_job.py", "main.py.bak", "rd_boot.log"],
     });
   });
 
@@ -139,13 +139,14 @@ describe("camera source and buttons", () => {
   });
 
   it("names Standby and the unlabeled button in the app", () => {
-    expect(CAMERA_START_SCRIPT).toMatch(/No button press is required/);
+    expect(CAMERA_START_SCRIPT).toMatch(/Hold the unlabeled button for 2 seconds/);
     expect(cameraButtonForStep("reset")).not.toMatch(/power the arm off/);
     expect(CAMERA_START_SCRIPT).toMatch(/phone USB cable/);
     expect(CAMERA_START_SCRIPT).toMatch(/arm is not used/);
     expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
     expect(html).toMatch(/id="camera-source"/);
-    expect(html).toMatch(/hold the unlabeled button while the camera starts/);
+    expect(html).toMatch(/Hold the unlabeled button for 2 seconds/);
+    expect(html).toMatch(/id="camera-auto-launch"/);
     expect(html).toMatch(/id="lineup-preview"/);
     expect(html).toMatch(/id="nudge-up"/);
     expect(html).toMatch(/id="scale-up"/);

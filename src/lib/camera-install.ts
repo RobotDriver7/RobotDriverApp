@@ -541,8 +541,8 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const find = relocateCameraSource(await loadCameraText("/camera/rd_find.py"), root);
   const job = relocateCameraSource(await loadCameraText("/camera/rd_job.py"), root);
   const heap = relocateCameraSource(await loadCameraText("/camera/rd_heap.py"), root);
+  const uart = relocateCameraSource(await loadCameraText("/camera/rd_uart.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
-  const boot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
   });
@@ -552,6 +552,10 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera heap log, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "rd_heap.py"), heap);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_uart.py"), uart, true, (done, total) => {
+    onStatus(`Writing the camera serial buffer, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_uart.py"), uart);
   onStatus("Writing the screen…");
   await writeCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu, true, (done, total) => {
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
@@ -571,19 +575,23 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, mainPath, main);
-  onStatus("Writing the camera boot launcher…");
-  await writeCameraFile(active.repl, bootPath, boot, true, (done, total) => {
-    onStatus(`Writing the camera boot launcher, part ${done} of ${total}…`);
+  onStatus("Restoring stock boot.py so the camera opens HUENIT home.");
+  await writeCameraFile(active.repl, bootPath, original.bootText, true, (done, total) => {
+    onStatus(`Restoring stock boot.py, part ${done} of ${total}…`);
   });
-  await verifyCameraFile(active.repl, bootPath, boot);
+  await verifyCameraFile(active.repl, bootPath, original.bootText);
   const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
   if (savedBoot !== original.bootText) {
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
+  const restoredBoot = await readCameraFile(active.repl, bootPath);
+  if (restoredBoot !== original.bootText) {
+    throw new Error("Install stopped. Stock boot.py was not restored.");
+  }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   await disconnectCameraInstall();
-  onStatus(`Camera update installed. Version ${version}. The camera script starts at the next power-on, and setup starts it now without a reset.`);
+  onStatus(`Camera update installed. Version ${version}. Stock boot.py is restored. Press Standby once, then hold the unlabeled button for 2 seconds.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
 }
 
@@ -644,7 +652,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "rd_heap.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),

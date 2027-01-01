@@ -82,9 +82,9 @@ def _arm(cmd):
     t = time.ticks_ms()
     got = b""
     while time.ticks_diff(time.ticks_ms(), t) < 8000:
-        d = bridge.u.read()
+        d = bridge.u.read(32)
         if d:
-            got += d
+            got = (got + d)[-80:]
             if b"CAMJOB STOP" in got:
                 bridge.JOB["stop"] = True
             if b"ok" in got:

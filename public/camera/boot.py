@@ -1,11 +1,8 @@
-# RobotDriver camera boot. The firmware runs this file at power-on, before main.py.
-# Setup starts the script itself. No button press is required for the picture.
-# To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.
-# The next power-on returns to RobotDriver. Standby is not read here.
-# A crash falls back to the saved stock boot.py.
-
-SKIP_HOLD_MS = 1000
-
+# Opt-in auto launcher. Install does not write this file.
+# The proven launch is stock boot.py, then HUENIT home, then hold the unlabeled
+# button so stock firmware starts /flash/main.py. Auto-launch stays off until
+# that path is proven on this camera. Without /flash/rd_auto_launch this file
+# only runs the saved stock boot.py.
 
 def _log(text):
     try:
@@ -14,40 +11,6 @@ def _log(text):
         f.close()
     except Exception:
         pass
-
-
-def _crash(text):
-    _log(text)
-    try:
-        f = open("/flash/rd_crash.txt", "w")
-        f.write(text)
-        f.close()
-    except Exception:
-        pass
-
-
-def _button_held():
-    # Hold the unlabeled button while the camera starts to open the stock app once.
-    # Only a named boot key is trusted. A guessed pin can skip RobotDriver on every boot.
-    try:
-        from board import board_info
-        info = board_info()
-        if not hasattr(info, "BOOT_KEY"):
-            _log("skip check: no BOOT_KEY")
-            return False
-        pin = info.BOOT_KEY
-        from Maix import GPIO
-        from fpioa_manager import fm
-        import time
-        fm.register(pin, fm.fpioa.GPIOHS0, force=True)
-        key = GPIO(GPIO.GPIOHS0, GPIO.IN, GPIO.PULL_UP)
-        if key.value() != 0:
-            return False
-        time.sleep_ms(SKIP_HOLD_MS)
-        return key.value() == 0
-    except Exception as e:
-        _log("skip check failed: " + str(e))
-        return False
 
 
 def _run_stock():
@@ -64,51 +27,32 @@ def _run_stock():
     return False
 
 
-def _session_stock():
-    for path in ("/flash/rd_session_stock", "rd_session_stock"):
-        try:
-            f = open(path)
-            f.close()
-        except Exception:
-            continue
-        try:
-            import os
-            os.remove(path)
-        except Exception:
-            pass
-        _log("session: HUENIT home for this boot only")
+def _opt_in():
+    try:
+        f = open("/flash/rd_auto_launch")
+        f.close()
         return True
-    return False
+    except Exception:
+        return False
 
 
 def launch():
-    if _session_stock():
+    if not _opt_in():
+        _log("launch stock: auto-launch is off")
         _run_stock()
-        return "session"
-    if _button_held():
-        _log("skip: unlabeled button held while the camera started")
-        _run_stock()
-        return "skip"
+        return "stock"
     try:
         import gc
         gc.collect()
         try:
             import rd_heap
-            rd_heap.backup_freq_once()
-            rd_heap.log("boot")
+            rd_heap.log("launch-auto")
         except Exception:
             pass
-        # Import compiles one module. Do not read bridge.py into one big string.
         import bridge
         return "bridge"
     except Exception as e:
-        note = "stage boot import bridge: " + str(e)
-        try:
-            import rd_heap
-            note = rd_heap.line("boot-fail") + " " + note
-        except Exception:
-            pass
-        _crash(note)
+        _log("launch-auto failed: " + str(e))
         _run_stock()
         return "fallback"
 

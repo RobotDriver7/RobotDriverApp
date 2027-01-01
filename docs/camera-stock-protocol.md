@@ -61,6 +61,10 @@ Reused capture and link behavior:
 
 Heap logging writes `gc.mem_free()`, `Maix.utils.heap_free()`, and `utils.gc_heap_size()` into `/flash/rd_crash.txt` at boot, menu, sensor, snap, find, and job. The camera copies `freq.conf` to `freq.conf.bak` once and does not change `freq.conf` or the GC heap size.
 
+## Launch path
+
+v-teach-1 did not replace `boot.py`. The camera booted to HUENIT home. Standby once, then hold the unlabeled button for 2 seconds, and stock firmware started `/flash/main.py`. That launch ran reliably. From v-camera-fix-6, install wrote a RobotDriver `boot.py` that started the bridge at power-on, before the stock launcher had set up the camera. Install now restores the saved stock `boot.py` and writes `main.py` only. Auto-launch stays off. `main.py` logs `launch-manual` heap numbers. The unused auto launcher logs `launch-auto` only if `/flash/rd_auto_launch` is present.
+
 ## Stock camera scripts
 
 Factory `robot.py` talks from the camera to the arm:

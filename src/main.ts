@@ -647,6 +647,8 @@ let locateCount = 0;
 let locateNote = "";
 let locateBusy = false;
 const wakeLock = new ScreenWakeLock();
+let plugBusy = false;
+let cameraWorkBusy = false;
 let activeKind: InterruptKind | null = null;
 let streamSent = 0;
 let streamTotal = 0;
@@ -5580,7 +5582,6 @@ function refreshCameraPortStatus(): void {
   $("camera-port-status").textContent = cameraInstallStatusText();
 }
 
-let cameraWorkBusy = false;
 let cameraWorkPart: { done: number; total: number } | null = null;
 const cameraWorkSteps: SetupStep[] = [
   { id: "connect", label: "Connect", state: "wait" },
@@ -10246,7 +10247,6 @@ function wireBrand(): void {
 }
 let plugSteps: SetupStep[] = [];
 let plugMock = false;
-let plugBusy = false;
 let plugWait: ((ok: boolean) => void) | null = null;
 const plugSeen = new Set<string>();
 

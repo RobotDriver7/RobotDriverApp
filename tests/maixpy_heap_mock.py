@@ -169,8 +169,11 @@ class FakeUart:
     def __init__(self, *args, **kwargs):
         self.lines = []
 
-    def read(self):
+    def read(self, n=None):
         return None
+
+    def readinto(self, buf, nbytes=None):
+        return 0
 
     def write(self, data):
         self.lines.append(data)

@@ -423,7 +423,7 @@ def _tap_home(x, y):
             state["screen"] = tile[1]
             state["note"] = ""
             if tile[1] == "homeout":
-                state["note"] = "This visit only. Next power-on returns to RobotDriver."
+                state["note"] = "Standby returns home. Hold the unlabeled button 2 seconds."
             return True
     _mark_press(x, y, None)
     return False
@@ -593,9 +593,9 @@ def tick():
         elif screen == "homeout":
             _draw_text(canvas, "HUENIT home", (
                 "Opens the stock HUENIT app now.",
-                "Next power-on starts RobotDriver.",
-                "Hold the unlabeled button about 2 seconds,",
-                "or reconnect from this phone, to return.",
+                "Press Standby once for HUENIT home.",
+                "Hold the unlabeled button 2 seconds",
+                "to start RobotDriver again.",
                 state["note"],
             ))
             fill = TILE_PRESS if _pressed(STOCK_BOX) else TILE

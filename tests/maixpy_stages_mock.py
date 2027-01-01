@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAM = os.path.join(ROOT, "public", "camera")
 LIMIT = 20000
 
-for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py", "rd_heap.py"):
+for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py", "rd_heap.py", "rd_uart.py"):
     size = os.path.getsize(os.path.join(CAM, name))
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))
@@ -24,6 +24,12 @@ assert "gc.mem_free" in open(os.path.join(CAM, "rd_heap.py")).read()
 assert "heap_free" in open(os.path.join(CAM, "rd_heap.py")).read()
 assert "gc_heap_size(" not in bridge and "freq.conf" not in bridge
 assert "set_framesize(sensor.QVGA)" in bridge
+assert "buf +=" not in bridge and "usb_bufs" not in bridge
+assert "read_chunk" in bridge
+loop = __import__("subprocess").run([sys.executable, "tests/maixpy_loop_mock.py"], cwd=ROOT, capture_output=True, text=True)
+if loop.returncode != 0:
+    raise SystemExit("tests/maixpy_loop_mock.py failed\n" + loop.stdout + loop.stderr)
+assert "loop heap flat" in loop.stdout
 
 def run(script):
     result = subprocess.run([sys.executable, script], cwd=ROOT, capture_output=True, text=True)
