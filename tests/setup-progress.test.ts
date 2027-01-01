@@ -6,6 +6,7 @@ import { formatSetupProgress, parsePartProgress, setupProgress, shortSetupLine }
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const plugin = readFileSync(new URL("../android/app/src/main/java/bot/grok/robotdriver/RobotDriverLinkPlugin.java", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
 describe("camera setup progress", () => {
   it("puts the percent and step inside the progress label", () => {
@@ -31,6 +32,10 @@ describe("camera setup progress", () => {
     expect(main).toMatch(/closeSetupAssistant/);
     expect(main).toMatch(/if \(!plugBusy\)/);
     expect(main).toMatch(/openTool\("camera"\)/);
+    expect(main).toMatch(/camera-backup[\s\S]*beginCameraWork/);
+    expect(css).toMatch(/white-space:\s*nowrap/);
+    expect(css).toMatch(/\.setup-bar\s*\{[^}]*display:\s*block/);
+    expect(css).toMatch(/\.setup-chip\s*\{[^}]*width:\s*100%/);
     expect(plugin).toMatch(/FLAG_KEEP_SCREEN_ON/);
     expect(plugin).toMatch(/setKeepScreenOn/);
   });

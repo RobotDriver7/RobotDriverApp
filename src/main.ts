@@ -5602,7 +5602,7 @@ function paintProgressBar(fillId: string, labelId: string, bar: Element | null, 
 }
 
 function paintSetupProgress(): void {
-  const steps = plugSteps.length ? plugSteps : cameraWorkSteps;
+  const steps = cameraWorkBusy && !plugBusy ? cameraWorkSteps : plugSteps.length ? plugSteps : cameraWorkSteps;
   const progress = setupProgress(steps, cameraWorkPart);
   paintProgressBar("plug-progress-fill", "plug-progress-label", $("plug-progress"), progress);
   paintProgressBar("install-progress-fill", "install-progress-label", $("install-progress"), progress);
@@ -5656,6 +5656,7 @@ function beginCameraWork(): void {
   if (done) done.state = "wait";
   syncWakeLock();
   paintSetupProgress();
+  $("install-progress").scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function endCameraWork(ok: boolean): void {
@@ -5732,11 +5733,15 @@ $("camera-connect").addEventListener("click", () => {
   })();
 });
 $("camera-backup").addEventListener("click", () => {
+  if (cameraWorkBusy || plugBusy) return;
+  beginCameraWork();
   void refreshRealCameraUsb().then(() => backupCameraMain(setInstallStatus, cameraPrefersMock())).then(() => {
     refreshCameraPortStatus();
+    endCameraWork(true);
   }).catch((error: unknown) => {
     refreshCameraPortStatus();
     setInstallStatus(error instanceof Error ? error.message : "Backup failed");
+    endCameraWork(false);
   });
 });
 $("camera-check").addEventListener("click", () => {
@@ -6880,6 +6885,9 @@ async function refreshTeachBrowser(): Promise<void> {
   const root = document.getElementById("teach-browser");
   if (!root) return;
   const samples = await listTeachSamples();
+  const selected = new Set(
+    [...root.querySelectorAll<HTMLInputElement>("input[data-teach-pick]:checked")].map((input) => input.dataset.teachPick || "").filter(Boolean),
+  );
   if (!samples.length) {
     root.innerHTML = `<p class="empty-state" id="teach-browser-empty">No captures yet. Start the camera and capture photos.</p>`;
     return;
@@ -6896,6 +6904,7 @@ async function refreshTeachBrowser(): Promise<void> {
     const pick = document.createElement("input");
     pick.type = "checkbox";
     pick.dataset.teachPick = sample.id;
+    pick.checked = selected.has(sample.id);
     pick.setAttribute("aria-label", `Select capture ${sampleLabel(sample) || "unlabeled"}`);
     button.append(image, label);
     button.addEventListener("click", () => {
@@ -10648,7 +10657,7 @@ async function preferRealArm(): Promise<void> {
 
 $("plug-close").addEventListener("click", () => closeSetupAssistant());
 $("setup-chip").addEventListener("click", () => {
-  if (plugBusy || plugSteps.length) openSetupAssistant($("plug-status").textContent || "Camera setup");
+  if (plugBusy) openSetupAssistant($("plug-status").textContent || "Camera setup");
   else openTool("camera");
   paintSetupProgress();
 });

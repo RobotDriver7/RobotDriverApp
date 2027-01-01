@@ -7,6 +7,7 @@ import { GUIDED_PROJECTS, TOOL_CARDS, nextToolSuggestion, rememberTool, readRece
 import { reachable } from "../src/lib/envelope";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 
 function sample(): TeachSample {
   return {
@@ -83,6 +84,10 @@ describe("tools home and teach", () => {
     expect(restored).toHaveLength(1);
     expect(restored[0]!.boxes[0]!.className).toBe("workpiece");
     expect(new Uint8Array(restored[0]!.jpeg)[0]).toBe(0xff);
+  });
+
+  it("keeps the selected Teach captures when the browser refreshes", () => {
+    expect(main).toMatch(/pick\.checked = selected\.has\(sample\.id\)/);
   });
 
   it("builds a reachable camera sweep over the sample mat", () => {

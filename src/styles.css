@@ -118,18 +118,28 @@ h2 { font-size: 1.28rem; font-weight: 750; letter-spacing: -0.02em; }
 .setup-chip {
   grid-column: 1 / -1;
   justify-self: stretch;
+  display: block;
+  width: 100%;
+  min-height: 0;
   border: 0;
   padding: 0;
   background: transparent;
   cursor: pointer;
 }
+.setup-chip .setup-bar {
+  height: 22px;
+  margin: 4px 0 0;
+}
 .setup-bar {
+  display: block;
   position: relative;
+  width: 100%;
   height: 28px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--line);
   margin: 8px 0;
+  scroll-margin-bottom: 180px;
 }
 .setup-bar-fill {
   display: block;
@@ -147,6 +157,8 @@ h2 { font-size: 1.28rem; font-weight: 750; letter-spacing: -0.02em; }
   font-weight: 750;
   color: var(--ink);
   pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .pill-sep { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: 0.7; }
 #pill-link { color: var(--accent); font-weight: 650; }
