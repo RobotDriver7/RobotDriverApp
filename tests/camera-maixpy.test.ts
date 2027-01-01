@@ -9,9 +9,11 @@ const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), 
 describe("MaixPy camera scripts", () => {
   it("does not call len() on a compressed Image", () => {
     const script = cameraSnapshotScript();
-    expect(script).toMatch(/to_bytes/);
+    expect(script).toMatch(/rd\.jpg/);
+    expect(script).not.toMatch(/to_bytes/);
     expect(script).not.toMatch(/len\(jpg\)/);
-    expect(bridge).toMatch(/to_bytes/);
+    expect(bridge).not.toMatch(/to_bytes/);
+    expect(bridge).toMatch(/rd\.jpg/);
     expect(bridge).not.toMatch(/len\(img\)/);
   });
 
@@ -38,6 +40,8 @@ describe("MaixPy camera scripts", () => {
   it("keeps the snapshot under the K210 heap budget", () => {
     const output = execFileSync("python3", ["tests/maixpy_heap_mock.py"], { encoding: "utf8" });
     expect(output).toMatch(/heap budget ok/);
+    const stages = execFileSync("python3", ["tests/maixpy_stages_mock.py"], { encoding: "utf8" });
+    expect(stages).toMatch(/stages ok/);
     expect(bridge).toMatch(/release_for_capture/);
     expect(bridge).toMatch(/CAMREPL/);
     expect(bridge).toMatch(/ERR/);

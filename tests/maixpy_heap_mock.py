@@ -2,6 +2,58 @@
 # The stock HUENIT freq.conf sets the GC heap to 768432 bytes.
 import sys
 import types
+import builtins
+
+files = {}
+real_open = builtins.open
+
+
+class RamFile:
+    def __init__(self, path, mode):
+        self.path = path
+        self.mode = mode
+        self.pos = 0
+        if "w" in mode:
+            files[path] = b""
+
+    def write(self, data):
+        files[self.path] = data if isinstance(data, (bytes, bytearray)) else str(data).encode()
+
+    def read(self, n=-1):
+        data = files.get(self.path, b"")
+        if isinstance(data, str):
+            data = data.encode()
+        if n is None or n < 0:
+            out = data[self.pos:]
+            self.pos = len(data)
+            return out
+        out = data[self.pos:self.pos + n]
+        self.pos += len(out)
+        if len(out) > 45:
+            track(len(out))
+        return out
+
+    def seek(self, offset, whence=0):
+        data = files.get(self.path, b"")
+        if whence == 2:
+            self.pos = len(data) + offset
+        else:
+            self.pos = offset
+
+    def tell(self):
+        return self.pos
+
+    def close(self):
+        return None
+
+
+def fake_open(path, mode="r"):
+    if str(path).startswith("/flash/"):
+        return RamFile(path, mode)
+    return real_open(path, mode)
+
+
+builtins.open = fake_open
 
 PEAK_BUDGET = 48000
 SINGLE_BUDGET = 40000
@@ -46,9 +98,12 @@ class FakeImage:
         return self
 
     def to_bytes(self):
-        # v0.5.0 copies the whole image onto the GC heap.
+        # v0.5.0 copies the whole image onto the GC heap. Snap must not call this.
         track(len(self.payload))
-        return self.payload
+        raise AssertionError("to_bytes copies the whole JPEG")
+
+    def save(self, path):
+        files[path] = self.payload
 
     def resize(self, w, h):
         raise AssertionError("resize allocates a second full image")

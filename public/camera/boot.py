@@ -96,7 +96,7 @@ def launch():
         import bridge
         return "bridge"
     except Exception as e:
-        _crash("bridge failed: " + str(e))
+        _crash("stage boot import bridge: " + str(e))
         _run_stock()
         return "fallback"
 

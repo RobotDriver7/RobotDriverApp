@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 12
+BRIDGE_VERSION = 13
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -52,10 +52,18 @@ fm.register(7, fm.fpioa.UART1_RX, force=True)
 u = UART(UART.UART1, 115200, 8, 1, 0, timeout=20, read_buf_len=2048)
 led.init()
 try:
+    import gc
+    gc.collect()
     import menu
     menu.boot(u)
-except Exception:
+except Exception as e:
     menu = None
+    try:
+        f = open("/flash/rd_crash.txt", "w")
+        f.write("import menu: " + str(e))
+        f.close()
+    except Exception:
+        pass
 
 
 # Phone USB-C is the camera REPL serial. The arm UART is pins 6/7.
@@ -116,10 +124,9 @@ def ensure_sensor():
         if menu and menu.state.get("sensor"):
             SENSOR_OK = True
             return
+        # MaixPy 0.5.0 sensor.reset() takes only freq. It has no dual_buff option.
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
-        # QQVGA is 160x120. A QVGA JPEG copy of about 136704 bytes does not fit
-        # beside the menu canvas on the stock 768432-byte GC heap.
         sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
         sensor.run(1)
         sensor.set_vflip(1)
@@ -135,14 +142,20 @@ def ensure_sensor():
             pass
 
 
-def _jpeg_view(img):
-    # Prefer a view. MaixPy 0.5.0 to_bytes() copies the whole JPEG onto the GC heap.
-    try:
-        return memoryview(img)
-    except Exception:
-        if hasattr(img, "to_bytes"):
-            return img.to_bytes()
-        return img
+def _save_jpeg(img, quality):
+    # compress() is in place. save() writes the JPEG to flash so Python never
+    # copies the whole picture into one GC bytes object.
+    img.compress(quality=quality)
+    img.save("/flash/rd.jpg")
+    img = None
+
+
+def _jpeg_size():
+    f = open("/flash/rd.jpg", "rb")
+    f.seek(0, 2)
+    n = f.tell()
+    f.close()
+    return n
 
 
 def snap(q, half):
@@ -163,24 +176,30 @@ def snap(q, half):
     except Exception:
         pass
     img = sensor.snapshot()
-    # Capture is already QQVGA. Do not resize: resize allocates a second image.
-    jpg = img.compress(quality=q)
-    data = _jpeg_view(jpg)
-    n = (len(data) + 44) // 45
+    _save_jpeg(img, q)
+    img = None
+    size = _jpeg_size()
+    n = (size + 44) // 45
     total = 0
-    for b in data:
-        total = (total + b) & 0xFFFF
-    send_wait("CAMIMG %d %d %d" % (len(data), n, total))
+    f = open("/flash/rd.jpg", "rb")
+    while True:
+        piece = f.read(45)
+        if not piece:
+            break
+        for b in piece:
+            total = (total + b) & 0xFFFF
+        piece = None
+    f.close()
+    send_wait("CAMIMG %d %d %d" % (size, n, total))
+    f = open("/flash/rd.jpg", "rb")
     for i in range(n):
-        piece = data[i * 45:(i + 1) * 45]
+        piece = f.read(45)
         c = ubinascii.b2a_base64(piece).strip().decode()
         send_wait("CAMD %d %s" % (i, c))
         piece = None
         c = None
+    f.close()
     send_wait("CAMEND")
-    data = None
-    jpg = None
-    img = None
     try:
         import gc
         gc.collect()
@@ -484,7 +503,7 @@ while True:
             pass
         if menu:
             try:
-                menu.show_error(e)
+                menu.show_error(e, "bridge loop")
             except Exception:
                 pass
         # Stay on the USB link after the error screen. CAMPING, CAMLOG,

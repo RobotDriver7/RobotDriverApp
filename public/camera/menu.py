@@ -283,21 +283,34 @@ def _blank():
     return img
 
 
-def show_error(text):
-    message = str(text)[:80]
+def _trace(err):
+    try:
+        import sys
+        import uio
+        buf = uio.StringIO()
+        sys.print_exception(err, buf)
+        return buf.getvalue()
+    except Exception:
+        return str(err)
+
+
+def show_error(text, stage="menu"):
+    message = str(text)
     state["note"] = message
+    log = "stage %s screen %s\n%s" % (stage, state.get("screen"), _trace(text) if not isinstance(text, str) else message)
     try:
         f = open("/flash/rd_crash.txt", "w")
-        f.write(message)
+        f.write(log[:400])
         f.close()
     except Exception:
         pass
     try:
         canvas = _blank()
         canvas.draw_string(LEFT, 8, "Camera error", color=(220, 90, 70), scale=2)
-        canvas.draw_string(LEFT, 48, message[:32], color=INK, scale=1)
-        canvas.draw_string(LEFT, 68, message[32:64], color=INK, scale=1)
-        canvas.draw_string(LEFT, 88, message[64:80], color=INK, scale=1)
+        canvas.draw_string(LEFT, 36, ("stage " + str(stage))[:32], color=GOLD, scale=1)
+        canvas.draw_string(LEFT, 56, message[:32], color=INK, scale=1)
+        canvas.draw_string(LEFT, 76, message[32:64], color=INK, scale=1)
+        canvas.draw_string(LEFT, 96, message[64:96], color=INK, scale=1)
         canvas.draw_string(LEFT, 200, "Touch still works", color=GREEN, scale=1)
         _show(canvas)
     except Exception:
@@ -433,12 +446,13 @@ def _take_snap():
             return
         release_for_capture()
         img = sensor.snapshot()
-        jpg = img.compress(quality=35)
-        raw = jpg.to_bytes() if hasattr(jpg, "to_bytes") else jpg
-        state["last_snap"] = len(raw)
-        raw = None
-        jpg = None
+        img.compress(quality=35)
+        img.save("/flash/rd.jpg")
         img = None
+        f = open("/flash/rd.jpg", "rb")
+        f.seek(0, 2)
+        state["last_snap"] = f.tell()
+        f.close()
         state["note"] = "Saved %d bytes" % state["last_snap"]
         state["status"] = "Ready"
     except Exception:
@@ -557,4 +571,4 @@ def tick():
         except Exception:
             pass
     except Exception as e:
-        show_error(e)
+        show_error(e, "menu " + str(state.get("screen")))

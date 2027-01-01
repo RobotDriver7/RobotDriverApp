@@ -145,5 +145,5 @@ files["/flash/bridge.py"] = "raise RuntimeError('boom')\n"
 events.clear()
 exec(code, {"events": events, "__name__": "boot"})
 assert events == ["gc", "stock"], events
-assert "bridge failed" in files.get("/flash/rd_boot.log", "")
+assert "stage boot import bridge" in files.get("/flash/rd_boot.log", "")
 print("boot fallback ok")
