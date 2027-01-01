@@ -604,7 +604,7 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   });
   await verifyCameraFile(active.repl, mainPath, main);
   const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-  onStatus("Keeping stock boot.py and appending the delayed launcher.");
+  onStatus("Keeping stock boot.py and starting the delayed launcher first.");
   await writeCameraFile(active.repl, bootPath, autoBoot, true, (done, total) => {
     onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
   });
@@ -652,7 +652,7 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     const original = readOriginalStockBackup();
     if (original?.bootText.trim()) {
       const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-      onStatus("Boot launcher was missing. Appending it again.");
+      onStatus("Boot launcher was missing or behind the stock loop. Writing it first.");
       await writeCameraFile(session.repl, bootPath, autoBoot, true);
       await verifyCameraFile(session.repl, bootPath, autoBoot);
     }

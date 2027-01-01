@@ -38,7 +38,8 @@ describe("camera first step from the fix-19 log", () => {
 
   it("asks for a boot repair when the launcher is missing or the pending flag is stale", () => {
     expect(cameraBootNeedsHeal("stock boot only", false)).toBe(true);
-    expect(cameraBootNeedsHeal("stock\nRobotDriver camera boot\n", true)).toBe(true);
-    expect(cameraBootNeedsHeal("stock\nRobotDriver camera boot\n", false)).toBe(false);
+    expect(cameraBootNeedsHeal("stock\n# RobotDriver camera boot\n", false)).toBe(true);
+    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nstock\n", true)).toBe(true);
+    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nstock\n", false)).toBe(false);
   });
 });

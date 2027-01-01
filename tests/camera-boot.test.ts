@@ -7,7 +7,7 @@ const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), 
 const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
 
 describe("delayed camera auto launch", () => {
-  it("keeps the stock boot text first and only appends the delayed launcher", () => {
+  it("starts the delayed launcher before the stock boot text", () => {
     const stock = "repl = UART.repl_uart()\nrepl.init(1500000)\n";
     const boot = cameraBootWithAutoLaunch(stock, append);
     expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);

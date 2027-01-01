@@ -1,5 +1,5 @@
 # RobotDriver camera boot
-# Stock HUENIT boot stays above. This append returns at once, waits for home,
+# This launcher runs before stock HUENIT boot. It returns at once, waits for home,
 # then starts /flash/main.py the same way the unlabeled-button hold does.
 def _rd_exists(path):
     try:
