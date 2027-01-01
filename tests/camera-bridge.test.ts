@@ -71,7 +71,7 @@ describe("camera bridge", () => {
     expect(silent.message).toMatch(/no reply|busy|unsupported/i);
     const missing = classifyCameraPing({ timedOut: false, ack: true, lines: ["ok"], pong: null });
     expect(missing.kind).toBe("no-pong");
-    expect(missing.message).toMatch(/bridge/i);
+    expect(missing.message).toMatch(/camera script/i);
     const ready = classifyCameraPing({ timedOut: false, ack: true, lines: ["CAMPONG 1", "ok"], pong: "1" });
     expect(ready.kind).toBe("pong");
   });

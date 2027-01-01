@@ -35,6 +35,7 @@ class FakeFm(types.ModuleType):
 
 
 held = False
+bridge_mod = types.ModuleType("bridge")
 bridge_src = "events.append('bridge')\n"
 original_src = "events.append('stock')\n"
 files = {
@@ -82,12 +83,41 @@ board = types.ModuleType("board")
 board.board_info = lambda: types.SimpleNamespace(BOOT_KEY=16)
 sys.modules["board"] = board
 
+gc = types.ModuleType("gc")
+gc.collect = lambda: events.append("gc")
+sys.modules["gc"] = gc
+
+class BridgeModule(types.ModuleType):
+    def __init__(self):
+        super().__init__("bridge")
+
+    def __getattr__(self, name):
+        raise AttributeError(name)
+
+def load_bridge():
+    events.append("bridge")
+
+sys.modules["bridge"] = BridgeModule()
+# Importing the module is the launch. Record it when boot imports bridge.
+import builtins
+real_import = builtins.__import__
+
+def fake_import(name, *args, **kwargs):
+    if name == "bridge":
+        if files.get("/flash/bridge.py", "").startswith("raise"):
+            raise RuntimeError("boom")
+        events.append("bridge")
+        return sys.modules["bridge"]
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = fake_import
+
 # Normal launch runs the bridge.
 held = False
 events.clear()
 code = real_open("/workspace/public/camera/boot.py").read()
 exec(code, {"events": events, "__name__": "boot"})
-assert events == ["bridge"], events
+assert events == ["gc", "bridge"], events
 
 # A held button skips the bridge and runs the saved stock boot.
 held = True
@@ -107,13 +137,13 @@ assert "/flash/rd_session_stock" not in files
 # The next boot, with no flag, launches RobotDriver again.
 events.clear()
 exec(code, {"events": events, "__name__": "boot"})
-assert events == ["bridge"], events
+assert events == ["gc", "bridge"], events
 
 # A bridge crash falls back to the saved stock boot.
 held = False
 files["/flash/bridge.py"] = "raise RuntimeError('boom')\n"
 events.clear()
 exec(code, {"events": events, "__name__": "boot"})
-assert events == ["stock"], events
+assert events == ["gc", "stock"], events
 assert "bridge failed" in files.get("/flash/rd_boot.log", "")
 print("boot fallback ok")

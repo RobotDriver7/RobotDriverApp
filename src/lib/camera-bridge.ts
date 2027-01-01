@@ -5,7 +5,7 @@ export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
 export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMERA_CHUNK_BYTES = 45;
 export const CAMERA_HEARTBEAT_STALE_MS = 8000;
-export const CAMERA_BRIDGE_VERSION = 11;
+export const CAMERA_BRIDGE_VERSION = 12;
 
 export interface CameraImageHeader {
   bytes: number;
@@ -160,7 +160,7 @@ export function classifyCameraPing(input: {
   return {
     kind: "no-pong",
     message:
-      "The arm answered ok, but the camera did not reply CAMPONG. Wait for the HUENIT home screen, then hold the unlabeled button about 2 seconds. Do not press Standby for this step. If the eye LEDs turn amber, the launcher failed. The bridge needs both /flash/bridge.py and /flash/main.py. If the camera is stuck on the loading screen, short-press Standby.",
+      "The arm answered ok, but the camera did not reply CAMPONG. Setup starts the camera script itself. No button press is required for the picture. The picture is taken over the phone USB cable. The arm is not used. If the loading screen stays stuck, short-press Standby once.",
   };
 }
 

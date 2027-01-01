@@ -540,8 +540,8 @@ def tick():
             _draw_text(canvas, "HUENIT home", (
                 "Opens the stock HUENIT app now.",
                 "Next power-on starts RobotDriver.",
-                "To return sooner, hold the unlabeled",
-                "button about 2 seconds, or use the phone.",
+                "Hold the unlabeled button about 2 seconds,",
+                "or reconnect from this phone, to return.",
                 state["note"],
             ))
             fill = TILE_PRESS if _pressed(STOCK_BOX) else TILE

@@ -529,6 +529,8 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   onStatus("Original boot.py is backed up. Writing the camera update…");
   const bridge = relocateCameraSource(await loadCameraText("/camera/bridge.py"), root);
   const menu = relocateCameraSource(await loadCameraText("/camera/menu.py"), root);
+  const find = relocateCameraSource(await loadCameraText("/camera/rd_find.py"), root);
+  const job = relocateCameraSource(await loadCameraText("/camera/rd_job.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
   const boot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
@@ -540,6 +542,15 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu);
+  onStatus("Writing the camera find and job modules…");
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_find.py"), find, true, (done, total) => {
+    onStatus(`Writing the camera find module, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_find.py"), find);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_job.py"), job, true, (done, total) => {
+    onStatus(`Writing the camera job module, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_job.py"), job);
   onStatus("Writing the camera starter…");
   await writeCameraFile(active.repl, mainPath, main, true, (done, total) => {
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
@@ -618,7 +629,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "main.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),

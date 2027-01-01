@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 11
+BRIDGE_VERSION = 12
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -193,522 +193,59 @@ def snap(q, half):
         pass
 
 
-def _corners_of(blob):
-    try:
-        pts = blob.mini_corners()
-        if pts and len(pts) >= 4:
-            return [(int(p[0]), int(p[1])) for p in pts[:4]]
-    except Exception:
-        pass
-    try:
-        pts = blob.corners()
-        if pts and len(pts) >= 4:
-            return [(int(p[0]), int(p[1])) for p in pts[:4]]
-    except Exception:
-        pass
-    r = blob.rect()
-    return [(r[0], r[1]), (r[0] + r[2], r[1]), (r[0] + r[2], r[1] + r[3]), (r[0], r[1] + r[3])]
-
-
-def _order_cycle(pts):
-    cx = sum([p[0] for p in pts]) / len(pts)
-    cy = sum([p[1] for p in pts]) / len(pts)
-    import math
-    ranked = sorted(pts, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
-    return ranked
-
-
-def _origin_score(img, corner, inward):
-    # The (1,1) corner has the 30/45/60 degree fan. Count non-green, non-white marks just inside that corner.
-    x0 = int(corner[0] + inward[0])
-    y0 = int(corner[1] + inward[1])
-    hits = 0
-    for dy in range(-8, 9, 2):
-        for dx in range(-8, 9, 2):
-            x = x0 + dx
-            y = y0 + dy
-            if x < 1 or y < 1 or x >= img.width() - 1 or y >= img.height() - 1:
-                continue
-            pix = img.get_pixel(x, y)
-            if isinstance(pix, tuple):
-                r, g, b = pix[0], pix[1], pix[2]
-            else:
-                r = ((pix >> 11) & 31) * 8
-                g = ((pix >> 5) & 63) * 4
-                b = (pix & 31) * 8
-            if g > r + 10 and g > b + 6:
-                continue
-            if r > 180 and g > 180 and b > 180:
-                continue
-            hits += 1
-    return hits
-
-
-def _order_mat_corners(img, pts):
-    cycle = _order_cycle(pts)
-    cx = sum([p[0] for p in cycle]) / 4.0
-    cy = sum([p[1] for p in cycle]) / 4.0
-    best_i = 0
-    best = -1
-    second = -1
-    for i in range(4):
-        inward = ((cx - cycle[i][0]) * 0.18, (cy - cycle[i][1]) * 0.18)
-        score = _origin_score(img, cycle[i], inward)
-        if score > best:
-            second = best
-            best = score
-            best_i = i
-        elif score > second:
-            second = score
-    ordered = [cycle[(best_i + k) % 4] for k in range(4)]
-    # Keep the long side as the first edge when the winding put the short side first.
-    def dist(a, b):
-        return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
-    if dist(ordered[0], ordered[1]) < dist(ordered[0], ordered[3]):
-        ordered = [ordered[0], ordered[3], ordered[2], ordered[1]]
-    certain = best >= 4 and best >= second + 2
-    return ordered, certain
-
-
-def _simplify(points, limit):
-    if len(points) <= limit:
-        return points
-    out = []
-    last = len(points) - 1
-    for i in range(limit):
-        out.append(points[int(round(i * last / float(limit - 1)))])
-    return out
-
-
-def _classify(img, blob):
-    kind = "rectangle"
-    roi = blob.rect()
-    try:
-        circles = img.find_circles(threshold=2500, x_margin=10, y_margin=10, r_margin=10, roi=roi)
-    except Exception:
-        circles = []
-    if circles:
-        circle = max(circles, key=lambda c: c.r())
-        if abs(circle.r() * 2 - max(blob.w(), blob.h())) < max(8, blob.w() * 0.25):
-            kind = "circle" if abs(blob.w() - blob.h()) < max(6, blob.w() * 0.18) else "oval"
-            return kind
-    corners = []
-    try:
-        corners = blob.mini_corners() or []
-    except Exception:
-        corners = []
-    if len(corners) == 3:
-        kind = "triangle"
-    else:
-        long_side = max(blob.w(), blob.h())
-        short_side = max(1, min(blob.w(), blob.h()))
-        kind = "square" if long_side / float(short_side) < 1.18 else "rectangle"
-        try:
-            lines = img.find_line_segments(merge_distance=8, max_theta_diff=15, roi=roi)
-            if lines and len(lines) <= 3:
-                kind = "triangle"
-        except Exception:
-            pass
-    return kind
-
 
 def find_work():
-    import sensor
-    ensure_sensor()
-    img = sensor.snapshot()
-    greens = img.find_blobs([GREEN_LAB], pixels_threshold=200, area_threshold=400, merge=True)
-    if not greens:
-        raise ValueError("no_mat")
-    mat = max(greens, key=lambda b: b.pixels())
-    corners = None
-    try:
-        rects = img.find_rects(threshold=12000)
-    except Exception:
-        rects = []
-    best_rect = None
-    best_mag = 0
-    for rect in rects or []:
-        mag = rect.magnitude()
-        if mag > best_mag and rect.w() > 40 and rect.h() > 30:
-            best_mag = mag
-            best_rect = rect
-    if best_rect:
-        corners = [(int(p[0]), int(p[1])) for p in best_rect.corners()]
-    if not corners:
-        corners = _corners_of(mat)
-    ordered, certain = _order_mat_corners(img, corners)
-    roi = mat.rect()
-    # Keep the search inside the green field so the white ruler is not the workpiece.
-    inset = 8
-    if roi[2] > inset * 3 and roi[3] > inset * 3:
-        roi = (roi[0] + inset, roi[1] + inset, roi[2] - inset * 2, roi[3] - inset * 2)
-    works = img.find_blobs([GREEN_LAB], invert=True, roi=roi, pixels_threshold=80, area_threshold=80, merge=True)
-    if not works:
-        raise ValueError("no_workpiece")
-    # Drop thin white grid marks. A white workpiece is large and filled, not a one-pixel line.
-    candidates = []
-    for blob in works:
-        if blob.pixels() < 80:
-            continue
-        fill = blob.pixels() / float(max(1, blob.w() * blob.h()))
-        if fill < 0.28 and min(blob.w(), blob.h()) < 8:
-            continue
-        if blob.w() > roi[2] * 0.86 and blob.h() > roi[3] * 0.86:
-            continue
-        candidates.append(blob)
-    if not candidates:
-        raise ValueError("no_workpiece")
-    work = max(candidates, key=lambda b: b.pixels())
-    kind = _classify(img, work)
-    angle = 0
-    try:
-        angle = work.rotation() * 57.2958
-    except Exception:
-        try:
-            line = img.get_regression([GREEN_LAB], invert=True, roi=work.rect())
-            if line:
-                angle = line.theta()
-        except Exception:
-            angle = 0
-    poly = []
-    try:
-        raw = work.corners()
-        if raw:
-            poly = [(int(p[0]), int(p[1])) for p in raw]
-    except Exception:
-        poly = []
-    if len(poly) < 3:
-        poly = _corners_of(work)
-    poly = _simplify(poly, 16)
-    conf = 0.45
-    if certain:
-        conf += 0.25
-    if work.pixels() > 200:
-        conf += 0.15
-    if kind != "rectangle" or work.pixels() > 400:
-        conf += 0.1
-    if conf > 0.95:
-        conf = 0.95
-    payload = {
-        "v": BRIDGE_VERSION,
-        "c": [[p[0], p[1]] for p in ordered],
-        "k": kind,
-        "x": int(work.cx()),
-        "y": int(work.cy()),
-        "a": round(angle, 1),
-        "w": int(work.w()),
-        "h": int(work.h()),
-        "p": [[p[0], p[1]] for p in poly],
-        "q": round(conf, 2),
-        "o": 1 if certain else 0,
-    }
-    try:
-        import ujson as json
-    except Exception:
-        import json
-    send_wait("CAMFOUND " + json.dumps(payload))
-    return payload
-
-
-def _load_json(path):
-    try:
-        import ujson as json
-    except Exception:
-        import json
-    try:
-        f = open(path)
-        text = f.read()
-        f.close()
-        return json.loads(text)
-    except Exception:
-        return None
-
-
-def _save_text(path, text):
-    try:
-        f = open(path, "w")
-        f.write(text)
-        f.close()
-        return True
-    except Exception:
-        return False
+    import gc
+    gc.collect()
+    import rd_find
+    return rd_find.find_work()
 
 
 def load_lab():
-    saved = _load_json("/flash/camlab.json")
-    if saved and isinstance(saved, list) and len(saved) == 6:
-        global GREEN_LAB
-        GREEN_LAB = tuple(saved)
+    import rd_find
+    return rd_find.load_lab()
 
 
 def save_reg(ox, oy, ang, scale):
-    _save_text("/flash/camreg.txt", "%0.3f %0.3f %0.3f %0.5f" % (ox, oy, ang, scale))
+    import rd_find
+    return rd_find.save_reg(ox, oy, ang, scale)
 
 
 def load_reg():
-    try:
-        f = open("/flash/camreg.txt")
-        parts = f.read().split()
-        f.close()
-        if len(parts) != 4:
-            return None
-        return (float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
-    except Exception:
-        return None
+    import rd_find
+    return rd_find.load_reg()
 
 
 def sample_lab():
-    global GREEN_LAB
-    import sensor
-    ensure_sensor()
-    img = sensor.snapshot()
-    greens = img.find_blobs([GREEN_LAB], pixels_threshold=200, area_threshold=400, merge=True)
-    if not greens:
-        # The stored window missed this mat. Sample the middle of the frame.
-        roi = (img.width() // 4, img.height() // 4, img.width() // 2, img.height() // 2)
-        stats = img.get_statistics(roi=roi)
-    else:
-        mat = max(greens, key=lambda b: b.pixels())
-        stats = img.get_statistics(roi=mat.rect())
-    # Keep a window around the sampled mat colour.
-    lab = (
-        max(0, int(stats.l_mean() - 25)),
-        min(100, int(stats.l_mean() + 25)),
-        max(-128, int(stats.a_mean() - 20)),
-        min(127, int(stats.a_mean() + 20)),
-        max(-128, int(stats.b_mean() - 20)),
-        min(127, int(stats.b_mean() + 20)),
-    )
-    GREEN_LAB = lab
-    try:
-        import ujson as json
-    except Exception:
-        import json
-    _save_text("/flash/camlab.json", json.dumps(list(lab)))
-    return lab
+    import rd_find
+    return rd_find.sample_lab()
 
 
 def calibrate_lab():
-    sample_lab()
-    send_wait("CAMACK cal")
-
-
-def _solve(src, dst):
-    # 4-point homography, pixel -> mat millimetres.
-    a = []
-    b = []
-    for i in range(4):
-        x, y = src[i]
-        u, v = dst[i]
-        a.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
-        b.append(u)
-        a.append([0, 0, 0, x, y, 1, -v * x, -v * y])
-        b.append(v)
-    n = 8
-    for col in range(n):
-        pivot = col
-        for row in range(col + 1, n):
-            if abs(a[row][col]) > abs(a[pivot][col]):
-                pivot = row
-        a[col], a[pivot] = a[pivot], a[col]
-        b[col], b[pivot] = b[pivot], b[col]
-        div = a[col][col]
-        if abs(div) < 1e-9:
-            return None
-        for j in range(col, n):
-            a[col][j] /= div
-        b[col] /= div
-        for row in range(n):
-            if row == col:
-                continue
-            factor = a[row][col]
-            for j in range(col, n):
-                a[row][j] -= factor * a[col][j]
-            b[row] -= factor * b[col]
-    return b
-
-
-def _apply_h(h, x, y):
-    den = h[6] * x + h[7] * y + 1
-    if abs(den) < 1e-9:
-        return None
-    return ((h[0] * x + h[1] * y + h[2]) / den, (h[3] * x + h[4] * y + h[5]) / den)
-
-
-def _mat_to_arm(reg, mx, my):
-    import math
-    ox, oy, ang, scale = reg
-    rad = ang * math.pi / 180.0
-    c = math.cos(rad)
-    s = math.sin(rad)
-    return (ox + scale * (c * mx - s * my), oy + scale * (s * mx + c * my))
-
-
-def _reachable(x, y, z):
-    import math
-    leng = math.sqrt(x * x + y * y)
-    if leng <= 213.44 and z >= 2.182:
-        if z <= 9.066:
-            ok = leng > 61 + math.sqrt(max(0, 55 * 55 - (z - 30) ** 2))
-        elif z <= 100.1:
-            ok = leng > math.sqrt(max(0, 152 * 152 - (z - 147) ** 2)) + 48
-        else:
-            ok = leng > math.sqrt(max(0, 3600 - (z - 148) ** 2)) + 153.5
-        if not ok:
-            return False
-    elif leng <= 224.566 and z <= 3.241:
-        if not (leng > math.sqrt(max(0, 144 * 144 - (z + 138) ** 2)) + 81):
-            return False
-    elif not ((leng < (16500 + 100 * z) / 17) and ((leng - 228) ** 2 + (z + 4) ** 2 < 150 ** 2)):
-        return False
-    if y < 0 and leng > 0 and (-y) / leng > 0.98:
-        return False
-    return True
+    import rd_find
+    return rd_find.calibrate_lab()
 
 
 JOB = {"chunks": [], "params": None, "design": None, "stop": False, "laser": False, "last": 0}
 
 
-def _arm(cmd):
-    # Stock camera robot.py writes G-code on this UART and waits for ok.
-    u.write((cmd + "\n").encode())
-    t = time.ticks_ms()
-    got = b""
-    while time.ticks_diff(time.ticks_ms(), t) < 8000:
-        d = u.read()
-        if d:
-            got += d
-            if b"CAMJOB STOP" in got:
-                JOB["stop"] = True
-            if b"ok" in got:
-                JOB["last"] = time.ticks_ms()
-                return True
-        if JOB["laser"] and time.ticks_diff(time.ticks_ms(), JOB["last"] or t) > 8000:
-            u.write(b"M1601 S0\n")
-            JOB["laser"] = False
-            return False
-    return False
-
-
 def _laser_off():
-    _arm("M1601 S0")
-    _arm("M1601 S-2")
-    JOB["laser"] = False
-
-
-def _b64(text):
-    import ubinascii
-    return ubinascii.a2b_base64(text)
+    import rd_job
+    return rd_job._laser_off()
 
 
 def assemble_job(expected):
-    raw = b""
-    for chunk in JOB["chunks"]:
-        raw += _b64(chunk)
-    if (sum(raw) & 0xFFFF) != expected:
-        return None
-    try:
-        import ujson as json
-    except Exception:
-        import json
-    return json.loads(raw)
+    import rd_job
+    return rd_job.assemble_job(expected)
 
 
 def run_job():
-    import math
-    JOB["stop"] = False
-    JOB["last"] = time.ticks_ms()
-    reg = load_reg()
-    design = JOB["design"]
-    params = JOB["params"]
-    if not reg or not design or not params:
-        send("CAMERR job_incomplete")
-        return
-    found = find_work()
-    if JOB["stop"]:
-        _laser_off()
-        return
-    corners = found["c"]
-    h = _solve(corners, [(0, 0), (203.2, 0), (203.2, 152.4), (0, 152.4)])
-    if not h:
-        send("CAMERR homography")
-        return
-    center = _apply_h(h, found["x"], found["y"])
-    if not center:
-        send("CAMERR map")
-        return
-    arm_c = _mat_to_arm(reg, center[0], center[1])
-    # Pixel size to mat millimetres, using the mapped centre and a nearby pixel.
-    edge = _apply_h(h, found["x"] + max(1, found["w"]), found["y"])
-    px_mm = 1.0
-    if edge:
-        px_mm = math.sqrt((edge[0] - center[0]) ** 2 + (edge[1] - center[1]) ** 2) / float(max(1, found["w"]))
-    work_w = found["w"] * px_mm * reg[3]
-    work_h = found["h"] * px_mm * reg[3]
-    margin = params["m"]
-    avail_w = work_w - margin * 2
-    avail_h = work_h - margin * 2
-    if avail_w <= 1 or avail_h <= 1:
-        send("CAMERR no_fit")
-        _laser_off()
-        return
-    scale = min(avail_w / float(design["w"]), avail_h / float(design["h"]))
-    ang = found["a"] + reg[2]
-    rad = ang * math.pi / 180.0
-    cos_a = math.cos(rad)
-    sin_a = math.sin(rad)
-    z = params["z"]
-    pointer = max(1, min(5, int(params["d"])))
-    power = max(0, min(1000, int(params["s"])))
-    feed = int(params["f"])
+    import gc
+    gc.collect()
+    import rd_job
+    return rd_job.run_job()
 
-    def place(px, py):
-        x = (px - design["w"] / 2.0) * scale
-        y = (design["h"] / 2.0 - py) * scale
-        return (arm_c[0] + x * cos_a - y * sin_a, arm_c[1] + x * sin_a + y * cos_a)
 
-    paths = []
-    for line in design["p"]:
-        pts = [place(p[0], p[1]) for p in line]
-        for pt in pts:
-            if not _reachable(pt[0], pt[1], z):
-                send("CAMERR unreachable")
-                return
-        paths.append(pts)
-    if not paths:
-        send("CAMERR empty")
-        return
-    send("CAMJOB START")
-    _arm("G21")
-    _arm("G90")
-    _arm("M1601 S-1")
-    _arm("M1601 S%d" % pointer)
-    JOB["laser"] = True
-    frame = paths[0]
-    _arm("G0 X%.2f Y%.2f Z%.2f F3000" % (frame[0][0], frame[0][1], z))
-    for pt in frame[1:]:
-        if JOB["stop"]:
-            break
-        _arm("G1 X%.2f Y%.2f F1800" % (pt[0], pt[1]))
-    _arm("M1601 S0")
-    if JOB["stop"]:
-        _laser_off()
-        send("CAMJOB STOPPED")
-        return
-    _arm("M1601 S%d" % power)
-    JOB["laser"] = True
-    for pts in paths:
-        if JOB["stop"]:
-            break
-        _arm("G0 X%.2f Y%.2f Z%.2f F3000" % (pts[0][0], pts[0][1], z))
-        for pt in pts[1:]:
-            if JOB["stop"]:
-                break
-            if not _arm("G1 X%.2f Y%.2f F%d" % (pt[0], pt[1], feed)):
-                JOB["stop"] = True
-                break
-    _laser_off()
-    send("CAMJOB STOPPED" if JOB["stop"] else "CAMJOB DONE")
 
 
 load_lab()
