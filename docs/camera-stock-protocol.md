@@ -82,7 +82,7 @@ The dumped `main.py` streams pictures on the camera USB port:
 - It does not run color, shape, blob, or line detection
 - It does not accept host commands that return a bounding box
 
-Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. The next power-on returns to RobotDriver. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
+The proven start is the stock path. Press Standby once to reach HUENIT home, then hold the unlabeled button for 2 seconds. Stock firmware starts `/flash/main.py`. Auto-launch stays off. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
 
 ## On-camera vision APIs
 
