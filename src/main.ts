@@ -328,7 +328,9 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, permitNativeUsb, requestNativeUsbAccess, setNativeKeepScreenOn } from "./lib/native-link";
+import { deletePublicDiagReport, installNativeLink, listNativeUsb, listPublicDiagReports, markNativeUiReady, nativeLinkActive, permitNativeUsb, readPublicDiagReport, requestNativeUsbAccess, savePublicDiagReport, setNativeKeepScreenOn } from "./lib/native-link";
+import { APK_RELEASE_TAG } from "./lib/apk-download";
+import { compactDiagSummary, diagReportFileName, formatDiagReport, loadDiagReports, rotateDiagReports, saveDiagReports, type DiagReport } from "./lib/diag-reports";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
 import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
@@ -2234,6 +2236,18 @@ $("ble-scan-connect").addEventListener("click", () => {
 $("ble-scan-connect-tools").addEventListener("click", () => {
   void connectChosenBluetooth();
 });
+$("diag-report-copy").addEventListener("click", () => {
+  void (async () => {
+    const text = currentDiagReport ? formatDiagReport(currentDiagReport) : ($("diag-report-out").textContent || "");
+    try {
+      await navigator.clipboard.writeText(text);
+      $("diag-report-copy").textContent = "Copied";
+      window.setTimeout(() => { $("diag-report-copy").textContent = "Copy"; }, 1200);
+    } catch {
+      $("diag-report-out").textContent = `${text}\n\nCopy failed. Select the report and copy it manually.`;
+    }
+  })();
+});
 $("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
 $("ble-perm-check").addEventListener("click", () => {
   void bluetoothPermissionReport().then((text) => {
@@ -3913,6 +3927,7 @@ function showRoot(root: typeof navRoot): void {
   if (root === "diagnostics") {
     showTab("diagnostics");
     refreshBleDiagnostics();
+    void refreshDiagReports();
     void showCameraHeapLog();
     return;
   }
@@ -5677,12 +5692,76 @@ async function showCameraHeapLog(): Promise<void> {
   }
 }
 
+const setupDetailLines: string[] = [];
+let lastDiagCameraVersion = "";
+let currentDiagReport: DiagReport | null = null;
+
 function noteSetupDetail(text: string): void {
   const log = $("setup-detail-log");
   const line = text.replace(/\s+/g, " ").trim();
   if (!line) return;
+  setupDetailLines.push(line);
+  if (setupDetailLines.length > 80) setupDetailLines.shift();
   const previous = log.textContent === "No setup details yet." ? "" : `${log.textContent}\n`;
   log.textContent = `${previous}${line}`.split("\n").slice(-40).join("\n");
+}
+
+function renderDiagReports(reports: DiagReport[], selected = reports[reports.length - 1] || null): void {
+  const list = document.getElementById("diag-report-list");
+  const out = document.getElementById("diag-report-out");
+  const detail = document.getElementById("diag-report-detail");
+  if (!list || !out || !detail) return;
+  currentDiagReport = selected;
+  list.replaceChildren();
+  for (const report of reports) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = compactDiagSummary(report);
+    button.addEventListener("click", () => renderDiagReports(reports, report));
+    list.append(button);
+  }
+  out.textContent = selected ? compactDiagSummary(selected) : "No report yet.";
+  detail.textContent = selected?.detail || "No detail yet.";
+}
+
+async function rememberDiagRun(result: string, failingStep: string): Promise<void> {
+  const report: DiagReport = {
+    id: `report-${Date.now()}`,
+    time: new Date().toISOString(),
+    appVersion: APK_RELEASE_TAG,
+    cameraVersion: lastDiagCameraVersion || "unknown",
+    result,
+    failingStep,
+    keyBytes: setupDetailLines.slice(-3).join(" | ") || "no bytes",
+    detail: setupDetailLines.join("\n") || "No setup details.",
+  };
+  const reports = rotateDiagReports(loadDiagReports(), report);
+  saveDiagReports(reports);
+  renderDiagReports(reports, report);
+  try {
+    await savePublicDiagReport(diagReportFileName(report), JSON.stringify(report));
+    const names = (await listPublicDiagReports()).filter((name) => name.endsWith(".txt")).sort();
+    for (const name of names.slice(0, Math.max(0, names.length - 7))) await deletePublicDiagReport(name);
+  } catch {
+    // The in-app list still has the report if public storage is unavailable.
+  }
+}
+
+async function refreshDiagReports(): Promise<void> {
+  let reports = loadDiagReports();
+  if (!reports.length) {
+    const names = (await listPublicDiagReports()).filter((name) => name.endsWith(".txt")).sort();
+    for (const name of names.slice(-7)) {
+      try {
+        const parsed = JSON.parse(await readPublicDiagReport(name)) as DiagReport;
+        if (parsed?.id) reports = rotateDiagReports(reports, parsed);
+      } catch {
+        // Skip a report file that is not readable.
+      }
+    }
+    if (reports.length) saveDiagReports(reports);
+  }
+  renderDiagReports(reports);
 }
 
 function setInstallStatus(text: string): void {
@@ -10647,6 +10726,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         },
       });
       if (first.kind === "script") running = first.hit;
+      if (running?.version) lastDiagCameraVersion = `v${running.version}`;
       if (first.kind === "repl") replReady = true;
       if (first.kind === "none") throw new Error(first.detail);
     }
@@ -10660,6 +10740,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       setPlugStep("done", "done");
       plugStatus("Camera is ready.");
       offerCalibrationIfBothReady();
+      void rememberDiagRun("ready", "");
       return;
     }
     if (running) {
@@ -10680,6 +10761,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       setPlugStep("repl", "done");
       setPlugStep("version", "active");
       fileVersion = await readInstalledCameraVersion(plugStatus, mock);
+      if (fileVersion) lastDiagCameraVersion = `v${fileVersion}`;
       setPlugStep("version", "done");
     } else {
       setPlugStep("repl", "done");
@@ -10741,6 +10823,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     plugStatus(needsUpdate ? "Camera update finished." : "Camera is up to date.");
     if (!mock) startCameraPhoneHeartbeat();
     offerCalibrationIfBothReady();
+    void rememberDiagRun("ready", "");
   } catch (error) {
     const message = error instanceof Error ? error.message : "Camera setup failed.";
     const active = plugSteps.find((step) => step.state === "active");
@@ -10758,6 +10841,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         plugStatus("Camera is ready.");
         showCameraButtonHelp(false);
         offerCalibrationIfBothReady();
+        void rememberDiagRun("ready", "");
         return;
       }
       if (action === "install" || action === "update") {
@@ -10770,6 +10854,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       showPlugButton("plug-restore", true);
     }
     logBle(`setup camera failed: ${message}`);
+    const failed = plugSteps.find((step) => step.state === "fail");
+    void rememberDiagRun("failed", failed?.label || "Camera setup");
   } finally {
     plugBusy = false;
     syncWakeLock();
@@ -10944,8 +11030,10 @@ $("plug-retry").addEventListener("click", () => {
       if (!plugMock) startCameraPhoneHeartbeat();
       setPlugStep("done", "done");
       plugStatus("Camera is ready.");
+      void rememberDiagRun("ready", "");
     } catch (error) {
       setPlugStep("frame", "fail");
+      void rememberDiagRun("failed", "Take a test picture");
       showCameraButtonHelp(true);
       plugStatus(error instanceof Error ? error.message : "The test picture did not arrive.");
     } finally {

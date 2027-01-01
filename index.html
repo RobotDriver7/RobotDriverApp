@@ -1457,16 +1457,23 @@
 
       <section id="tab-diagnostics" class="tab hidden">
         <div class="card">
-          <h2>Diagnostics</h2>
-          <div class="guide">
-            <p class="guide-lead"><strong>Check the link here.</strong> <em>These tools move the arm only when a check says so.</em></p>
+          <div class="title-row diag-report-head">
+            <h2>Diagnostics</h2>
+            <button id="diag-report-copy" type="button">Copy</button>
           </div>
+          <p class="note">Last 7 runs. Files stay in Documents/RobotDriver/diagnostics.</p>
+          <div id="diag-report-list" class="diag-report-list"></div>
+          <pre id="diag-report-out" class="code">No report yet.</pre>
+          <details class="why">
+            <summary>Full detail</summary>
+            <pre id="diag-report-detail" class="code">No detail yet.</pre>
+          </details>
           <button id="camera-open-diag" type="button">Camera installer</button>
-          <div class="title-row">
-            <h2>Setup details</h2>
-          </div>
-          <p class="note">Camera setup keeps one short line per step. The full log stays here. Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. The picture is taken over the phone USB cable. The arm is not used. Over Bluetooth with no replies, watch the frame trace.</p>
-          <pre id="setup-detail-log" class="code">No setup details yet.</pre>
+          <details class="why">
+            <summary>Setup details</summary>
+            <p class="note">The picture is taken over the phone USB cable. The arm is not used.</p>
+            <pre id="setup-detail-log" class="code">No setup details yet.</pre>
+          </details>
           <button id="camera-heap-read" type="button">Read camera heap log</button>
           <pre id="camera-heap-log" class="code">Camera heap log has not been read yet.</pre>
           <div class="title-row">
@@ -1609,7 +1616,7 @@
           <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
           <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
-          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-25/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
+          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-26/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Debug build with Bluetooth and USB for the phone test.</p>
           <label>Language
             <div class="seg" id="lang-seg" role="group" aria-label="Language">
