@@ -83,7 +83,7 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
-import { waitForCameraScriptPassive } from "./lib/camera-wait";
+import { exitRunningCameraScript, probeRunningCameraScript, runningCameraStatus, waitForCameraScriptPassive } from "./lib/camera-wait";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
@@ -5223,11 +5223,19 @@ async function shareCameraReport(): Promise<void> {
   await refreshRealCameraUsb();
   const preferMock = cameraPrefersMock();
   try {
-    const probe = await probeCameraRepl(preferMock);
-    cameraReplText = probe.text;
-    cameraReportFiles = probe.files;
-    cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
-    cameraReportTimings.push({ name: "REPL probe", ms: probe.ms });
+    const running = preferMock ? null : await probeCameraBeforeSetup();
+    if (running) {
+      cameraReplText = runningCameraStatus(running.version, !cameraNeedsUpdate(running.version || 0));
+      cameraReportFiles = [];
+      cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
+      cameraReportTimings.push({ name: "REPL probe", ms: 0 });
+    } else {
+      const probe = await probeCameraRepl(preferMock);
+      cameraReplText = probe.text;
+      cameraReportFiles = probe.files;
+      cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
+      cameraReportTimings.push({ name: "REPL probe", ms: probe.ms });
+    }
   } catch (error) {
     cameraReplText = error instanceof Error ? error.message : "REPL probe failed.";
   }
@@ -5336,7 +5344,16 @@ $("cam-repl-probe")?.addEventListener("click", () => {
     $("cam-report-status").textContent = "Reading the camera REPL…";
     await releaseCameraUsb();
     await refreshRealCameraUsb();
-    const probe = await probeCameraRepl(cameraPrefersMock());
+    const preferMock = cameraPrefersMock();
+    const running = preferMock ? null : await probeCameraBeforeSetup();
+    if (running) {
+      cameraReplText = runningCameraStatus(running.version, !cameraNeedsUpdate(running.version || 0));
+      cameraReportFiles = [];
+      $("cam-report-out").textContent = cameraReplText;
+      $("cam-report-status").textContent = cameraReplText;
+      return;
+    }
+    const probe = await probeCameraRepl(preferMock);
     cameraReplText = probe.text;
     cameraReportFiles = probe.files;
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
@@ -5691,7 +5708,17 @@ function endCameraWork(ok: boolean): void {
 function runInstall(): void {
   if (cameraWorkBusy || plugBusy) return;
   beginCameraWork();
-  void refreshRealCameraUsb().then(() => installCameraBridge(setInstallStatus, cameraPrefersMock())).then((result) => {
+  void refreshRealCameraUsb().then(async () => {
+    if (!cameraPrefersMock()) {
+      const running = await probeCameraBeforeSetup();
+      if (running && running.version && !cameraNeedsUpdate(running.version)) {
+        setInstallStatus(runningCameraStatus(running.version, true));
+        return { version: running.version, backup: "" };
+      }
+      if (running) await leaveRunningCameraScript(running.baud);
+    }
+    return installCameraBridge(setInstallStatus, cameraPrefersMock());
+  }).then((result) => {
     $("camera-version").textContent = `Installed version ${result.version}`;
     refreshCameraPortStatus();
     if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraPrefersMock() ? "Mock camera. No real camera is connected." : "Camera install finished.";
@@ -5712,7 +5739,13 @@ function runInstall(): void {
 }
 
 function runRestore(): void {
-  void refreshRealCameraUsb().then(() => restoreCameraBridge(setInstallStatus, cameraPrefersMock())).then(() => {
+  void refreshRealCameraUsb().then(async () => {
+    if (!cameraPrefersMock()) {
+      const running = await probeCameraBeforeSetup();
+      if (running) await leaveRunningCameraScript(running.baud);
+    }
+    return restoreCameraBridge(setInstallStatus, cameraPrefersMock());
+  }).then(() => {
     $("camera-version").textContent = "Original camera software restored.";
   }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
@@ -5741,6 +5774,15 @@ $("camera-connect").addEventListener("click", () => {
       ? "No real camera is connected. Using the mock camera."
       : "Opening the real HUENIT camera.";
     try {
+      if (!mock) {
+        const running = await probeCameraBeforeSetup();
+        if (running) {
+          setInstallStatus(runningCameraStatus(running.version, !cameraNeedsUpdate(running.version || 0)));
+          refreshCameraPortStatus();
+          paintCameraSource();
+          return;
+        }
+      }
       await connectCameraInstall(setInstallStatus, mock, !mock);
       refreshCameraPortStatus();
       paintCameraSource();
@@ -5755,7 +5797,13 @@ $("camera-connect").addEventListener("click", () => {
 $("camera-backup").addEventListener("click", () => {
   if (cameraWorkBusy || plugBusy) return;
   beginCameraWork();
-  void refreshRealCameraUsb().then(() => backupCameraMain(setInstallStatus, cameraPrefersMock())).then(() => {
+  void refreshRealCameraUsb().then(async () => {
+    if (!cameraPrefersMock()) {
+      const running = await probeCameraBeforeSetup();
+      if (running) await leaveRunningCameraScript(running.baud);
+    }
+    return backupCameraMain(setInstallStatus, cameraPrefersMock());
+  }).then(() => {
     refreshCameraPortStatus();
     endCameraWork(true);
   }).catch((error: unknown) => {
@@ -5767,7 +5815,16 @@ $("camera-backup").addEventListener("click", () => {
 $("camera-check").addEventListener("click", () => {
   if (cameraWorkBusy || plugBusy) return;
   beginCameraWork();
-  void refreshRealCameraUsb().then(() => checkCameraBridgeVersion(setInstallStatus, cameraPrefersMock())).then((version) => {
+  void refreshRealCameraUsb().then(async () => {
+    if (!cameraPrefersMock()) {
+      const running = await probeCameraBeforeSetup();
+      if (running?.version) {
+        setInstallStatus(runningCameraStatus(running.version, !cameraNeedsUpdate(running.version)));
+        return running.version;
+      }
+    }
+    return checkCameraBridgeVersion(setInstallStatus, cameraPrefersMock());
+  }).then((version) => {
     $("camera-version").textContent = `Bridge version ${version}`;
     endCameraWork(true);
   }).catch((error: unknown) => {
@@ -10376,6 +10433,23 @@ function showCameraButtonHelp(show: boolean): void {
   showPlugButton("plug-restore", show);
 }
 
+async function openCameraWaitPort(baud: number): Promise<{ port: import("./lib/bytes").BytePort; close: () => Promise<void> }> {
+  const opened = await openCameraDiagPort(baud, false);
+  return { port: opened.port, close: () => opened.port.close() };
+}
+
+async function probeCameraBeforeSetup(): Promise<{ version: number | null; baud: number; line: string } | null> {
+  const hit = await probeRunningCameraScript({ open: openCameraWaitPort });
+  if (!hit) return null;
+  logBle(`setup: running camera script ${hit.line} at ${hit.baud}`);
+  return hit;
+}
+
+async function leaveRunningCameraScript(baud: number): Promise<void> {
+  await exitRunningCameraScript({ open: openCameraWaitPort, baud });
+  logBle(`setup: CAMREPL at ${baud}`);
+}
+
 async function waitForCameraScript(): Promise<{ version: number | null; line: string }> {
   try {
     const heard = await waitForCameraScriptPassive({
@@ -10448,29 +10522,28 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   paintPlugSteps();
   try {
     setPlugStep("open", "active");
+    const running = mock ? null : await probeCameraBeforeSetup();
+    if (running && running.version && !cameraNeedsUpdate(running.version)) {
+      setPlugStep("open", "done");
+      setPlugStep("repl", "done");
+      setPlugStep("version", "done");
+      plugStatus(runningCameraStatus(running.version, true));
+      await finishCameraFrame(false);
+      setPlugStep("done", "done");
+      plugStatus("Camera is ready.");
+      offerCalibrationIfBothReady();
+      return;
+    }
+    if (running) {
+      plugStatus(runningCameraStatus(running.version, false));
+      await leaveRunningCameraScript(running.baud);
+    }
     await connectCameraInstall(plugStatus, mock, !mock);
     if (!mock && /Mock camera/i.test(cameraInstallStatusText())) {
       throw new Error("The real camera did not open. The mock camera was not used.");
     }
     setPlugStep("open", "done");
-    let pingVersion: number | null = null;
-    if (!mock) {
-      await disconnectCameraInstall();
-      try {
-        const early = await pingCameraUsbScript(1500);
-        pingVersion = early.version;
-        logBle(`setup: early camera ping ${early.line || "none"}`);
-        if (early.screenError) logBle(`setup: camera screen error ${early.screenError}`);
-        try {
-          const crash = await readCameraCrashLog();
-          if (crash) logBle(`setup: camera crash log ${crash}`);
-        } catch (error) {
-          logBle(`setup: camera crash log unread: ${error instanceof Error ? error.message : "log"}`);
-        }
-      } catch (error) {
-        logBle(`setup: early camera ping failed: ${error instanceof Error ? error.message : "ping"}`);
-      }
-    }
+    let pingVersion: number | null = running?.version ?? null;
     let fileVersion: number | null = null;
     if (planCameraConnect({ pingVersion, fileVersion: null }) !== "skip-install") {
       setPlugStep("repl", "active");

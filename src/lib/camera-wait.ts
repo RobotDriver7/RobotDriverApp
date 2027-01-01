@@ -2,8 +2,9 @@ import type { BytePort } from "./bytes";
 import { cameraLaunchWaitText } from "./camera-buttons";
 import { sleep } from "./camera-repl";
 
-/** Script bauds to poll after a manual launch. The bridge listens at 115200. */
-export const CAMERA_SCRIPT_BAUDS = [115200, 1_500_000] as const;
+/** Script bauds to poll. Probe 1500000 first, then 115200. The bridge listens at 115200. */
+export const CAMERA_SCRIPT_BAUDS = [1_500_000, 115200] as const;
+export const CAMERA_PROBE_MS = 5_000;
 export const CAMERA_SCRIPT_WAIT_MS = 90_000;
 
 export interface CameraScriptHit {
@@ -93,4 +94,45 @@ export async function waitForCameraScriptPassive(options: {
   }
   if (writes.some(interruptByte)) throw new Error("Camera wait sent an interrupt.");
   throw new Error(last);
+}
+
+/** Short passive probe. Returns null when the RobotDriver script does not answer. */
+export async function probeRunningCameraScript(options: {
+  open: (baud: number) => Promise<CameraWaitPort>;
+  timeoutMs?: number;
+  bauds?: readonly number[];
+  sliceMs?: number;
+}): Promise<CameraScriptHit | null> {
+  try {
+    return await waitForCameraScriptPassive({
+      ...options,
+      timeoutMs: options.timeoutMs ?? CAMERA_PROBE_MS,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Ask a running script to leave the USB link and return the REPL. No interrupt. */
+export async function exitRunningCameraScript(options: {
+  open: (baud: number) => Promise<CameraWaitPort>;
+  baud: number;
+}): Promise<void> {
+  const opened = await options.open(options.baud);
+  try {
+    await opened.port.start(() => undefined, () => undefined);
+    const line = new TextEncoder().encode("CAMREPL\n");
+    if (interruptByte(line)) throw new Error("Camera exit refused an interrupt.");
+    await opened.port.write(line);
+    await sleep(400);
+  } finally {
+    await opened.close();
+  }
+}
+
+export function runningCameraStatus(version: number | null, current: boolean): string {
+  const label = version ? `v${version}` : "unknown version";
+  return current
+    ? `RobotDriver camera already running (${label}), skipping install`
+    : `RobotDriver camera already running (${label}), opening the update`;
 }

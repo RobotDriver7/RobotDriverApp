@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { BytePort } from "../src/lib/bytes";
 import { CAMERA_LAUNCH_SEQUENCE, cameraLaunchWaitText } from "../src/lib/camera-buttons";
-import { cameraScriptHeard, waitForCameraScriptPassive } from "../src/lib/camera-wait";
+import { cameraScriptHeard, exitRunningCameraScript, probeRunningCameraScript, runningCameraStatus, waitForCameraScriptPassive } from "../src/lib/camera-wait";
+import { cameraNeedsUpdate } from "../src/lib/setup-assistant";
+import { CAMERA_BRIDGE_VERSION } from "../src/lib/camera-bridge";
 
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8");
@@ -38,7 +40,7 @@ class FakeCameraPort implements BytePort {
     if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v16\n");
   }
 
-  private emit(text: string): void {
+  emit(text: string): void {
     this.onChunk?.(new TextEncoder().encode(text));
   }
 }
@@ -54,6 +56,9 @@ describe("camera script wait", () => {
     expect(bridge).toMatch(/banner_on/);
     expect(install).toMatch(/Do not enter the REPL or exec main\.py after install/);
     expect(install).not.toMatch(/exec\(open/);
+    expect(main).toMatch(/probeCameraBeforeSetup/);
+    expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));
+    expect(main).toMatch(/runningCameraStatus/);
     expect(main).toMatch(/waitForCameraScriptPassive/);
     expect(main).not.toMatch(/try \$\{attempt\} of \$\{attempts\}/);
     const retry = main.slice(main.indexOf('$("plug-retry")'));
@@ -65,7 +70,10 @@ describe("camera script wait", () => {
     for (const baud of [115200, 1_500_000]) {
       const port = new FakeCameraPort(baud, "banner");
       const hit = await waitForCameraScriptPassive({
-        open: async () => ({ port, close: () => port.close() }),
+        open: async (openedBaud) => {
+          port.baud = openedBaud;
+          return { port, close: () => port.close() };
+        },
         timeoutMs: 2500,
         sliceMs: 80,
       });
@@ -79,7 +87,10 @@ describe("camera script wait", () => {
     const port = new FakeCameraPort(115200, "camping");
     const ticks: string[] = [];
     const hit = await waitForCameraScriptPassive({
-      open: async () => ({ port, close: () => port.close() }),
+      open: async (openedBaud) => {
+        port.baud = openedBaud;
+        return { port, close: () => port.close() };
+      },
       timeoutMs: 2500,
       sliceMs: 60,
       onTick: (text) => ticks.push(text),
@@ -91,10 +102,55 @@ describe("camera script wait", () => {
     expect(cameraScriptHeard("noise\nRDCAM READY v16\n")?.version).toBe(16);
   });
 
+  it("reports a current running script and an outdated one without interrupting", async () => {
+    const current = new FakeCameraPort(1_500_000, "camping");
+    const currentHit = await probeRunningCameraScript({
+      open: async (baud) => {
+        current.baud = baud;
+        return { port: current, close: () => current.close() };
+      },
+      timeoutMs: 2000,
+      sliceMs: 40,
+    });
+    expect(currentHit?.version).toBe(CAMERA_BRIDGE_VERSION);
+    expect(cameraNeedsUpdate(currentHit?.version || 0)).toBe(false);
+    expect(runningCameraStatus(currentHit?.version ?? null, true)).toBe("RobotDriver camera already running (v16), skipping install");
+    expect(current.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
+
+    const outdated = new FakeCameraPort(115200, "camping");
+    const originalWrite = outdated.write.bind(outdated);
+    outdated.write = async (data) => {
+      const text = new TextDecoder().decode(data);
+      outdated.writes.push(text);
+      if (text.includes("CAMPING") && outdated.baud === 115200) outdated.emit("CAMPONG 1 v15\n");
+    };
+    void originalWrite;
+    const oldHit = await probeRunningCameraScript({
+      open: async (baud) => {
+        outdated.baud = baud;
+        return { port: outdated, close: () => outdated.close() };
+      },
+      timeoutMs: 2000,
+      sliceMs: 40,
+    });
+    expect(oldHit?.version).toBe(15);
+    expect(cameraNeedsUpdate(oldHit?.version || 0)).toBe(true);
+    expect(runningCameraStatus(15, false)).toMatch(/opening the update/);
+    await exitRunningCameraScript({
+      baud: oldHit?.baud || 115200,
+      open: async () => ({ port: outdated, close: () => outdated.close() }),
+    });
+    expect(outdated.writes.some((line) => line.includes("CAMREPL"))).toBe(true);
+    expect(outdated.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
+  });
+
   it("times out after the passive window so Try again can wait again", async () => {
     const port = new FakeCameraPort(9600, "banner");
     await expect(waitForCameraScriptPassive({
-      open: async () => ({ port, close: () => port.close() }),
+      open: async (openedBaud) => {
+        port.baud = openedBaud;
+        return { port, close: () => port.close() };
+      },
       timeoutMs: 400,
       sliceMs: 40,
     })).rejects.toThrow(/No banner or CAMPING reply/);
