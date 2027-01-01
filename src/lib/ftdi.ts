@@ -184,7 +184,7 @@ export class FtdiPort implements BytePort {
   }
 
   async write(data: Uint8Array): Promise<void> {
-    if (this.closed) throw new Error("USB arm is closed.");
+    if (this.closed) throw new Error("USB serial is closed.");
     const result = await this.device.transferOut(this.outEndpoint, data as BufferSource);
     if (result.status !== "ok") throw new Error("USB write to the arm failed.");
   }

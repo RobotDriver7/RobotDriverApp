@@ -5,6 +5,11 @@ export const CAMERA_BOOT_APPEND_MARK = "RobotDriver camera boot";
  * Append the delayed launcher to the saved stock boot.py.
  * The stock text stays first and unchanged.
  */
+/** True when the live boot.py lost the delayed launcher or a stale pending flag is still set. */
+export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean {
+  return pending || !bootText.includes(CAMERA_BOOT_APPEND_MARK);
+}
+
 export function cameraBootWithAutoLaunch(stockBoot: string, append: string): string {
   const stock = stockBoot.replace(/\s+$/, "");
   const body = append.replace(/^\s+/, "");

@@ -54,8 +54,8 @@ describe("camera script wait", () => {
     expect(cameraLaunchWaitText(45_000)).toContain("waiting 0:45");
     expect(bridge).toMatch(/RDCAM READY v%d/);
     expect(bridge).toMatch(/banner_on/);
-    expect(install).toMatch(/Do not enter the REPL or exec main\.py after install/);
-    expect(install).not.toMatch(/exec\(open/);
+    expect(install).toMatch(/Starting the camera script from the REPL/);
+    expect(install).toMatch(/exec\(s\)/);
     expect(main).toMatch(/probeCameraBeforeSetup/);
     expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));
     expect(main).toMatch(/runningCameraStatus/);

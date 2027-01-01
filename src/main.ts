@@ -83,8 +83,9 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
-import { startCameraPhoneHeartbeat } from "./lib/camera-phone-link";
-import { exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
+import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
+import { runCameraFirstStep } from "./lib/camera-first-step";
+import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { CAMERA_BRIDGE_VERSION } from "./lib/camera-bridge";
@@ -126,6 +127,7 @@ import {
   connectCameraInstall,
   downloadBridgeZip,
   installCameraBridge,
+  healCameraBootLauncher,
   restoreCameraBridge,
   cameraInstallSupported,
   cameraInstallConnected,
@@ -10440,13 +10442,17 @@ async function openCameraWaitPort(baud: number): Promise<{ port: import("./lib/b
   return { port: opened.port, close: () => opened.port.close() };
 }
 
+let cameraStockHomeSeen = false;
+
 async function probeCameraBeforeSetup(): Promise<{ version: number | null; baud: number; line: string } | null> {
+  cameraStockHomeSeen = false;
   const hit = await probeRunningCameraScript({
     open: openCameraWaitPort,
-    onTick: (text) => plugStatus(text),
+    onTick: (_text, remainingMs) => plugStatus(`Checking the camera, ${Math.ceil(remainingMs / 1000)} s`),
     onLog: (text) => {
       noteSetupDetail(text);
       logBle(`setup: ${text}`);
+      if (stockHomeHeard(text) || cameraReplEcho(text)) cameraStockHomeSeen = true;
     },
   });
   if (!hit) return null;
@@ -10470,7 +10476,7 @@ async function peekStockHome(): Promise<boolean> {
     await opened.close();
   }
   noteSetupDetail(`Home watch 115200 baud: ${pending.replace(/\s+/g, " ").trim() || "no bytes"}`);
-  return stockHomeHeard(pending);
+  return stockHomeHeard(pending) || cameraReplEcho(pending);
 }
 
 function cameraScriptHeardSafe(text: string): boolean {
@@ -10482,7 +10488,7 @@ async function continueCameraSetupWatch(): Promise<"picture" | "update" | "insta
   const timeoutMs = 90_000;
   while (Date.now() - started < timeoutMs) {
     const left = timeoutMs - (Date.now() - started);
-    plugStatus(`Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. waiting ${Math.ceil(left / 1000)} s`);
+    plugStatus(`Checking the camera, ${Math.ceil(left / 1000)} s`);
     cameraWorkPart = { done: Math.round(((timeoutMs - left) / timeoutMs) * 10), total: 10 };
     paintSetupProgress();
     const hit = await probeCameraBeforeSetup();
@@ -10574,14 +10580,46 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   paintPlugSteps();
   try {
     setPlugStep("open", "active");
-    const running = mock ? null : await probeCameraBeforeSetup();
+    stopCameraPhoneHeartbeat();
+    let running: { version: number | null; baud: number; line: string } | null = null;
+    let replReady = mock;
+    let stockHome = false;
+    if (!mock) {
+      const first = await runCameraFirstStep({
+        probe: async () => {
+          if (stockHome || cameraStockHomeSeen) {
+            stockHome = true;
+            return null;
+          }
+          const hit = await probeCameraBeforeSetup();
+          if (!hit && cameraStockHomeSeen) stockHome = true;
+          return hit;
+        },
+        repl: async () => {
+          try {
+            await connectCameraInstall(plugStatus, false, true);
+            return true;
+          } catch (error) {
+            noteSetupDetail(`REPL bytes: ${error instanceof Error ? error.message : "no reply"}`);
+            return false;
+          }
+        },
+        onLog: (line) => {
+          noteSetupDetail(line);
+          logBle(`setup: ${line}`);
+        },
+      });
+      if (first.kind === "script") running = first.hit;
+      if (first.kind === "repl") replReady = true;
+      if (first.kind === "none") throw new Error(first.detail);
+    }
     if (running && running.version && !cameraNeedsUpdate(running.version)) {
       setPlugStep("open", "done");
       setPlugStep("repl", "done");
       setPlugStep("version", "done");
       plugStatus(runningCameraStatus(running.version, true));
-      startCameraPhoneHeartbeat();
       await finishCameraFrame(false);
+      startCameraPhoneHeartbeat();
       setPlugStep("done", "done");
       plugStatus("Camera is ready.");
       offerCalibrationIfBothReady();
@@ -10591,7 +10629,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       plugStatus(runningCameraStatus(running.version, false));
       await leaveRunningCameraScript(running.baud);
     }
-    await connectCameraInstall(plugStatus, mock, !mock);
+    if (!replReady) await connectCameraInstall(plugStatus, mock, !mock);
+    if (!mock) await healCameraBootLauncher(plugStatus);
     if (!mock && /Mock camera/i.test(cameraInstallStatusText())) {
       throw new Error("The real camera did not open. The mock camera was not used.");
     }
@@ -10668,6 +10707,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     await finishCameraFrame(mock);
     setPlugStep("done", "done");
     plugStatus(needsUpdate ? "Camera update finished." : "Camera is up to date.");
+    if (!mock) startCameraPhoneHeartbeat();
     offerCalibrationIfBothReady();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Camera setup failed.";
@@ -10679,8 +10719,6 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       && (plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
         || /test picture|10%|Standby|did not answer|banner or CAMPING/i.test(message))
     ) {
-      showCameraButtonHelp(true);
-      plugStatus(`${message} ${CAMERA_RESET_STANDBY}`);
       const action = await continueCameraSetupWatch();
       if (action === "picture") {
         await finishCameraFrame(false);

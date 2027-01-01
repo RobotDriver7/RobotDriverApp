@@ -22,15 +22,26 @@ export interface CameraWaitPort {
 
 const HEARD = /\b(RDCAM READY|CAMPONG|CAMREADY|CAMALIVE)\b/i;
 
-/** True when a line is the startup banner or a script reply. */
+/** True when a line is the startup banner or a script reply. An echoed CAMPING is not a reply. */
 export function cameraScriptHeard(text: string): CameraScriptHit | null {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line || !HEARD.test(line)) continue;
+    if (!line || /^CAMPING\b/i.test(line) || !HEARD.test(line)) continue;
+    if (/\bCAMPONG\b/i.test(line) && !/\bv\d+\b/i.test(line)) continue;
     const version = line.match(/\bv(\d+)\b/i)?.[1];
     return { version: version ? Number(version) : null, line, baud: 0 };
   }
   return null;
+}
+
+/** Stock HUENIT home, or the stock REPL echoing a command back. */
+export function stockHomeHeard(text: string): boolean {
+  return /viewPage|switch_view|\[CANMV\]|>>>|raw REPL|MicroPython/i.test(text);
+}
+
+/** The stock REPL echoes CAMPING. That means the REPL is live, not that our script answered. */
+export function cameraReplEcho(text: string): boolean {
+  return /\bCAMPING\b/i.test(text) && !/\bCAMPONG\b/i.test(text) && !cameraScriptHeard(text);
 }
 
 function interruptByte(data: Uint8Array): boolean {
@@ -45,10 +56,6 @@ function interruptByte(data: Uint8Array): boolean {
 export function cameraProbeLog(baud: number, bytes: string): string {
   const shown = bytes.replace(/[^\x20-\x7e\r\n]/g, ".").replace(/\s+/g, " ").trim();
   return `Probe ${baud} baud: ${shown || "no bytes"}`;
-}
-
-export function stockHomeHeard(text: string): boolean {
-  return />>>|raw REPL|MicroPython/i.test(text);
 }
 
 export async function waitForCameraScriptPassive(options: {
@@ -94,6 +101,10 @@ export async function waitForCameraScriptPassive(options: {
             options.onLog?.(cameraProbeLog(baud, pending));
             return { ...hit, baud };
           }
+          if (stockHomeHeard(pending) || cameraReplEcho(pending)) {
+            options.onLog?.(cameraProbeLog(baud, pending));
+            throw new Error("Stock HUENIT home is running.");
+          }
           await sleep(40);
         }
         const camping = new TextEncoder().encode("CAMPING 1\n");
@@ -106,6 +117,10 @@ export async function waitForCameraScriptPassive(options: {
           if (hit) {
             options.onLog?.(cameraProbeLog(baud, pending));
             return { ...hit, baud };
+          }
+          if (stockHomeHeard(pending) || cameraReplEcho(pending)) {
+            options.onLog?.(cameraProbeLog(baud, pending));
+            throw new Error("Stock HUENIT home is running.");
           }
           await sleep(40);
         }
