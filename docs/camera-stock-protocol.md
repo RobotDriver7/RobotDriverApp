@@ -42,6 +42,29 @@ AI Models requires camera firmware 2.0.9 or later. The camera menu offers six mo
 
 Those modes run on the camera. The guide says AI Models can be used whenever the camera is powered, including when it is not attached to the arm. No arm command in the Android app or in LAB selects these modes or returns their boxes over Bluetooth.
 
+## What RobotDriver reuses from the public camera tools
+
+Sources studied before this camera update:
+
+- [ledicarus/huenit-control-center](https://github.com/ledicarus/huenit-control-center) `camera.py`, `armcam.py`, and `camera_programs/bridge.py`
+- [jpwilhelms/huenit-robot-arm](https://github.com/jpwilhelms/huenit-robot-arm) `HOWTO.md`, `camera_flash_dump/main.py`, and `Huenit_ai_cam_demo/micropython_scripts/camera_robot_bridge.py`
+- MaixPy memory notes: GC heap holds Python objects; image, LCD, and KPU buffers live in the system heap. Read both with `gc.mem_free()` and `Maix.utils.heap_free()`. `utils.gc_heap_size()` reports the GC size.
+
+Reused capture and link behavior:
+
+- Direct USB live view in the control center starts at the 115200 REPL, interrupts with Ctrl-C and Ctrl-B, paste-runs a stream script, then talks at 1,500,000 baud. Frames are QVGA RGB565. The script calls `sensor.reset()`, `set_pixformat(RGB565)`, `set_framesize(QVGA)`, `set_windowing((320, 240))`, `set_vflip(1)`, `set_hmirror(1)`, shows the frame with `lcd.display(img)`, and calls `gc.collect()` every 50 frames. Leaving that stream pulses RTS and reboots the stock screen.
+- The dumped stock `main.py` and `camera_robot_bridge.py` also use QVGA, `lcd.display(img)`, and JPEG quality 60 on the REPL UART at 1,500,000. RobotDriver keeps QVGA and `lcd.display` for the preview. It does not copy the JPEG onto the GC heap with `to_bytes()`, because that copy failed on this camera at 136704 bytes.
+- While the camera is on the arm, the control center does not open the camera USB port. `camera_programs/bridge.py` listens on UART1 pins 6 and 7 at 115200, answers `CAMSNAP`, and prints the JPEG as `CAMIMG` / `CAMD` / `CAMEND` through `M118 P0`. Each `CAMD` line is 45 bytes of base64. RobotDriver uses that same arm framing. The phone picture still comes over the camera USB cable.
+- REPL entry in the jpwilhelms notes is Ctrl-C, Ctrl-B, then Ctrl-A for raw REPL. RobotDriver uses that sequence to install and to read files. `CAMREPL` leaves the running bridge and returns the port to the REPL. Control-center live view leaves by rebooting the camera. RobotDriver does not reboot during install.
+- Touch uses the MaixPy call from `HOWTO.md`: `touchscreen.init()` and `touchscreen.read()`, which returns status, x, and y. `STATUS_PRESS`, `STATUS_MOVE`, `STATUS_RELEASE`, and `STATUS_IDLE` are the status values. The panel on this camera is mounted opposite the upright picture, so the point is turned 180 degrees. `HOWTO.md` notes that `lcd.draw_string` is pixelated; the menu draws short labels on an image and shows that image with `lcd.display`.
+- The control center blocks G28. RobotDriver does the same.
+
+Heap logging writes `gc.mem_free()`, `Maix.utils.heap_free()`, and `utils.gc_heap_size()` into `/flash/rd_crash.txt` at boot, menu, sensor, snap, find, and job. The camera copies `freq.conf` to `freq.conf.bak` once and does not change `freq.conf` or the GC heap size.
+
+## Launch path
+
+v-teach-1 did not replace `boot.py`. The camera booted to HUENIT home. Standby once, then hold the unlabeled button for 2 seconds, and stock firmware started `/flash/main.py`. That launch ran reliably. From v-camera-fix-6, install wrote a RobotDriver `boot.py` that started the bridge at power-on, before the stock launcher had set up the camera. Install keeps the saved stock `boot.py` and appends a delayed launcher. The append returns immediately, waits 12 seconds so HUENIT home can finish loading, then runs `/flash/main.py` the same way the unlabeled-button hold does. It does not exec `main.py` before stock init. The stock flash dump and the public camera repos do not include the owner's 1194-character `boot.py` or the frozen button handler, so the auto path uses that same post-home start of `/flash/main.py`. `main.py` logs `launch-manual` heap numbers. The delayed launcher logs `launch-auto`. If an auto start never clears `/flash/rd_auto_pending`, the next boot stays on stock home and the boot after that retries auto launch.
+
 ## Stock camera scripts
 
 Factory `robot.py` talks from the camera to the arm:
@@ -59,7 +82,7 @@ The dumped `main.py` streams pictures on the camera USB port:
 - It does not run color, shape, blob, or line detection
 - It does not accept host commands that return a bounding box
 
-After every power cycle the factory camera screen starts first. A `main.py` script runs only after the unlabeled button is held about 2 seconds, or after the screen is stopped from the REPL. Standby is the power/reset button: a short press returns to the home screen. The camera has no button labeled BACK.
+The proven start is the stock path. Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds. Stock firmware starts `/flash/main.py`. Auto-launch uses that same start after home has loaded. If the script does not answer, the phone shows the manual sequence. If the loading screen stays stuck, short-press Standby once. The picture is taken over the phone USB cable. The arm is not used. Stock HUENIT streams JPEG frames on the REPL UART. UART1 only sends G-code to the arm.
 
 ## On-camera vision APIs
 

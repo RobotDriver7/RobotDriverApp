@@ -30,8 +30,9 @@ describe("camera bridge installer", () => {
     expect(html).toMatch(/id="camera-check"/);
     expect(html).toMatch(/Restore original camera software/);
     expect(html).toMatch(/Download bridge files/);
-    expect(html).toMatch(/1\. Unplug the camera/);
-    expect(html).toMatch(/3\. Put the camera back/);
+    expect(html).toMatch(/Unplug the camera/);
+    expect(html).toMatch(/Put the camera back/);
+    expect(html).not.toMatch(/1\. Unplug the camera/);
     expect(html).toMatch(/id="show-tutorial"/);
     expect(html).toMatch(/About & credits/);
     expect(html).toMatch(/HUECAM/);
@@ -42,10 +43,11 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 10/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 20/);
+    expect(bridge).toMatch(/RDCAM READY/);
     expect(bridge).toMatch(/UART\.repl_uart/);
     expect(bridge).toMatch(/UART2/);
-    expect(main).toMatch(/bridge\.py/);
+    expect(main).toMatch(/import bridge/);
     expect(html).toMatch(/id="plug-retry"/);
     expect(html).toMatch(/id="plug-restore"/);
     expect(html).toMatch(/id="teach-projects"/);

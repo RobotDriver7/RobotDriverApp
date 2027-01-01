@@ -1,31 +1,44 @@
 /**
- * HUENIT AI camera buttons, named as printed on the owner's unit.
- * Official HUENIT docs call these Power/Reset and the general-purpose Button.
- * Neither bridge.py nor main.py reads a GPIO: stock firmware starts /flash/main.py
- * only after the general button is held at the home screen.
+ * HUENIT AI camera buttons. The owner launch is:
+ * press Standby, wait about 10 seconds for the HUENIT software to load,
+ * then hold the unlabeled button for about 2 seconds.
+ * Stock firmware then starts /flash/main.py. Auto-launch stays off.
  */
 
 export const CAMERA_STANDBY_BUTTON = "Standby";
 export const CAMERA_RUN_BUTTON = "the unlabeled button";
 
-/** Hold the unlabeled button this long to start the installed camera script. */
+/** HUENIT software load after Standby, before the unlabeled-button hold. */
+export const CAMERA_LOAD_WAIT_MS = 10000;
+
+/** Hold the unlabeled button so stock firmware starts main.py. */
 export const CAMERA_RUN_HOLD_MS = 2000;
 
+export const CAMERA_LAUNCH_SEQUENCE =
+  "Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.";
+
 export const CAMERA_BUTTON_GUIDE =
-  "Two buttons sit on the camera. Standby is power/reset: a short press stops a running script and returns to the HUENIT home screen. The unlabeled button starts uploaded code: hold it about 2 seconds at the home screen. A short press of the unlabeled button does not start the script.";
+  `${CAMERA_LAUNCH_SEQUENCE} Stock firmware starts the camera script.`;
 
 export const CAMERA_START_SCRIPT =
-  "RobotDriver starts when the camera powers on. To return from the stock HUENIT screen, hold the unlabeled button about 2 seconds. Do not press Standby for that step. Amber eyes mean the launcher failed.";
+  `${CAMERA_LAUNCH_SEQUENCE} The picture is taken over the phone USB cable. The arm is not used.`;
 
 export const CAMERA_RESET_STANDBY =
-  "If the camera stays on the loading screen, short-press Standby once and wait for the home screen. If it is still stuck, unplug the camera, wait 5 seconds, and connect it again to the phone or to the arm.";
+  "If the loading screen stays stuck, short-press Standby once.";
 
 export const CAMERA_STOP_SCRIPT =
-  "To leave the camera script and return to the HUENIT home screen, short-press Standby once.";
+  `Short-press Standby to return to HUENIT home. ${CAMERA_LAUNCH_SEQUENCE}`;
 
 export function cameraButtonForStep(step: "start-script" | "reset" | "stop-script" | "home"): string {
   if (step === "start-script") return CAMERA_START_SCRIPT;
   if (step === "reset") return CAMERA_RESET_STANDBY;
   if (step === "stop-script") return CAMERA_STOP_SCRIPT;
   return CAMERA_BUTTON_GUIDE;
+}
+
+export function cameraLaunchWaitText(remainingMs: number): string {
+  const total = Math.max(0, Math.ceil(remainingMs / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return `${CAMERA_LAUNCH_SEQUENCE} waiting ${minutes}:${seconds}`;
 }

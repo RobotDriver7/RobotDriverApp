@@ -33,6 +33,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.WindowManager;
 import android.provider.MediaStore;
 import android.util.Base64;
 
@@ -94,6 +95,16 @@ public class RobotDriverLinkPlugin extends Plugin {
     private PluginCall pendingUsb;
     private boolean pendingUsbCamera;
     private BroadcastReceiver usbReceiver;
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+        call.resolve();
+    }
 
     @PluginMethod
     public void bleAvailable(PluginCall call) {
@@ -651,6 +662,155 @@ public class RobotDriverLinkPlugin extends Plugin {
             result.put("text", "");
         }
         call.resolve(result);
+    }
+
+    private static final String DIAG_FOLDER = "Documents/RobotDriver/diagnostics/";
+
+    private Uri diagCollection() {
+        return Build.VERSION.SDK_INT >= 29
+            ? MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            : null;
+    }
+
+    private File diagDir() {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "RobotDriver/diagnostics");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    @PluginMethod
+    public void saveDiagReport(PluginCall call) {
+        String name = call.getString("name", "");
+        String text = call.getString("text", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+            call.reject("Report file name is not allowed.");
+            return;
+        }
+        try {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContext().getContentResolver();
+                Uri collection = diagCollection();
+                resolver.delete(collection, MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?", new String[]{name, DIAG_FOLDER});
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, DIAG_FOLDER);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = resolver.insert(collection, values);
+                if (uri == null) throw new Exception("Documents folder is not available.");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new Exception("Report file could not be opened.");
+                    out.write(bytes);
+                }
+                values.clear();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            } else {
+                try (FileOutputStream out = new FileOutputStream(new File(diagDir(), name))) {
+                    out.write(bytes);
+                }
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(error.getMessage() == null ? "Could not save the diagnostics report." : error.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void listDiagReports(PluginCall call) {
+        JSObject result = new JSObject();
+        JSArray names = new JSArray();
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContext().getContentResolver();
+                try (android.database.Cursor cursor = resolver.query(
+                    diagCollection(),
+                    new String[]{MediaStore.MediaColumns.DISPLAY_NAME},
+                    MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{DIAG_FOLDER},
+                    MediaStore.MediaColumns.DATE_MODIFIED + " ASC"
+                )) {
+                    if (cursor != null) {
+                        while (cursor.moveToNext()) names.put(cursor.getString(0));
+                    }
+                }
+            } else {
+                File[] files = diagDir().listFiles();
+                if (files != null) {
+                    java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+                    for (File file : files) if (file.isFile()) names.put(file.getName());
+                }
+            }
+        } catch (Exception ignored) {
+            // An empty list is fine when the folder is not readable yet.
+        }
+        result.put("names", names);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void readDiagReport(PluginCall call) {
+        String name = call.getString("name", "");
+        JSObject result = new JSObject();
+        result.put("text", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+            call.resolve(result);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContext().getContentResolver();
+                try (android.database.Cursor cursor = resolver.query(
+                    diagCollection(),
+                    new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{name, DIAG_FOLDER},
+                    null
+                )) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        Uri uri = Uri.withAppendedPath(diagCollection(), String.valueOf(cursor.getLong(0)));
+                        try (InputStream in = resolver.openInputStream(uri)) {
+                            result.put("text", readUtf8(in));
+                        }
+                    }
+                }
+            } else {
+                File file = new File(diagDir(), name);
+                if (file.isFile()) {
+                    try (FileInputStream in = new FileInputStream(file)) {
+                        result.put("text", readUtf8(in));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            result.put("text", "");
+        }
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void deleteDiagReport(PluginCall call) {
+        String name = call.getString("name", "");
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+            call.resolve();
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                getContext().getContentResolver().delete(
+                    diagCollection(),
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{name, DIAG_FOLDER}
+                );
+            } else {
+                File file = new File(diagDir(), name);
+                if (file.isFile()) file.delete();
+            }
+        } catch (Exception ignored) {
+            // Rotation can continue if one old file is already gone.
+        }
+        call.resolve();
     }
 
     private static String readUtf8(InputStream in) throws Exception {

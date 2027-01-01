@@ -15,6 +15,11 @@ describe("teach camera choice", () => {
       label: "Phone camera",
       huenitOnly: false,
     });
+    expect(chooseTeachCamera({ huenitUsb: false, huenitBridge: false, mock: true })).toEqual({
+      kind: "huenit",
+      label: "Mock camera",
+      huenitOnly: true,
+    });
   });
 
   it("ships the Teach tutorial, model library, and phone camera permission", () => {

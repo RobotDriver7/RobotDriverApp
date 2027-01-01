@@ -65,8 +65,13 @@ interface RobotDriverLinkPlugin {
   addListener(event: "usbAttached", listener: (event: NativeUsbRow) => void): Promise<PluginListenerHandle>;
   usbPermit(options: { id: string }): Promise<NativeUsbRow>;
   requestCameraPermission(): Promise<{ granted: boolean }>;
+  setKeepScreenOn(options: { on: boolean }): Promise<void>;
   saveSharedText(options: { name: string; text: string }): Promise<void>;
   readSharedText(options: { name: string }): Promise<{ text: string }>;
+  saveDiagReport(options: { name: string; text: string }): Promise<void>;
+  listDiagReports(): Promise<{ names: string[] }>;
+  readDiagReport(options: { name: string }): Promise<{ text: string }>;
+  deleteDiagReport(options: { name: string }): Promise<void>;
 }
 
 const Link = registerPlugin<RobotDriverLinkPlugin>("RobotDriverLink");
@@ -101,6 +106,36 @@ export async function requestTeachCameraPermission(): Promise<void> {
 export async function saveSharedBackup(name: string, text: string): Promise<void> {
   if (!nativeLinkActive()) return;
   await Link.saveSharedText({ name, text });
+}
+
+export async function savePublicDiagReport(name: string, text: string): Promise<void> {
+  if (!nativeLinkActive()) return;
+  await Link.saveDiagReport({ name, text });
+}
+
+export async function listPublicDiagReports(): Promise<string[]> {
+  if (!nativeLinkActive()) return [];
+  try {
+    const result = await Link.listDiagReports();
+    return Array.isArray(result?.names) ? result.names : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function readPublicDiagReport(name: string): Promise<string> {
+  if (!nativeLinkActive()) return "";
+  try {
+    const result = await Link.readDiagReport({ name });
+    return result?.text || "";
+  } catch {
+    return "";
+  }
+}
+
+export async function deletePublicDiagReport(name: string): Promise<void> {
+  if (!nativeLinkActive()) return;
+  await Link.deleteDiagReport({ name });
 }
 
 export async function readSharedBackup(name: string): Promise<string> {
@@ -403,4 +438,14 @@ export function installNativeLink(): void {
 
 export async function permitNativeUsb(id: string): Promise<NativeUsbRow> {
   return Link.usbPermit({ id });
+}
+
+/** Keep the Android screen on while a camera install or check is running. */
+export async function setNativeKeepScreenOn(on: boolean): Promise<void> {
+  if (!nativeLinkActive()) return;
+  try {
+    await Link.setKeepScreenOn({ on });
+  } catch {
+    /* The browser wake lock still covers Chrome. */
+  }
 }

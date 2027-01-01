@@ -1,0 +1,39 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { CAMERA_BOOT_APPEND_MARK, cameraBootWithAutoLaunch } from "../src/lib/camera-boot";
+
+const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8");
+const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
+const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+
+describe("delayed camera auto launch", () => {
+  it("starts the delayed launcher before the stock boot text", () => {
+    const stock = "repl = UART.repl_uart()\nrepl.init(1500000)\n";
+    const boot = cameraBootWithAutoLaunch(stock, append);
+    expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);
+    expect(boot.indexOf(stock.trim())).toBeGreaterThan(boot.indexOf(CAMERA_BOOT_APPEND_MARK));
+    expect(append).toMatch(/time\.sleep\(12\)/);
+    expect(append).toMatch(/start_new_thread/);
+    expect(append).toMatch(/exec\(src\)/);
+    const later = append.slice(append.indexOf("def _rd_later"));
+    expect(later.indexOf("time.sleep(12)")).toBeLessThan(later.indexOf("_rd_start_main()"));
+    expect(append).toMatch(/launch-auto/);
+    expect(append).toMatch(/rd_auto_pending/);
+    expect(append).toMatch(/launch-auto-fallback/);
+    expect(append).toMatch(/rd_session_stock/);
+    expect(install).toMatch(/cameraBootWithAutoLaunch/);
+    expect(install).toMatch(/rd_boot_append\.py/);
+    expect(install).not.toMatch(/Restoring stock boot\.py so the camera opens HUENIT home/);
+    expect(main).toMatch(/launch-manual/);
+    expect(main).toMatch(/rd_auto_pending/);
+    const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const wait = setup.slice(setup.indexOf("async function waitForScriptOrRelaunch"), setup.indexOf("let manualLaunchCancel"));
+    expect(wait).not.toMatch(/relaunchCameraScript/);
+    expect(wait).toMatch(/20_000/);
+  });
+
+  it("falls back when the previous auto start never became ready", () => {
+    expect(append).toMatch(/Stay on stock home this boot/);
+    expect(append).toMatch(/_rd_remove\("\/flash\/rd_auto_pending"\)/);
+  });
+});

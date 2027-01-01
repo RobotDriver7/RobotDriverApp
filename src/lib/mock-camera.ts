@@ -263,8 +263,12 @@ export class MockCameraPort implements BytePort {
         lines.push("END");
         return { stdout: `${lines.join("\n")}\n`, stderr: "" };
       }
-      if (/exec\(open\(/.test(code) && /main\.py/.test(code)) {
+      if (/exec\(/.test(code) && /main\.py/.test(code)) {
         return { stdout: "", stderr: "" };
+      }
+      if (/rd_auto_pending/.test(code)) {
+        const pending = [...this.files.keys()].some((name) => name.endsWith("rd_auto_pending"));
+        return { stdout: pending ? "pending\n" : "clear\n", stderr: "" };
       }
       return { stdout: "", stderr: "" };
     } catch (error) {

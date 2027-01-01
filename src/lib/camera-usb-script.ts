@@ -2,9 +2,11 @@ import { CAMERA_REPL_BAUD, sleep } from "./camera-repl";
 import { emptyAssembly, finishCameraImage, ingestCameraLine } from "./camera-bridge";
 import { disconnectCameraInstall, cameraInstallConnected } from "./camera-install";
 import { openCameraDiagPort } from "./camera-report";
+import { stopCameraPhoneHeartbeat } from "./camera-phone-link";
 
 async function withUsbScript<T>(run: (write: (line: string) => Promise<void>, lines: string[]) => Promise<T>): Promise<T> {
-  if (cameraInstallConnected()) await disconnectCameraInstall();
+  stopCameraPhoneHeartbeat();
+  if (cameraInstallConnected()) await disconnectCameraInstall(false);
   const opened = await openCameraDiagPort(CAMERA_REPL_BAUD, false);
   const lines: string[] = [];
   let pending = "";
@@ -44,12 +46,13 @@ export async function readCameraCrashLog(timeoutMs = 1500): Promise<string> {
 }
 
 /** Ask the running camera script over the phone USB cable. The arm is not used. */
-export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string }> {
+export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string; screenError: string }> {
   return withUsbScript(async (write, lines) => {
     await write("CAMPING 1");
     const line = await waitFor(lines, (item) => /\bCAMPONG\b/i.test(item) || /\bCAMREADY\b/i.test(item) || /\bCAMALIVE\b/i.test(item), timeoutMs);
     const version = line?.match(/\bv(\d+)\b/i)?.[1];
-    return { running: !!line, version: version ? Number(version) : null, line: line || "" };
+    const screenError = line?.match(/\bERR\b\s*(.*)$/i)?.[1]?.trim() || "";
+    return { running: !!line, version: version ? Number(version) : null, line: line || "", screenError };
   });
 }
 

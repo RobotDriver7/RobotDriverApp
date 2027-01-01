@@ -74,6 +74,7 @@ class FakeLed(types.ModuleType):
 class FakeSensor(types.ModuleType):
     RGB565 = 1
     QVGA = 2
+    QQVGA = 0
 
     def reset(self):
         return None
@@ -91,6 +92,9 @@ class FakeSensor(types.ModuleType):
         return None
 
     def set_hmirror(self, value):
+        return None
+
+    def set_windowing(self, value):
         return None
 
     def snapshot(self):
@@ -121,6 +125,13 @@ sys.modules["touchscreen"] = touch
 sys.modules["led"] = led
 sys.modules["sensor"] = sensor
 sys.modules["time"] = clock
+gc = types.ModuleType("gc")
+gc.collect = lambda: None
+gc.mem_free = lambda: 180000
+sys.modules["gc"] = gc
+maix = types.ModuleType("Maix")
+maix.utils = types.SimpleNamespace(heap_free=lambda: 2500000, gc_heap_size=lambda: 768432)
+sys.modules["Maix"] = maix
 
 sys.path.insert(0, "public/camera")
 import menu
@@ -128,11 +139,9 @@ import menu
 menu.boot(None)
 assert menu.state["touch"] is True
 
-# A panel point at the top-left of the raw sensor lands on the opposite corner
-# after the 180 degree map. Preview is the first tile, around (8, 58).
-# Mapped tap for that tile: raw x = 319 - 40, raw y = 239 - 80.
-raw_x = 319 - 40
-raw_y = 239 - 80
+# Raw touch points match the upright picture. Preview is the first tile.
+raw_x = 40
+raw_y = 80
 touch.queue = [
     (touch.STATUS_PRESS, raw_x, raw_y),
     (touch.STATUS_RELEASE, raw_x, raw_y),
@@ -149,8 +158,8 @@ def tap(raw_x, raw_y):
     menu.tick()
 
 
-# Back returns home. Back box is (220, 2, 96, 26), center about (260, 14).
-tap(319 - 260, 239 - 14)
+# Back returns home. Back box is (208, 2, 96, 26), center about (260, 14).
+tap(260, 14)
 assert menu.state["screen"] == "home", menu.state["screen"]
 
 for label, screen, index in (
@@ -161,13 +170,48 @@ for label, screen, index in (
     ("HUENIT home", "homeout", 5),
 ):
     box = menu._tile_box(index)
-    tap(319 - (box[0] + 20), 239 - (box[1] + 20))
+    tap(box[0] + 20, box[1] + 20)
     assert menu.state["screen"] == screen, (label, menu.state["screen"])
-    if screen != "homeout":
-        tap(319 - 260, 239 - 14)
-        assert menu.state["screen"] == "home", label
-    else:
-        tap(319 - 260, 239 - 14)
-        assert menu.state["screen"] == "home", label
+    tap(260, 14)
+    assert menu.state["screen"] == "home", label
+
+# Corners stay on the same corners.
+for corner in ((0, 0), (319, 0), (0, 239), (319, 239)):
+    assert menu._map_touch(corner[0], corner[1]) == corner, corner
+
+# Snap test Back works, including after a capture.
+box = menu._tile_box(1)
+tap(box[0] + 20, box[1] + 20)
+assert menu.state["screen"] == "snap", menu.state["screen"]
+menu._take_snap()
+assert menu.state["screen"] == "snap", menu.state["screen"]
+tap(260, 14)
+assert menu.state["screen"] == "home", menu.state["screen"]
+
+# About shows the mapped touch dot.
+box = menu._tile_box(4)
+tap(box[0] + 20, box[1] + 20)
+assert menu.state["screen"] == "about"
+tap(12, 220)
+assert menu.state["touch_dot"] == (12, 220), menu.state["touch_dot"]
+tap(260, 14)
+assert menu.state["screen"] == "home"
+
+# Phone link follows a CAMPING heartbeat.
+menu.set_status(phone=True, phone_seen="2 s ago", version="v19")
+rows = menu._link_rows()
+assert "Link: Phone USB, last msg 2 s ago" in rows[0], rows
+assert "v19" in rows[0], rows
+assert "Phone: not connected" not in rows[0]
+menu.boot(object())
+menu.set_status(phone=False, phone_seen="never", version="v19")
+assert menu._link_line() == "Link: Standalone - waiting for phone or arm  v19", menu._link_line()
+menu.set_status(arm=True, phone=False, version="v19")
+assert menu._link_line() == "Link: Arm (UART)  v19", menu._link_line()
+menu.set_status(phone=True, phone_seen="now", arm=True, version="v19")
+assert menu._link_line().startswith("Link: Phone USB"), menu._link_line()
+menu.boot(None)
+menu.set_status(phone=False, arm=False, version="v19")
+assert menu._link_line() == "Link: Standalone - waiting for phone or arm  v19", menu._link_line()
 
 print("menu touch ok")

@@ -84,6 +84,12 @@
         <span class="pill-sep" aria-hidden="true"></span>
         <span id="pill-laser">Laser off</span>
       </div>
+      <button id="setup-chip" class="setup-chip hidden" type="button" aria-label="Camera setup progress">
+        <span class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="setup-chip-fill" class="setup-bar-fill"></span>
+          <span id="setup-chip-label" class="setup-bar-label">0% · Step 1/1</span>
+        </span>
+      </button>
       <p id="link-quality" class="note visually-hidden">Offline. Connect USB, Bluetooth, or the mock arm.</p>
     </header>
 
@@ -828,62 +834,43 @@
           <ol class="wizard-steps">
             <li>
               <div class="title-row">
-                <strong>1. Unplug the camera</strong>
+                <strong>Unplug the camera</strong>
                 <button class="help-btn" type="button" data-help="The camera normally sits on the arm’s top USB-C port. Use a data cable, not a charge-only cable." aria-label="About unplugging the camera">?</button>
               </div>
-              <p class="note">Take the camera off the arm. Plug its USB-C into this device with a data cable.</p>
-              <svg class="wizard-art" viewBox="0 0 320 120" role="img" aria-label="Camera unplugged from the arm and connected to a computer">
-                <rect x="12" y="28" width="70" height="64" rx="16" fill="#f3f1ec"/>
-                <circle cx="47" cy="18" r="8" fill="#e4dfd6"/>
-                <rect x="118" y="36" width="54" height="40" rx="10" fill="#2c3338"/>
-                <circle cx="145" cy="56" r="10" fill="#8fd4a8"/>
-                <rect x="214" y="30" width="90" height="58" rx="8" fill="#d9d4cc"/>
-                <path d="M82 60h36M172 56h42" stroke="#e2c56a" stroke-width="4"/>
-              </svg>
+              <p class="note">Unplug the camera and plug it into this phone.</p>
             </li>
             <li>
               <div class="title-row">
-                <strong>2. Connect and install</strong>
+                <strong>Connect and install</strong>
                 <button class="help-btn" type="button" data-help="Desktop Chrome or Edge uses the serial picker. Android Chrome uses USB if the camera chip is supported. The camera is often named HUECAM. The installer saves the current camera software first and stops if that backup fails." aria-label="About connecting the camera">?</button>
               </div>
-              <p class="note">Pick the camera. It is often named HUECAM. Do not pick the arm.</p>
+              <p class="note">Connect the camera named HUECAM.</p>
               <p id="camera-phone-note" class="note hidden">Use the Android app or a PC. This browser cannot open the camera USB connection.</p>
               <div class="row">
                 <button id="camera-connect" class="primary" type="button" data-i18n="camera.connect">Connect camera</button>
                 <button id="camera-mock" class="hidden" type="button" data-i18n="camera.mock">Mock camera</button>
               </div>
               <p id="camera-port-status" class="note">No camera connected.</p>
-              <p class="note">The installer saves the current camera software first. It stops if that backup fails.</p>
+              <p class="note">Backup runs first. Install stops if the backup fails.</p>
               <div class="row">
                 <button id="camera-backup" type="button" data-i18n="camera.backup">Save backup</button>
                 <button id="install-bridge" class="primary" type="button" data-i18n="camera.install">Install camera bridge</button>
                 <button id="camera-check" type="button" data-i18n="camera.check">Check bridge version</button>
                 <button id="restore-bridge-advanced" type="button" data-i18n="camera.restore">Restore original camera software</button>
               </div>
+              <div id="install-progress" class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="install-progress-fill" class="setup-bar-fill"></span>
+                <span id="install-progress-label" class="setup-bar-label">0% · Step 1/3</span>
+              </div>
               <p id="install-status" class="note">Backup has not been saved yet.</p>
               <p id="camera-version" class="readout"></p>
             </li>
             <li>
               <div class="title-row">
-                <strong>3. Put the camera back</strong>
+                <strong>Put the camera back</strong>
                 <button class="help-btn" type="button" data-help="Power the arm with DC before attaching the camera. Amber eyes mean the bridge did not start. Over Bluetooth with no replies, watch the frame trace. Stop still turns the laser off on the arm." aria-label="About putting the camera back">?</button>
               </div>
-              <div class="guide">
-                <p class="guide-lead"><strong>Power the arm, then put the camera back.</strong></p>
-                <ol>
-                  <li>Unplug the camera.</li>
-                  <li>Power the arm with DC, then attach the camera.</li>
-                  <li>Wait for the HUENIT home screen. Hold the unlabeled button about 2 seconds. Do not press Standby for this step. Amber eyes mean the start failed.</li>
-                  <li>Connect Bluetooth and run camera-run. Watch the frame trace.</li>
-                </ol>
-              </div>
-              <svg class="wizard-art" viewBox="0 0 320 120" role="img" aria-label="Camera remounted on the arm after DC power">
-                <rect x="18" y="34" width="78" height="58" rx="16" fill="#f3f1ec"/>
-                <rect x="150" y="28" width="54" height="40" rx="10" fill="#2c3338"/>
-                <circle cx="177" cy="48" r="10" fill="#8fd4a8"/>
-                <rect x="230" y="40" width="70" height="44" rx="8" fill="#2f9a55"/>
-                <path d="M96 62h54" stroke="#e2c56a" stroke-width="4"/>
-              </svg>
+              <p class="note">Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.</p>
             </li>
           </ol>
           <button id="camera-zip" type="button">Download bridge files (.zip)</button>
@@ -1034,7 +1021,8 @@
             <summary>Advanced camera</summary>
             <p class="note">The camera can send a picture after its software starts. The optional camera update can find the workpiece through the arm.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
-            <p class="note">Connect DC power to the arm before attaching the camera. After every power-up, wait for the home screen, then hold the unlabeled button about 2 seconds. Standby is reset: a short press returns to the home screen. Amber eyes mean the start failed.</p>
+            <p class="note">Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.</p>
+            <label class="check"><input id="camera-auto-launch" type="checkbox" disabled /> Auto-launch stays off until it is proven</label>
             <button id="camera-open-tools" type="button">Open camera installer</button>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera USB</button>
@@ -1469,11 +1457,25 @@
 
       <section id="tab-diagnostics" class="tab hidden">
         <div class="card">
-          <h2>Diagnostics</h2>
-          <div class="guide">
-            <p class="guide-lead"><strong>Check the link here.</strong> <em>These tools move the arm only when a check says so.</em></p>
+          <div class="title-row diag-report-head">
+            <h2>Diagnostics</h2>
+            <button id="diag-report-copy" type="button">Copy</button>
           </div>
+          <p class="note">Last 7 runs. Files stay in Documents/RobotDriver/diagnostics.</p>
+          <div id="diag-report-list" class="diag-report-list"></div>
+          <pre id="diag-report-out" class="code">No report yet.</pre>
+          <details class="why">
+            <summary>Full detail</summary>
+            <pre id="diag-report-detail" class="code">No detail yet.</pre>
+          </details>
           <button id="camera-open-diag" type="button">Camera installer</button>
+          <details class="why">
+            <summary>Setup details</summary>
+            <p class="note">The picture is taken over the phone USB cable. The arm is not used.</p>
+            <pre id="setup-detail-log" class="code">No setup details yet.</pre>
+          </details>
+          <button id="camera-heap-read" type="button">Read camera heap log</button>
+          <pre id="camera-heap-log" class="code">Camera heap log has not been read yet.</pre>
           <div class="title-row">
             <h2>Camera report</h2>
             <button class="help-btn" type="button" data-help="This report is for the HUENIT K210 camera on the phone USB-C port. It lists USB details, a serial console, boot output after a DTR/RTS reset, a read-only MicroPython probe, and test frames. It does not write camera files. Install and restore stay in the camera installer after a backup. Refresh does not move the arm." aria-label="About the camera report">?</button>
@@ -1614,7 +1616,7 @@
           <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
           <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
-          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-7/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
+          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/releases/download/v-camera-fix-26/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Debug build with Bluetooth and USB for the phone test.</p>
           <label>Language
             <div class="seg" id="lang-seg" role="group" aria-label="Language">
@@ -1767,6 +1769,10 @@
         <h2 id="plug-title">Setup assistant</h2>
         <button class="help-btn" type="button" data-help="Plug the camera or the arm into the phone. The assistant reads the USB product name, opens the right setup, and logs every step. Writing to the camera waits for Install update. The arm self-test only raises Z after you confirm." aria-label="About the setup assistant">?</button>
       </div>
+      <div id="plug-progress" class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="plug-progress-fill" class="setup-bar-fill"></span>
+        <span id="plug-progress-label" class="setup-bar-label">0% · Step 1/1</span>
+      </div>
       <p id="plug-status" class="note" aria-live="polite">Plug in the camera or the arm.</p>
       <ol id="plug-steps" class="setup-steps"></ol>
       <img id="plug-frame" class="plug-frame hidden" alt="Camera test picture" />
@@ -1775,28 +1781,17 @@
         <div class="why-body"><div><p id="plug-backup-paths"></p></div></div>
       </details>
       <div id="plug-button-help" class="plug-button-help hidden">
-        <p><strong>The test picture did not arrive.</strong> Setup starts the camera script itself. No button press is required for the picture.</p>
-        <ol>
-          <li>Keep the camera plugged into the phone. Tap Retry.</li>
-          <li>To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. The next power-on returns to RobotDriver.</li>
-          <li>The camera menu can open the stock app for this visit only. Hold the unlabeled button about 2 seconds, or reconnect from this phone, to return. Only Restore original camera software turns auto-launch off.</li>
-          <li>The picture is taken over the phone USB cable. The arm is not used.</li>
-          <li>If the loading screen stays stuck, short-press Standby once.</li>
-        </ol>
-        <svg class="wizard-art" viewBox="0 0 320 140" role="img" aria-label="Camera with Standby and the unlabeled button">
-          <rect x="78" y="18" width="164" height="104" rx="18" fill="#2c3338"/>
-          <rect x="96" y="34" width="128" height="72" rx="8" fill="#8fd4a8"/>
-          <rect x="108" y="8" width="44" height="14" rx="4" fill="#e2c56a"/>
-          <text x="112" y="18" fill="#2c3338" font-size="8">Standby</text>
-          <rect x="176" y="8" width="44" height="14" rx="4" fill="#8fd4a8"/>
-          <text x="184" y="18" fill="#2c3338" font-size="8">Hold 2s</text>
-        </svg>
+        <p id="plug-manual-prompt">1 Standby. 2 Wait ~10s for HUENIT. 3 Hold unlabeled button ~2s. Keep USB plugged in.</p>
+        <div class="row">
+          <button id="plug-manual-retry" class="primary" type="button">Retry</button>
+          <button id="plug-manual-cancel" type="button">Cancel</button>
+        </div>
       </div>
       <div id="plug-summary" class="note hidden"></div>
       <div class="row">
         <button id="plug-allow" class="primary hidden" type="button">Allow USB</button>
         <button id="plug-install" class="primary hidden" type="button">Install update</button>
-        <button id="plug-retry" class="primary hidden" type="button">Retry</button>
+        <button id="plug-retry" class="primary hidden" type="button">Try again</button>
         <button id="plug-restore" class="hidden" type="button">Restore original camera software</button>
         <button id="plug-selftest" class="primary hidden" type="button">Confirm Z self-test</button>
         <button id="plug-export" class="hidden" type="button">Export camera backup</button>

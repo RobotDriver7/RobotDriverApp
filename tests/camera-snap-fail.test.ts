@@ -19,7 +19,7 @@ describe("camera capture failure handling", () => {
       pong: state.pong,
     });
     expect(diagnosis.kind).toBe("no-pong");
-    expect(diagnosis.message).toMatch(/unlabeled button/);
+    expect(diagnosis.message).toMatch(/phone USB cable/);
     expect(diagnosis.message).toMatch(/Standby/);
     await session.detach();
   });

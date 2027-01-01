@@ -48,6 +48,7 @@ import {
 import { readSharedBackup, saveSharedBackup } from "./native-link";
 import { bundledOwnerOriginal } from "./stock-original";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./camera-buttons";
+import { cameraBootWithAutoLaunch, CAMERA_BOOT_APPEND_MARK } from "./camera-boot";
 
 export interface CameraPortInfo {
   label: string;
@@ -63,9 +64,16 @@ interface CameraSession {
 
 let session: CameraSession | null = null;
 let mockCamera: MockCameraPort | null = null;
+let injectedPort: { port: BytePort; info: CameraPortInfo } | null = null;
+
+/** Keep later setup steps on the same camera port. The serial simulator uses this. */
+export function useCameraInstallPort(port: BytePort | null, info?: CameraPortInfo): void {
+  injectedPort = port && info ? { port, info } : null;
+}
 let backedUp = false;
 let cameraRoot = "/flash";
 let backupFiles: string[] = [];
+let originalBackupSkipped = false;
 
 export function cameraBackupListing(): string {
   return backupFiles.join(", ");
@@ -75,22 +83,35 @@ export function cameraBackupCount(): number {
   return backupFiles.length;
 }
 
+export function cameraOriginalBackupSkipped(): boolean {
+  return originalBackupSkipped;
+}
+
 export function cameraSnapshotScript(): string {
   return [
-    "import sensor, ubinascii",
+    "import sensor, ubinascii, gc",
+    "gc.collect()",
     "sensor.reset()",
     "sensor.set_pixformat(sensor.RGB565)",
     "sensor.set_framesize(sensor.QVGA)",
+    "sensor.set_windowing((320, 240))",
     "sensor.skip_frames(time=400)",
     "img=sensor.snapshot()",
-    "jpg=img.compress(quality=50)",
-    "raw=jpg.to_bytes() if hasattr(jpg,'to_bytes') else jpg",
-    "print('SNAP %d' % len(raw))",
-    "b=ubinascii.b2a_base64(raw).decode().strip()",
-    "i=0",
-    "while i < len(b):",
-    "    print(b[i:i+76])",
-    "    i += 76",
+    "img.compress(quality=40)",
+    "img.save('/flash/rd.jpg')",
+    "img=None",
+    "gc.collect()",
+    "f=open('/flash/rd.jpg','rb')",
+    "f.seek(0, 2)",
+    "n=f.tell()",
+    "f.seek(0)",
+    "print('SNAP %d' % n)",
+    "while True:",
+    "    chunk=f.read(45)",
+    "    if not chunk:",
+    "        break",
+    "    print(ubinascii.b2a_base64(chunk).decode().strip())",
+    "f.close()",
     "print('END')",
   ].join("\n");
 }
@@ -178,7 +199,7 @@ async function enterCameraRepl(active: CameraSession, onStatus: (text: string) =
   await enterRaw(active.repl, {
     bauds: [CAMERA_REPL_BAUD],
     fast: active.info.mock,
-    attempts: active.info.mock ? 2 : 1,
+    attempts: active.info.mock ? 2 : 3,
     allowReset: false,
     setBaud: (baud) => prepareCameraUart(active.port, baud),
     log: logBle,
@@ -203,6 +224,7 @@ async function openGrantedCamera(): Promise<{ port: BytePort; info: CameraPortIn
 }
 
 async function openCameraPort(preferMock: boolean, preferGranted = false): Promise<{ port: BytePort; info: CameraPortInfo }> {
+  if (injectedPort) return injectedPort;
   if (preferMock) {
     mockCamera ??= new MockCameraPort();
     return { port: mockCamera, info: { label: "Mock camera HUECAM", mock: true } };
@@ -234,13 +256,15 @@ async function openCameraPort(preferMock: boolean, preferGranted = false): Promi
   throw new Error("Use the Android app or a PC. This browser cannot open the camera USB connection.");
 }
 
-export async function disconnectCameraInstall(): Promise<void> {
+export async function disconnectCameraInstall(interrupt = true): Promise<void> {
   if (!session) return;
-  try {
-    await session.repl.write("\x03");
-    await session.repl.write("\x02");
-  } catch {
-    // Port may already be closed.
+  if (interrupt) {
+    try {
+      await session.repl.write("\x03");
+      await session.repl.write("\x02");
+    } catch {
+      // Port may already be closed.
+    }
   }
   try {
     await session.port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
@@ -255,12 +279,16 @@ export async function disconnectCameraInstall(): Promise<void> {
   session = null;
 }
 
-export async function connectCameraInstall(onStatus: (text: string) => void, preferMock = false, preferGranted = false): Promise<CameraPortInfo> {
+/** Attach an already open camera port. Tests use this with the serial simulator. */
+export async function connectCameraInstallOnPort(
+  port: BytePort,
+  info: CameraPortInfo,
+  onStatus: (text: string) => void,
+): Promise<CameraPortInfo> {
   await disconnectCameraInstall();
-  const opened = await openCameraPort(preferMock, preferGranted);
-  const repl = new RawRepl(opened.port);
-  await opened.port.start?.((chunk) => repl.feed(chunk), () => undefined);
-  session = { port: opened.port, repl, info: opened.info, replReady: false };
+  const repl = new RawRepl(port);
+  await port.start?.((chunk) => repl.feed(chunk), () => undefined);
+  session = { port, repl, info, replReady: false };
   try {
     await enterCameraRepl(session, onStatus);
   } catch (error) {
@@ -269,8 +297,14 @@ export async function connectCameraInstall(onStatus: (text: string) => void, pre
     onStatus(message);
     throw error;
   }
-  onStatus(`Camera ready on ${opened.info.label}.`);
-  return opened.info;
+  onStatus(`Camera ready on ${info.label}.`);
+  return info;
+}
+
+export async function connectCameraInstall(onStatus: (text: string) => void, preferMock = false, preferGranted = false): Promise<CameraPortInfo> {
+  await disconnectCameraInstall();
+  const opened = await openCameraPort(preferMock, preferGranted);
+  return connectCameraInstallOnPort(opened.port, opened.info, onStatus);
 }
 
 async function requireSession(onStatus: (text: string) => void, preferMock: boolean): Promise<CameraSession> {
@@ -363,6 +397,7 @@ async function readCameraOriginal(repl: RawRepl, root: string): Promise<Original
 
 async function backupDiscoveredFiles(repl: RawRepl, onStatus: (text: string) => void): Promise<string> {
   const existing = readOriginalStockBackup();
+  originalBackupSkipped = !!existing;
   if (existing) {
     backedUp = true;
     backupFiles = existing.files.map((file) => file.path);
@@ -454,20 +489,65 @@ export async function backupCameraMain(onStatus: (text: string) => void, preferM
   return backupDiscoveredFiles(active.repl, onStatus);
 }
 
+const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+
+async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boolean> {
+  for (const name of CAMERA_HASH_FILES) {
+    const expected = relocateCameraSource(await loadCameraText(`/camera/${name}`), root);
+    try {
+      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function repairMismatchedCameraFiles(repl: RawRepl, root: string, onStatus: (text: string) => void): Promise<void> {
+  for (const name of CAMERA_HASH_FILES) {
+    const expected = relocateCameraSource(await loadCameraText(`/camera/${name}`), root);
+    try {
+      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
+    } catch {
+      onStatus(`Rewriting ${name}.`);
+      await writeCameraFile(repl, cameraFilePath(root, name), expected, true);
+      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
+    }
+  }
+}
+
 export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
+  const found = await discoverCamera(active.repl);
+  const root = found.root || rememberedCameraRoot() || "/flash";
+  let version = 0;
   try {
-    const found = await discoverCamera(active.repl);
-    const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
-    const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
-    onStatus(version ? `Installed camera version ${version}.` : "This camera is still on the original software.");
-    return Number.isFinite(version) ? version : 0;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "version read failed";
-    logBle(`camera version read failed: ${message}`);
-    onStatus("Could not read the camera bridge version. The camera may still have bridge files.");
-    return 0;
+    const stamp = await readCameraFile(active.repl, cameraFilePath(root, "rd_version"));
+    version = Number(stamp.trim().split(/\s+/)[0] || 0);
+  } catch {
+    version = 0;
   }
+  if (!version) {
+    try {
+      const bridge = await readCameraFile(active.repl, cameraFilePath(root, "bridge.py"));
+      version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "version read failed";
+      logBle(`camera version read failed: ${message}`);
+      onStatus("Could not read the camera version file. The camera may still have bridge files.");
+      return 0;
+    }
+  }
+  if (version && !(await cameraFileHashesMatch(active.repl, root))) {
+    const again = await cameraFileHashesMatch(active.repl, root);
+    if (!again) {
+      onStatus(`Installed camera version ${version}. Repairing only the files whose hash did not match.`);
+      logBle(`setup: camera file hash mismatch at version ${version}; repairing those files`);
+      await repairMismatchedCameraFiles(active.repl, root, onStatus);
+    }
+  }
+  onStatus(version ? `Installed camera version ${version}.` : "This camera is still on the original software.");
+  return Number.isFinite(version) ? version : 0;
 }
 
 export async function installCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<{ version: number; backup: string }> {
@@ -523,42 +603,113 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   } catch {
     liveBoot = "";
   }
-  if (liveBoot && looksLikeStockBoot(liveBoot) && liveBoot !== original.bootText) {
+  const liveIsOriginal = liveBoot === original.bootText;
+  const liveIsAppended = !!liveBoot && liveBoot.startsWith(original.bootText.replace(/\s+$/, "")) && liveBoot.includes(CAMERA_BOOT_APPEND_MARK);
+  if (liveBoot && looksLikeStockBoot(liveBoot) && !liveIsOriginal && !liveIsAppended) {
     throw new Error("Install stopped. The camera boot.py does not match the saved original.");
   }
   onStatus("Original boot.py is backed up. Writing the camera update…");
   const bridge = relocateCameraSource(await loadCameraText("/camera/bridge.py"), root);
   const menu = relocateCameraSource(await loadCameraText("/camera/menu.py"), root);
+  const find = relocateCameraSource(await loadCameraText("/camera/rd_find.py"), root);
+  const job = relocateCameraSource(await loadCameraText("/camera/rd_job.py"), root);
+  const heap = relocateCameraSource(await loadCameraText("/camera/rd_heap.py"), root);
+  const uart = relocateCameraSource(await loadCameraText("/camera/rd_uart.py"), root);
+  const link = relocateCameraSource(await loadCameraText("/camera/rd_link.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
-  const boot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge);
-  onStatus("Camera software matched. Writing the screen…");
+  onStatus("Camera software matched. Writing the heap log…");
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_heap.py"), heap, true, (done, total) => {
+    onStatus(`Writing the camera heap log, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_heap.py"), heap);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_uart.py"), uart, true, (done, total) => {
+    onStatus(`Writing the camera serial buffer, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_uart.py"), uart);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_link.py"), link, true, (done, total) => {
+    onStatus(`Writing the camera link check, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_link.py"), link);
+  onStatus("Writing the screen…");
   await writeCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu, true, (done, total) => {
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu);
+  onStatus("Writing the camera find and job modules…");
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_find.py"), find, true, (done, total) => {
+    onStatus(`Writing the camera find module, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_find.py"), find);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_job.py"), job, true, (done, total) => {
+    onStatus(`Writing the camera job module, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_job.py"), job);
   onStatus("Writing the camera starter…");
   await writeCameraFile(active.repl, mainPath, main, true, (done, total) => {
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, mainPath, main);
-  onStatus("Writing the camera boot launcher…");
-  await writeCameraFile(active.repl, bootPath, boot, true, (done, total) => {
-    onStatus(`Writing the camera boot launcher, part ${done} of ${total}…`);
+  const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
+  onStatus("Keeping stock boot.py and starting the delayed launcher first.");
+  await writeCameraFile(active.repl, bootPath, autoBoot, true, (done, total) => {
+    onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
   });
-  await verifyCameraFile(active.repl, bootPath, boot);
+  await verifyCameraFile(active.repl, bootPath, autoBoot);
   const savedBoot = await readCameraFile(active.repl, cameraOriginalPaths(root).boot);
   if (savedBoot !== original.bootText) {
     throw new Error("Install stopped. The saved original boot.py did not match after the write.");
   }
+  const writtenBoot = await readCameraFile(active.repl, bootPath);
+  if (writtenBoot !== autoBoot || !writtenBoot.includes(original.bootText.replace(/\s+$/, ""))) {
+    throw new Error("Install stopped. Stock boot.py was not kept with the delayed launcher.");
+  }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
-  await disconnectCameraInstall();
-  onStatus(`Camera update installed. Version ${version}. The camera script starts at the next power-on, and setup starts it now without a reset.`);
+  await healCameraBootLauncher(onStatus);
+  await execRaw(active.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${version}\n`, true);
+  onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
   return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
+}
+
+/** Re-append the delayed launcher if it is missing, and clear a stale auto-start flag. */
+export async function healCameraBootLauncher(onStatus: (text: string) => void): Promise<void> {
+  if (!session?.replReady) return;
+  const root = rememberedCameraRoot() || "/flash";
+  const bootPath = cameraFilePath(root, "boot.py");
+  let bootText = "";
+  try {
+    bootText = await readCameraFile(session.repl, bootPath);
+  } catch {
+    bootText = "";
+  }
+  let pending = false;
+  try {
+    const flag = await execRaw(session.repl, "import os\nprint('pending' if 'rd_auto_pending' in os.listdir('/flash') else 'clear')", CAMERA_LIST_TIMEOUT_MS);
+    pending = /pending/.test(flag);
+  } catch {
+    pending = false;
+  }
+  const { cameraBootNeedsHeal } = await import("./camera-boot");
+  if (!cameraBootNeedsHeal(bootText, pending)) {
+    onStatus("Boot launcher is present and the auto-start flag is clear.");
+    return;
+  }
+  if (cameraBootNeedsHeal(bootText, false)) {
+    const original = readOriginalStockBackup();
+    if (original?.bootText.trim()) {
+      const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
+      onStatus("Boot launcher was missing. Writing the delayed launcher before stock boot.");
+      await writeCameraFile(session.repl, bootPath, autoBoot, true);
+      await verifyCameraFile(session.repl, bootPath, autoBoot);
+    }
+  }
+  await execRaw(session.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
+  onStatus("Cleared the stale camera auto-start flag.");
 }
 
 export async function restoreCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<void> {
@@ -607,7 +758,12 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
 export async function checkCameraBridgeVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
   const active = await requireSession(onStatus, preferMock);
   const found = await discoverCamera(active.repl);
-  const bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
+  let bridge = "";
+  try {
+    bridge = await readCameraFile(active.repl, cameraFilePath(found.root, "bridge.py"));
+  } catch {
+    throw new Error("No camera bridge is installed on this camera.");
+  }
   const version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
   if (!version) throw new Error("No camera bridge is installed on this camera.");
   const reported = await readBridgeVersion(active.repl, found.root);
@@ -618,7 +774,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "main.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),
@@ -656,17 +812,29 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
   throw new Error(`${last} ${CAMERA_START_SCRIPT} ${CAMERA_RESET_STANDBY}`);
 }
 
-export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
-  onStatus("Starting the camera screen…");
+/** Start main.py from the raw REPL, the same way the boot launcher hands off to firmware. */
+export async function relaunchCameraScript(onStatus: (text: string) => void, preferMock = false): Promise<void> {
   const active = await requireSession(onStatus, preferMock);
-  const root = cameraRoot || rememberedCameraRoot() || "/flash";
-  const path = cameraFilePath(root, "main.py");
+  onStatus("Launcher did not start the script. Starting main.py from the REPL.");
+  logBle("setup: launcher did not start the script after reset; relaunching main.py from the REPL");
   try {
-    await execRaw(active.repl, `exec(open(${JSON.stringify(path)}).read())`, preferMock ? 800 : 1200);
-  } catch (error) {
-    logBle(`camera start ended the USB reply: ${error instanceof Error ? error.message : "start"}`);
+    await execRaw(active.repl, "import gc\ngc.collect()\nf=open('/flash/main.py')\ns=f.read()\nf.close()\nexec(s)", preferMock ? 1000 : 4000);
+  } catch {
+    // main.py stays in the bridge loop, so the REPL call does not return.
   }
-  await disconnectCameraInstall();
+  await disconnectCameraInstall(false);
+}
+
+export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
+  const active = await requireSession(onStatus, preferMock);
+  onStatus("Restarting the camera so HUENIT can load, then the delayed start runs main.py.");
+  try {
+    await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 1000 : 4000);
+  } catch {
+    // A full reset drops the serial port.
+  }
+  await disconnectCameraInstall(false);
+  await sleep(preferMock ? 20 : 1500);
 }
 
 export async function writeCameraModelFile(text: string, onStatus: (text: string) => void, preferMock = false): Promise<void> {

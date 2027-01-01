@@ -1,45 +1,10 @@
-# Mock MaixPy boot fallback: button skip, bridge crash, and a normal launch.
+# Stock boot runs first after the launcher returns. The thread waits 12 s, then starts main.py.
 import sys
 import types
 
 events = []
-
-
-class FakeTime(types.ModuleType):
-    def sleep_ms(self, ms):
-        return None
-
-
-class FakeGPIO:
-    GPIOHS0 = 0
-    IN = 0
-    PULL_UP = 1
-
-    def __init__(self, *_args, **_kwargs):
-        pass
-
-    def value(self):
-        return 0 if sys.modules["__main__"].held else 1
-
-
-class FakeMaix(types.ModuleType):
-    GPIO = FakeGPIO
-
-
-class FakeFm(types.ModuleType):
-    class fpioa:
-        GPIOHS0 = 0
-
-    def register(self, *args, **kwargs):
-        return None
-
-
-held = False
-bridge_src = "events.append('bridge')\n"
-original_src = "events.append('stock')\n"
 files = {
-    "/flash/bridge.py": bridge_src,
-    "/flash/rd_original_boot.py": original_src,
+    "/flash/main.py": "events.append('main')\n",
 }
 
 import builtins
@@ -47,7 +12,9 @@ real_open = builtins.open
 
 
 def fake_open(path, mode="r"):
-    if path in files and "w" not in mode:
+    if "w" not in mode:
+        if path not in files:
+            raise OSError(path)
         class Reader:
             def read(self_inner):
                 return files[path]
@@ -55,65 +22,67 @@ def fake_open(path, mode="r"):
             def close(self_inner):
                 return None
         return Reader()
-    if "w" in mode:
-        class Writer:
-            def write(self_inner, text):
-                files[path] = text
+    class Writer:
+        def write(self_inner, text):
+            files[path] = text
 
-            def close(self_inner):
-                return None
-        return Writer()
-    raise OSError(path)
+        def close(self_inner):
+            return None
+    return Writer()
 
 
 builtins.open = fake_open
-class FakeOs(types.ModuleType):
-    def remove(self, path):
-        files.pop(path, None)
+os_mod = types.ModuleType("os")
+os_mod.remove = lambda path: files.pop(path, None)
+sys.modules["os"] = os_mod
+time_mod = types.ModuleType("time")
+time_mod.sleep = lambda seconds: events.append("sleep-%s" % seconds)
+sys.modules["time"] = time_mod
+thread_mod = types.ModuleType("_thread")
+thread_mod.start_new_thread = lambda fn, args: fn()
+sys.modules["_thread"] = thread_mod
+gc = types.ModuleType("gc")
+gc.collect = lambda: events.append("gc")
+gc.mem_free = lambda: 180000
+sys.modules["gc"] = gc
+
+real_import = builtins.__import__
 
 
-sys.modules["os"] = FakeOs("os")
-sys.modules["time"] = FakeTime("time")
-sys.modules["Maix"] = FakeMaix("Maix")
-fm_mod = FakeFm("fpioa_manager")
-fm_mod.fm = fm_mod
-sys.modules["fpioa_manager"] = fm_mod
-board = types.ModuleType("board")
-board.board_info = lambda: types.SimpleNamespace(BOOT_KEY=16)
-sys.modules["board"] = board
+def fake_import(name, *args, **kwargs):
+    if name == "rd_heap":
+        mod = types.ModuleType("rd_heap")
+        def log(stage, extra=""):
+            files["/flash/rd_crash.txt"] = "stage %s gc 180000 sys 2500000" % stage
+        mod.log = log
+        return mod
+    return real_import(name, *args, **kwargs)
 
-# Normal launch runs the bridge.
-held = False
+
+builtins.__import__ = fake_import
+
+stock = "events.append('stock')\n"
+append = real_open("/workspace/public/camera/rd_boot_append.py").read()
+boot = append + "\n" + stock
+assert "time.sleep(12)" in append
+assert "sys.exit()" not in append
+
 events.clear()
-code = real_open("/workspace/public/camera/boot.py").read()
-exec(code, {"events": events, "__name__": "boot"})
-assert events == ["bridge"], events
+exec(boot, {"events": events, "__name__": "boot"})
+assert "stock" in events, events
+assert "sleep-12" in events, events
+assert events.index("main") > events.index("sleep-12"), events
+assert "launch-auto" in files.get("/flash/rd_crash.txt", "")
+assert "/flash/rd_auto_pending" in files
 
-# A held button skips the bridge and runs the saved stock boot.
-held = True
+files["/flash/rd_auto_pending"] = "1"
 events.clear()
-exec(code, {"events": events, "__name__": "boot"})
+exec(boot, {"events": events, "__name__": "boot"})
 assert events == ["stock"], events
+assert "launch-auto-fallback" in files.get("/flash/rd_crash.txt", "")
+assert "/flash/rd_auto_pending" not in files
 
-# HUENIT home sets a one-boot flag. The flag is removed before stock starts.
-held = False
-files["/flash/bridge.py"] = "events.append('bridge')\n"
-files["/flash/rd_session_stock"] = "1"
 events.clear()
-exec(code, {"events": events, "__name__": "boot"})
-assert events == ["stock"], events
-assert "/flash/rd_session_stock" not in files
-
-# The next boot, with no flag, launches RobotDriver again.
-events.clear()
-exec(code, {"events": events, "__name__": "boot"})
-assert events == ["bridge"], events
-
-# A bridge crash falls back to the saved stock boot.
-held = False
-files["/flash/bridge.py"] = "raise RuntimeError('boom')\n"
-events.clear()
-exec(code, {"events": events, "__name__": "boot"})
-assert events == ["stock"], events
-assert "bridge failed" in files.get("/flash/rd_boot.log", "")
+exec(boot, {"events": events, "__name__": "boot"})
+assert "main" in events, events
 print("boot fallback ok")
