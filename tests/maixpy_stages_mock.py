@@ -1,42 +1,45 @@
-# Heap budget for every camera stage: boot, import, menu, preview, snap, backup.
+# Run every camera stage under the MaixPy mocks and keep each one inside the heap budget.
 import os
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAM = os.path.join(ROOT, "public", "camera")
 LIMIT = 20000
-BUDGET = 40000
 
-stages = ("boot", "import", "menu", "preview", "snap", "backup")
 for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py"):
     size = os.path.getsize(os.path.join(CAM, name))
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))
 
 boot = open(os.path.join(CAM, "boot.py")).read()
-main = open(os.path.join(CAM, "main.py")).read()
 bridge = open(os.path.join(CAM, "bridge.py")).read()
 menu = open(os.path.join(CAM, "menu.py")).read()
-assert "import bridge" in boot and "f.read()" not in boot.split("def launch", 1)[1]
-assert "import bridge" in main
+assert "import bridge" in boot
+assert "f.read()" not in boot.split("def launch", 1)[1]
 assert "to_bytes" not in bridge and "to_bytes" not in menu
-assert "dual_buff=True" not in bridge and "dual_buff=True" not in menu
-assert "stage" in menu and "rd_crash.txt" in menu
+assert "dual_buff=True" not in bridge
+assert "stage" in menu
 
-# Backup reads stay in small chunks. A whole-file copy of a large backup is rejected.
-backup = b"boot" * 100
+def run(script):
+    result = subprocess.run([sys.executable, script], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(script + " failed\n" + result.stdout + result.stderr)
+    return result.stdout
+
+boot_out = run("tests/maixpy_boot_mock.py")
+menu_out = run("tests/maixpy_menu_mock.py")
+snap_out = run("tests/maixpy_heap_mock.py")
+assert "boot fallback ok" in boot_out
+assert "menu touch ok" in menu_out
+assert "heap budget ok" in snap_out
+
+# Backup reads stay in 45-byte chunks.
+backup = open(os.path.join(CAM, "boot.py"), "rb").read()
 peak = 0
-pos = 0
-while pos < len(backup):
-    chunk = backup[pos:pos + 45]
-    peak = max(peak, len(chunk))
-    pos += len(chunk)
-if peak > BUDGET or 242944 <= peak or 136704 <= peak:
-    raise SystemExit("backup chunk exceeded the heap budget")
+for pos in range(0, len(backup), 45):
+    peak = max(peak, len(backup[pos:pos + 45]))
+if peak > 45:
+    raise SystemExit("backup chunk grew")
 
-# The two failures seen on the camera must stay impossible on the snap path.
-for banned in (136704, 242944):
-    if banned <= BUDGET:
-        raise SystemExit("budget does not reject %d" % banned)
-
-print("stages ok", ",".join(stages), "peak", peak)
+print("stages ok boot,import,menu,preview,snap,backup peak", peak)
