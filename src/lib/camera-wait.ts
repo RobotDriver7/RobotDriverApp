@@ -66,11 +66,14 @@ export async function waitForCameraScriptPassive(options: {
   onLog?: (text: string) => void;
   sliceMs?: number;
   rounds?: number;
+  /** The post-install wait keeps probing. Stock-home text must not abort that wait. */
+  abortOnStockHome?: boolean;
 }): Promise<CameraScriptHit> {
   const timeoutMs = options.timeoutMs ?? CAMERA_SCRIPT_WAIT_MS;
   const bauds = options.bauds ?? CAMERA_SCRIPT_BAUDS;
   const sliceMs = options.sliceMs ?? CAMERA_PROBE_SLICE_MS;
   const rounds = options.rounds ?? CAMERA_PROBE_ROUNDS;
+  const abortOnStockHome = options.abortOnStockHome !== false;
   const started = Date.now();
   const writes: Uint8Array[] = [];
   let last = "No banner or CAMPING reply arrived.";
@@ -101,7 +104,7 @@ export async function waitForCameraScriptPassive(options: {
             options.onLog?.(cameraProbeLog(baud, pending));
             return { ...hit, baud };
           }
-          if (stockHomeHeard(pending) || cameraReplEcho(pending)) {
+          if (abortOnStockHome && (stockHomeHeard(pending) || cameraReplEcho(pending))) {
             options.onLog?.(cameraProbeLog(baud, pending));
             throw new Error("Stock HUENIT home is running.");
           }
@@ -118,7 +121,7 @@ export async function waitForCameraScriptPassive(options: {
             options.onLog?.(cameraProbeLog(baud, pending));
             return { ...hit, baud };
           }
-          if (stockHomeHeard(pending) || cameraReplEcho(pending)) {
+          if (abortOnStockHome && (stockHomeHeard(pending) || cameraReplEcho(pending))) {
             options.onLog?.(cameraProbeLog(baud, pending));
             throw new Error("Stock HUENIT home is running.");
           }

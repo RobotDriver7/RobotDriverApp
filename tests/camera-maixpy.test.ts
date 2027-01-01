@@ -31,8 +31,8 @@ describe("MaixPy camera scripts", () => {
     expect(menu).toMatch(/return x, y/);
     expect(menu).not.toMatch(/319 - int\(x\)/);
     expect(menu).not.toMatch(/239 - int\(y\)/);
-    expect(menu).toMatch(/Phone: connected/);
-    expect(menu).toMatch(/Last seen /);
+    expect(menu).toMatch(/Link: Phone USB, last msg /);
+    expect(menu).toMatch(/Link: Arm \(UART\)/);
     expect(menu).not.toMatch(/TOUCH_BEGIN/);
     expect(menu).toMatch(/led\.setColor\(i, 180, 0, 0\)/);
     expect(menu).toMatch(/draw_circle/);

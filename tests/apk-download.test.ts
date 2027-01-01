@@ -13,7 +13,7 @@ describe("android apk download", () => {
     expect(vercel).toContain(APK_RELEASE_URL);
     expect(vercel).toContain("/download/RobotDriver.apk");
     expect(redirects).toContain(APK_RELEASE_URL);
-    expect(APK_SHA256).toBe("47deb6cacc954fc0184a3ce7eb99f2f8aa25585daa2303597cc7f6734f6e14d6");
-    expect(APK_SIZE_BYTES).toBe(4973920);
+    expect(APK_SHA256).toBe("5ae41260ede161bbb0a926afb3b634c3338c39dc33d75d99a7eee459feda8099");
+    expect(APK_SIZE_BYTES).toBe(4975960);
   });
 });

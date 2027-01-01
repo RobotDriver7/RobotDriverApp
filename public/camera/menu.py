@@ -30,7 +30,7 @@ TILES = (
     ("HUENIT home", "homeout"),
 )
 
-BACK_BOX = (208, 2, 96, 26)
+BACK_BOX = (208, 2, 96, 52)
 SNAP_BOX = (20, 196, 120, 36)
 STOCK_BOX = (20, 188, 180, 40)
 
@@ -53,6 +53,9 @@ state = {
     "ripple": None,
     "phone_seen": "",
     "touch_dot": None,
+    "version": "",
+    "arm_seen": "",
+    "activity_ms": 0,
 }
 
 
@@ -111,7 +114,17 @@ def boot(arm):
         pass
 
 
-def set_status(phone=None, streaming=None, model=None, phone_seen=None):
+def note_activity():
+    state["activity_ms"] = _now()
+
+
+def idle_ms():
+    if not state.get("activity_ms"):
+        return 999999
+    return max(0, _now() - state["activity_ms"])
+
+
+def set_status(phone=None, streaming=None, model=None, phone_seen=None, version=None, arm_seen=None):
     if phone is not None:
         state["phone"] = bool(phone)
     if streaming is not None:
@@ -120,6 +133,10 @@ def set_status(phone=None, streaming=None, model=None, phone_seen=None):
         state["model"] = model or ""
     if phone_seen is not None:
         state["phone_seen"] = phone_seen or ""
+    if version is not None:
+        state["version"] = version or ""
+    if arm_seen is not None:
+        state["arm_seen"] = arm_seen or ""
 
 
 def set_mode(mode):
@@ -146,12 +163,21 @@ def show_countdown(seconds=3):
         pass
 
 
+def _link_line():
+    version = state.get("version") or ""
+    if state["phone"]:
+        line = "Link: Phone USB, last msg " + (state.get("phone_seen") or "now")
+    elif state["arm"]:
+        line = "Link: Arm (UART)"
+    else:
+        line = "Link: Standalone - waiting for phone or arm"
+    if version:
+        line += "  " + version
+    return line
+
+
 def _status_line():
-    bits = []
-    bits.append("Phone: connected" if state["phone"] else "Phone: not connected")
-    bits.append("Streaming" if state["streaming"] else "Not streaming")
-    bits.append(state["model"] or "No model")
-    return "  ".join(bits)
+    return _link_line()
 
 
 def _fit(text, width):
@@ -197,12 +223,12 @@ def _eyes(img, mode):
 
 
 def _header(img, title):
-    img.draw_rectangle(0, 0, W, 28, color=(18, 22, 28), fill=True)
-    img.draw_string(LEFT, 6, _fit(title, 180), color=GOLD, scale=2)
+    img.draw_rectangle(0, 0, W, 56, color=(18, 22, 28), fill=True)
+    img.draw_string(LEFT, 16, _fit(title, 180), color=GOLD, scale=2)
     back = TILE_PRESS if _pressed(BACK_BOX) else TILE
     img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=back, fill=True)
     img.draw_rectangle(BACK_BOX[0], BACK_BOX[1], BACK_BOX[2], BACK_BOX[3], color=GOLD, fill=False)
-    img.draw_string(BACK_BOX[0] + 28, 8, "Back", color=INK, scale=1)
+    img.draw_string(BACK_BOX[0] + 28, 20, "Back", color=INK, scale=1)
 
 
 def _draw_home(img):
@@ -463,10 +489,9 @@ def _file_rows():
 
 def _link_rows():
     return (
-        "USB picture stream on",
+        _link_line(),
         "Arm UART " + ("ready" if state["arm"] else "missing"),
-        "Phone: connected" if state["phone"] else "Phone: not connected",
-        "Last seen " + (state.get("phone_seen") or "never"),
+        "Last phone msg " + (state.get("phone_seen") or "never"),
         "Bridge " + (state["model"] or "idle"),
     )
 
@@ -601,6 +626,7 @@ def tick():
     try:
         tap = _read_touch()
         if tap:
+            note_activity()
             _handle_tap(state["screen"], tap[0], tap[1])
         sensor_img = None
         screen = state["screen"]

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { cameraSetupSteps, markStep } from "../src/lib/setup-assistant";
-import { formatSetupProgress, parsePartProgress, setupProgress, shortSetupLine } from "../src/lib/setup-progress";
+import { formatSetupProgress, holdSetupProgress, parsePartProgress, setupProgress, shortSetupLine } from "../src/lib/setup-progress";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
@@ -20,6 +20,39 @@ describe("camera setup progress", () => {
     expect(progress.step).toBe(3);
     const writing = setupProgress(markStep(steps, "install", "active"), parsePartProgress("Writing camera software, part 5 of 10…"));
     expect(writing.percent).toBeGreaterThan(progress.percent);
+  });
+
+  it("never lowers progress when a probe retries or the watcher loops", () => {
+    let steps = cameraSetupSteps(true);
+    let peak = 0;
+    const seen: number[] = [];
+    const note = (part?: { done: number; total: number } | null) => {
+      peak = holdSetupProgress(peak, setupProgress(steps, part).percent);
+      seen.push(peak);
+    };
+    steps = markStep(steps, "open", "active");
+    note({ done: 1, total: 4 });
+    note({ done: 0, total: 4 });
+    steps = markStep(steps, "open", "done");
+    steps = markStep(steps, "repl", "done");
+    steps = markStep(steps, "version", "done");
+    steps = markStep(steps, "wait", "active");
+    note({ done: 2, total: 10 });
+    steps = markStep(steps, "wait", "fail");
+    steps = cameraSetupSteps(true);
+    steps = markStep(steps, "open", "active");
+    note({ done: 1, total: 4 });
+    steps = markStep(steps, "open", "done");
+    steps = markStep(steps, "install", "active");
+    note({ done: 4, total: 10 });
+    steps = markStep(steps, "install", "done");
+    steps = markStep(steps, "done", "done");
+    note();
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]!);
+    expect(main).toMatch(/holdSetupProgress/);
+    expect(main).toMatch(/retry \$\{attempt\}/);
+    expect(setupProgress(markStep(cameraSetupSteps(true), "wait", "active"), { done: 5, total: 10 }).percent)
+      .toBeGreaterThan(setupProgress(markStep(cameraSetupSteps(true), "open", "active")).percent);
   });
 
   it("keeps setup details short on the sheet and full in Diagnostics", () => {

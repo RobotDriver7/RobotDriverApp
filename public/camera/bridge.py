@@ -5,7 +5,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 18
+BRIDGE_VERSION = 19
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -17,14 +17,14 @@ OPEN += [25 + p for p in OPEN]
 SHUT = [10, 11, 12, 13, 14, 35, 36, 37, 38, 39]
 
 
-def draw(c, shut, rec, dot):
+def draw(c, shut, rec, dot, scale=1):
     for i in range(50):
         led.setColor(i, 0, 0, 0)
     for i in (SHUT if shut else OPEN):
-        led.setColor(i, c[0], c[1], c[2])
+        led.setColor(i, int(c[0] * scale), int(c[1] * scale), int(c[2] * scale))
     if rec and dot:
-        led.setColor(12, 160, 0, 0)
-        led.setColor(37, 160, 0, 0)
+        led.setColor(12, int(160 * scale), 0, 0)
+        led.setColor(37, int(160 * scale), 0, 0)
     led.show()
 
 
@@ -356,6 +356,8 @@ while True:
                 if usb_text:
                     reply_port = port
                     phone_seen_ms = time.ticks_ms()
+                    if menu:
+                        menu.note_activity()
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT") or usb_text.startswith("CAMPING") or usb_text.startswith("CAM"):
                         banner_on = False
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT"):
@@ -407,6 +409,8 @@ while True:
                 continue
             if s.startswith("M118 "):
                 s = s.split(" ", 2)[-1] if s.startswith("M118 P") else s[5:].strip()
+            if menu:
+                menu.note_activity()
             if s.startswith("CAMEYES "):
                 name = s[8:].strip()
                 if name in COLORS:
@@ -492,6 +496,18 @@ while True:
                         menu.set_mode("Failed")
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
                 arm_ring.clear()
+            elif s.startswith("CAMGET"):
+                try:
+                    import ubinascii
+                    i = int(s.split()[1])
+                    f = open("/flash/rd.jpg", "rb")
+                    f.seek(i * 45)
+                    piece = f.read(45)
+                    f.close()
+                    send_wait("CAMD %d %s" % (i, ubinascii.b2a_base64(piece).strip().decode()))
+                except Exception:
+                    send("CAMERR get")
+                arm_ring.clear()
             elif s.startswith("CAMREPL") or s.startswith("CAMEXIT"):
                 send("CAMACK repl")
                 exit_to_repl = True
@@ -518,16 +534,19 @@ while True:
         ph = time.ticks_diff(now, t0) % 3000
         closed = ph >= 2400
         want = (col, closed and not rec, rec, not closed)
-        if want != lit:
-            draw(col, want[1], rec, want[3])
-            lit = want
+        idle = menu.idle_ms() if menu else 0
+        scale = 0.2 if idle >= 30000 else 1
+        shown = (want, scale)
+        if shown != lit:
+            draw(col, want[1], rec, want[3], scale)
+            lit = shown
         if menu:
             if menu.state.get("status") not in ("Capturing", "Failed"):
                 menu.set_mode("Ready")
             phone_age = time.ticks_diff(now, phone_seen_ms) if phone_seen_ms else 999999
             phone_on = bool(phone_seen_ms) and phone_age < 6000
             seen = "never" if not phone_seen_ms else ("%d s ago" % (phone_age // 1000))
-            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "")
+            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "", version="v%d" % BRIDGE_VERSION)
             menu.tick()
         try:
             import gc

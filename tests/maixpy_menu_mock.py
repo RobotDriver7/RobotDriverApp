@@ -198,11 +198,16 @@ tap(260, 14)
 assert menu.state["screen"] == "home"
 
 # Phone link follows a CAMPING heartbeat.
-menu.set_status(phone=True, phone_seen="0 s ago")
+menu.set_status(phone=True, phone_seen="2 s ago", version="v19")
 rows = menu._link_rows()
-assert "Phone: connected" in rows, rows
-assert "Last seen 0 s ago" in rows, rows
-menu.set_status(phone=False, phone_seen="never")
-assert "Phone: not connected" in menu._link_rows()
+assert "Link: Phone USB, last msg 2 s ago" in rows[0], rows
+assert "v19" in rows[0], rows
+assert "Phone: not connected" not in rows[0]
+menu.boot(object())
+menu.set_status(phone=False, phone_seen="never", version="v19")
+assert menu._link_line() == "Link: Arm (UART)  v19", menu._link_line()
+menu.boot(None)
+menu.set_status(phone=False, version="v19")
+assert menu._link_line() == "Link: Standalone - waiting for phone or arm  v19", menu._link_line()
 
 print("menu touch ok")

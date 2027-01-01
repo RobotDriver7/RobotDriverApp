@@ -15,8 +15,10 @@ describe("camera phone link", () => {
     expect(cameraPhoneLinkStatus(1000, 8000).connected).toBe(false);
     expect(bridge).toMatch(/phone_seen_ms = time\.ticks_ms\(\)/);
     expect(bridge).toMatch(/phone=phone_on/);
-    expect(menu).toMatch(/Phone: connected/);
-    expect(menu).toMatch(/Last seen /);
+    expect(menu).toMatch(/Link: Phone USB, last msg /);
+    expect(menu).toMatch(/Link: Arm \(UART\)/);
+    expect(menu).toMatch(/Link: Standalone - waiting for phone or arm/);
+    expect(menu).not.toMatch(/Phone: not connected/);
     expect(main).toMatch(/startCameraPhoneHeartbeat/);
   });
 });

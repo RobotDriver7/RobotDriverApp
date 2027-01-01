@@ -15,6 +15,25 @@ export function formatSetupProgress(percent: number, step: number, total: number
   return `${safePercent}% · Step ${safeStep}/${safeTotal}`;
 }
 
+const STEP_WEIGHT: Record<string, number> = {
+  open: 8,
+  repl: 8,
+  version: 6,
+  backup: 8,
+  install: 22,
+  verify: 8,
+  wait: 18,
+  countdown: 8,
+  frame: 8,
+  done: 6,
+  connect: 10,
+  work: 70,
+};
+
+function stepWeight(step: SetupStep): number {
+  return STEP_WEIGHT[step.id] ?? 8;
+}
+
 export function setupProgress(steps: readonly SetupStep[], part?: { done: number; total: number } | null): SetupProgress {
   const total = Math.max(1, steps.length);
   const done = steps.filter((step) => step.state === "done").length;
@@ -22,16 +41,25 @@ export function setupProgress(steps: readonly SetupStep[], part?: { done: number
   const failed = steps.some((step) => step.state === "fail");
   const finished = steps.length > 0 && steps.every((step) => step.state === "done");
   const step = finished ? total : activeIndex >= 0 ? activeIndex + 1 : Math.min(total, done + 1);
-  let fraction = done / total;
-  if (!finished && part && part.total > 0) {
-    fraction = (done + Math.max(0, Math.min(1, part.done / part.total))) / total;
-  } else if (!finished && activeIndex >= 0) {
-    fraction = (done + 0.35) / total;
+  const weight = steps.reduce((sum, item) => sum + stepWeight(item), 0) || 1;
+  let filled = 0;
+  for (const item of steps) {
+    if (item.state === "done") filled += stepWeight(item);
   }
-  if (finished) fraction = 1;
+  const active = activeIndex >= 0 ? steps[activeIndex] : null;
+  if (!finished && active && active.state !== "done") {
+    const portion = part && part.total > 0 ? Math.max(0, Math.min(1, part.done / part.total)) : 0.2;
+    filled += stepWeight(active) * portion;
+  }
+  let fraction = finished ? 1 : filled / weight;
   if (failed && fraction >= 1) fraction = 0.99;
   const percent = Math.max(0, Math.min(100, Math.round(fraction * 100)));
   return { percent, step, total, label: formatSetupProgress(percent, step, total) };
+}
+
+/** Keep one progress value for the chip and the installer sheet. Retries do not lower it. */
+export function holdSetupProgress(previous: number, next: number): number {
+  return Math.max(previous, Math.min(100, Math.round(next)));
 }
 
 /** File writes report "part 3 of 10". Use that to fill the current step. */

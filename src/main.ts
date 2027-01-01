@@ -83,6 +83,7 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { bluetoothPreviewAllowed, previewOverBluetoothLabel, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
 import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
@@ -148,7 +149,7 @@ import {
   selfTestStayedOnZ,
   type SetupStep,
 } from "./lib/setup-assistant";
-import { parsePartProgress, setupProgress, shortSetupLine } from "./lib/setup-progress";
+import { formatSetupProgress, holdSetupProgress, parsePartProgress, setupProgress, shortSetupLine } from "./lib/setup-progress";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -4891,6 +4892,7 @@ async function ensureLiveSource(): Promise<string> {
     return "Mock HUENIT camera";
   }
   if (cameraLink) return "HUENIT camera USB";
+  if (session.isOpen && !realCameraUsb) return "Camera bridge";
   if (webUsbSupported()) {
     const link = new CameraUsbLink();
     const label = await link.connect();
@@ -4951,14 +4953,20 @@ async function pumpLiveView(): Promise<void> {
       return;
     }
     if (frame) return;
-    if (bridgeEnabled() && session.isOpen && !cameraJobRunning) {
-      if (lastLink === "ble" && !session.repliesExpected) {
-        $("live-status").textContent = "Bridge frames need USB when Bluetooth sends no replies.";
+    if (session.isOpen && !realCameraUsb) {
+      if (!bluetoothPreviewAllowed({ jobRunning: cameraJobRunning, motionBusy })) {
+        $("live-status").textContent = "Preview paused while the arm is moving.";
         return;
       }
+      if (lastLink === "ble" && !session.repliesExpected) {
+        $("live-status").textContent = "Bridge frames need Bluetooth replies.";
+        return;
+      }
+      const started = Date.now();
       const snap = await snapArmCamera();
       await showLiveFrame(snap);
-      $("live-status").textContent = `Bridge frame. The next picture arrives after this snapshot.${liveAlignNote()}`;
+      const fps = 1000 / Math.max(1, Date.now() - started);
+      $("live-status").textContent = `${previewOverBluetoothLabel(fps)}${liveAlignNote()}`;
       return;
     }
     $("live-status").textContent = `Waiting for a camera picture. ${CAMERA_START_SCRIPT}`;
@@ -5483,21 +5491,17 @@ async function snapArmCamera(): Promise<Uint8Array> {
       }
       throw new Error(diagnosis.message);
     }
-    const finished = new Promise<void>((resolve, reject) => {
-      const started = Date.now();
-      const timer = window.setInterval(() => {
-        if (state.done) {
-          window.clearInterval(timer);
-          resolve();
-        } else if (Date.now() - started > 12000) {
-          window.clearInterval(timer);
-          reject(new Error("Camera snapshot timed out."));
-        }
-      }, 30);
+    stop();
+    return receiveArmCameraImage({
+      send: async (line) => {
+        await session.command(line, 8000);
+      },
+      onLine: (listener) => session.onLine(listener),
+    }, {
+      onProgress: (percent) => {
+        $("camera-status").textContent = `Camera picture ${percent}%`;
+      },
     });
-    await session.command(CAMERA_SNAP_COMMAND, 8000);
-    await finished;
-    return finishCameraImage(state);
   } finally {
     stop();
   }
@@ -5626,6 +5630,7 @@ function refreshCameraPortStatus(): void {
 }
 
 let cameraWorkPart: { done: number; total: number } | null = null;
+let setupProgressPeak = 0;
 const cameraWorkSteps: SetupStep[] = [
   { id: "connect", label: "Connect", state: "wait" },
   { id: "work", label: "Camera work", state: "wait" },
@@ -5642,7 +5647,9 @@ function paintProgressBar(fillId: string, labelId: string, bar: Element | null, 
 
 function paintSetupProgress(): void {
   const steps = cameraWorkBusy && !plugBusy ? cameraWorkSteps : plugSteps.length ? plugSteps : cameraWorkSteps;
-  const progress = setupProgress(steps, cameraWorkPart);
+  const raw = setupProgress(steps, cameraWorkPart);
+  setupProgressPeak = holdSetupProgress(setupProgressPeak, raw.percent);
+  const progress = { ...raw, percent: setupProgressPeak, label: formatSetupProgress(setupProgressPeak, raw.step, raw.total) };
   paintProgressBar("plug-progress-fill", "plug-progress-label", $("plug-progress"), progress);
   paintProgressBar("install-progress-fill", "install-progress-label", $("install-progress"), progress);
   paintProgressBar("setup-chip-fill", "setup-chip-label", $("setup-chip").querySelector(".setup-bar"), progress);
@@ -10515,10 +10522,14 @@ async function waitForCameraScript(): Promise<{ version: number | null; line: st
         const opened = await openCameraDiagPort(baud, false);
         return { port: opened.port, close: () => opened.port.close() };
       },
-      onTick: (text) => {
-        plugStatus(text);
+      onTick: (_text, remainingMs) => {
+        plugStatus(`Waiting for the camera script, ${Math.ceil(remainingMs / 1000)} s`);
+      },
+      onLog: (text) => {
+        noteSetupDetail(text);
         logBle(`setup: ${text}`);
       },
+      abortOnStockHome: false,
     });
     logBle(`setup: camera script ready ${heard.line} at ${heard.baud}`);
     return { version: heard.version, line: heard.line };
@@ -10577,6 +10588,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   openSetupAssistant(mock ? "Mock camera setup." : "Setting up the camera.");
   paintCameraSource();
   plugSteps = cameraSetupSteps(true);
+  setupProgressPeak = 0;
   paintPlugSteps();
   try {
     setPlugStep("open", "active");
@@ -10676,7 +10688,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       try {
         const result = await retryCameraInstall(async (attempt) => {
           setPlugStep("install", "active");
-          plugStatus(`Installing camera update, attempt ${attempt} of 3.`);
+          plugStatus(attempt > 1 ? `Installing camera update, retry ${attempt}.` : "Installing camera update.");
           logBle(`setup: install attempt ${attempt}`);
           if (attempt > 1) await connectCameraInstall(plugStatus, mock, !mock);
           const installedNow = await installCameraBridge(plugStatus, mock);

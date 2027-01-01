@@ -251,13 +251,15 @@ async function openCameraPort(preferMock: boolean, preferGranted = false): Promi
   throw new Error("Use the Android app or a PC. This browser cannot open the camera USB connection.");
 }
 
-export async function disconnectCameraInstall(): Promise<void> {
+export async function disconnectCameraInstall(interrupt = true): Promise<void> {
   if (!session) return;
-  try {
-    await session.repl.write("\x03");
-    await session.repl.write("\x02");
-  } catch {
-    // Port may already be closed.
+  if (interrupt) {
+    try {
+      await session.repl.write("\x03");
+      await session.repl.write("\x02");
+    } catch {
+      // Port may already be closed.
+    }
   }
   try {
     await session.port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
@@ -757,7 +759,8 @@ export async function startCameraSoftware(onStatus: (text: string) => void, pref
   const root = rememberedCameraRoot() || "/flash";
   onStatus("Starting the camera script from the REPL.");
   await execRaw(active.repl, `f=open(${JSON.stringify(cameraFilePath(root, "main.py"))})\ns=f.read()\nf.close()\nexec(s)`, preferMock ? 4000 : 20000);
-  await disconnectCameraInstall();
+  // Ctrl-C here would stop the script that just started.
+  await disconnectCameraInstall(false);
 }
 
 export async function writeCameraModelFile(text: string, onStatus: (text: string) => void, preferMock = false): Promise<void> {

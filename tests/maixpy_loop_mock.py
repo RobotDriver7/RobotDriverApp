@@ -96,6 +96,12 @@ class FakeMenu(types.ModuleType):
     def tick(self):
         return None
 
+    def note_activity(self):
+        return None
+
+    def idle_ms(self):
+        return 0
+
     def show_countdown(self, seconds):
         return None
 

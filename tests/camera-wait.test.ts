@@ -20,14 +20,14 @@ class FakeCameraPort implements BytePort {
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
     this.onChunk = onChunk;
-    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v18\n");
+    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v19\n");
   }
 
   async write(data: Uint8Array): Promise<void> {
     const text = new TextDecoder().decode(data);
     this.writes.push(text);
     if (this.reply === "camping" && this.baud === this.bannerBaud && text.includes("CAMPING")) {
-      this.emit("CAMPONG 1 v18\n");
+      this.emit("CAMPONG 1 v19\n");
     }
   }
 
@@ -37,7 +37,7 @@ class FakeCameraPort implements BytePort {
 
   async setBaud(baudRate: number): Promise<void> {
     this.baud = baudRate;
-    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v18\n");
+    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v19\n");
   }
 
   emit(text: string): void {
@@ -77,7 +77,7 @@ describe("camera script wait", () => {
         timeoutMs: 2500,
         sliceMs: 80,
       });
-      expect(hit.line).toMatch(/RDCAM READY v18/);
+      expect(hit.line).toMatch(/RDCAM READY v19/);
       expect(hit.baud).toBe(baud);
       expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
     }
@@ -95,11 +95,11 @@ describe("camera script wait", () => {
       sliceMs: 60,
       onTick: (text) => ticks.push(text),
     });
-    expect(hit.line).toMatch(/CAMPONG 1 v18/);
+    expect(hit.line).toMatch(/CAMPONG 1 v19/);
     expect(port.writes.some((line) => line.includes("CAMPING"))).toBe(true);
     expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
     expect(ticks[0]).toMatch(/waiting /);
-    expect(cameraScriptHeard("noise\nRDCAM READY v18\n")?.version).toBe(18);
+    expect(cameraScriptHeard("noise\nRDCAM READY v19\n")?.version).toBe(19);
   });
 
   it("reports a current running script and an outdated one without interrupting", async () => {
@@ -114,7 +114,7 @@ describe("camera script wait", () => {
     });
     expect(currentHit?.version).toBe(CAMERA_BRIDGE_VERSION);
     expect(cameraNeedsUpdate(currentHit?.version || 0)).toBe(false);
-    expect(runningCameraStatus(currentHit?.version ?? null, true)).toBe("RobotDriver camera already running (v18), skipping install");
+    expect(runningCameraStatus(currentHit?.version ?? null, true)).toBe("RobotDriver camera already running (v19), skipping install");
     expect(current.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
 
     const outdated = new FakeCameraPort(115200, "camping");
@@ -157,19 +157,19 @@ describe("camera script wait", () => {
       sliceMs: 40,
       onLog: (text) => logs.push(text),
     });
-    expect(hit?.version).toBe(18);
+    expect(hit?.version).toBe(19);
     expect(hit?.baud).toBe(115200);
     expect(logs.some((line) => line.startsWith("Probe 1500000 baud:"))).toBe(true);
-    expect(logs.some((line) => /CAMPONG 1 v18/.test(line))).toBe(true);
+    expect(logs.some((line) => /CAMPONG 1 v19/.test(line))).toBe(true);
     expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
   });
 
   it("auto-continues after Standby and after the button brings the script back", async () => {
     const { nextCameraSetupAction } = await import("../src/lib/camera-wait");
-    expect(nextCameraSetupAction({ scriptVersion: null, stockHome: true, currentVersion: 18 })).toBe("install");
-    expect(nextCameraSetupAction({ scriptVersion: 18, stockHome: false, currentVersion: 18 })).toBe("picture");
-    expect(nextCameraSetupAction({ scriptVersion: 15, stockHome: false, currentVersion: 18 })).toBe("update");
-    expect(nextCameraSetupAction({ scriptVersion: null, stockHome: false, currentVersion: 18 })).toBe("wait");
+    expect(nextCameraSetupAction({ scriptVersion: null, stockHome: true, currentVersion: 19 })).toBe("install");
+    expect(nextCameraSetupAction({ scriptVersion: 19, stockHome: false, currentVersion: 19 })).toBe("picture");
+    expect(nextCameraSetupAction({ scriptVersion: 15, stockHome: false, currentVersion: 19 })).toBe("update");
+    expect(nextCameraSetupAction({ scriptVersion: null, stockHome: false, currentVersion: 19 })).toBe("wait");
   });
 
   it("times out after the passive window so Try again can wait again", async () => {
