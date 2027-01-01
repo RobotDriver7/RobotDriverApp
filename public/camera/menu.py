@@ -4,7 +4,7 @@
 # The NS2009 driver reports panel coordinates. The upright picture is lcd.rotation(0),
 # and the touch panel is mounted the other way, so each point is turned 180 degrees.
 
-MENU_VERSION = 5
+MENU_VERSION = 6
 W = 320
 H = 240
 # The photo of the error screen lost the left edge of every line.
@@ -102,6 +102,11 @@ def boot(arm):
     _usb()
     state["status"] = "Ready"
     state["screen"] = "home"
+    try:
+        import rd_heap
+        rd_heap.log("menu-boot")
+    except Exception:
+        pass
 
 
 def set_status(phone=None, streaming=None, model=None):
@@ -208,14 +213,23 @@ def _draw_home(img):
 
 
 def _draw_preview(img, sensor_img):
-    img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
-    if sensor_img is not None:
-        try:
-            img.draw_image(sensor_img, 0, 0)
-        except Exception:
-            img.draw_string(LEFT, 100, "Preview not ready", color=INK, scale=1)
-    _header(img, "Preview")
-    img.draw_string(LEFT, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
+    # Stock and the control-center stream script show the snapshot with lcd.display.
+    # Draw the header on that same frame so the menu does not keep a second picture.
+    if sensor_img is None:
+        img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
+        img.draw_string(LEFT, 100, "Preview not ready", color=INK, scale=1)
+        _header(img, "Preview")
+        img.draw_string(LEFT, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
+        return img
+    try:
+        _header(sensor_img, "Preview")
+        sensor_img.draw_string(LEFT, 220, "Live camera. Tap Back.", color=GREEN, scale=1)
+        return sensor_img
+    except Exception:
+        img.draw_rectangle(0, 0, W, H, color=BG, fill=True)
+        img.draw_string(LEFT, 100, "Preview not ready", color=INK, scale=1)
+        _header(img, "Preview")
+        return img
 
 
 def _draw_snap(img):
@@ -297,10 +311,17 @@ def _trace(err):
 def show_error(text, stage="menu"):
     message = str(text)
     state["note"] = message
-    log = "stage %s screen %s\n%s" % (stage, state.get("screen"), _trace(text) if not isinstance(text, str) else message)
+    heap = ""
+    try:
+        import rd_heap
+        heap = rd_heap.line(stage)
+        rd_heap.log(stage, message)
+    except Exception:
+        heap = "stage " + str(stage)
+    log = "%s screen %s\n%s" % (heap, state.get("screen"), _trace(text) if not isinstance(text, str) else message)
     try:
         f = open("/flash/rd_crash.txt", "w")
-        f.write(log[:400])
+        f.write(log[:700])
         f.close()
     except Exception:
         pass
@@ -435,7 +456,17 @@ def _about_rows():
         "Menu version %d" % MENU_VERSION,
         "Touch on" if state["touch"] else "Touch not ready",
         "HUENIT camera only",
+        _heap_row(),
     )
+
+
+def _heap_row():
+    try:
+        import rd_heap
+        gc_free, sys_free, gc_size = rd_heap.numbers()
+        return "GC %s heap %s" % (gc_free, sys_free)
+    except Exception:
+        return "Heap unread"
 
 
 def _take_snap():
@@ -445,6 +476,11 @@ def _take_snap():
             state["note"] = "Camera not ready"
             return
         release_for_capture()
+        try:
+            import rd_heap
+            rd_heap.log("menu-snap")
+        except Exception:
+            pass
         img = sensor.snapshot()
         img.compress(quality=35)
         img.save("/flash/rd.jpg")
@@ -472,7 +508,11 @@ def _sensor():
         import sensor
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
+        sensor.set_framesize(sensor.QVGA)
+        try:
+            sensor.set_windowing((320, 240))
+        except Exception:
+            pass
         sensor.run(1)
         sensor.set_vflip(1)
         sensor.set_hmirror(1)
@@ -541,7 +581,7 @@ def tick():
         if screen == "home":
             _draw_home(canvas)
         elif screen == "preview":
-            _draw_preview(canvas, sensor_img)
+            canvas = _draw_preview(canvas, sensor_img)
         elif screen == "snap":
             _draw_snap(canvas)
         elif screen == "link":
@@ -565,10 +605,12 @@ def tick():
             _draw_home(canvas)
         _draw_ripple(canvas)
         _show(canvas)
-        try:
-            import gc
-            gc.collect()
-        except Exception:
-            pass
+        state["ticks"] = state.get("ticks", 0) + 1
+        if state["ticks"] % 50 == 0:
+            try:
+                import gc
+                gc.collect()
+            except Exception:
+                pass
     except Exception as e:
         show_error(e, "menu " + str(state.get("screen")))

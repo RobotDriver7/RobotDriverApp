@@ -42,6 +42,25 @@ AI Models requires camera firmware 2.0.9 or later. The camera menu offers six mo
 
 Those modes run on the camera. The guide says AI Models can be used whenever the camera is powered, including when it is not attached to the arm. No arm command in the Android app or in LAB selects these modes or returns their boxes over Bluetooth.
 
+## What RobotDriver reuses from the public camera tools
+
+Sources studied before this camera update:
+
+- [ledicarus/huenit-control-center](https://github.com/ledicarus/huenit-control-center) `camera.py`, `armcam.py`, and `camera_programs/bridge.py`
+- [jpwilhelms/huenit-robot-arm](https://github.com/jpwilhelms/huenit-robot-arm) `HOWTO.md`, `camera_flash_dump/main.py`, and `Huenit_ai_cam_demo/micropython_scripts/camera_robot_bridge.py`
+- MaixPy memory notes: GC heap holds Python objects; image, LCD, and KPU buffers live in the system heap. Read both with `gc.mem_free()` and `Maix.utils.heap_free()`. `utils.gc_heap_size()` reports the GC size.
+
+Reused capture and link behavior:
+
+- Direct USB live view in the control center starts at the 115200 REPL, interrupts with Ctrl-C and Ctrl-B, paste-runs a stream script, then talks at 1,500,000 baud. Frames are QVGA RGB565. The script calls `sensor.reset()`, `set_pixformat(RGB565)`, `set_framesize(QVGA)`, `set_windowing((320, 240))`, `set_vflip(1)`, `set_hmirror(1)`, shows the frame with `lcd.display(img)`, and calls `gc.collect()` every 50 frames. Leaving that stream pulses RTS and reboots the stock screen.
+- The dumped stock `main.py` and `camera_robot_bridge.py` also use QVGA, `lcd.display(img)`, and JPEG quality 60 on the REPL UART at 1,500,000. RobotDriver keeps QVGA and `lcd.display` for the preview. It does not copy the JPEG onto the GC heap with `to_bytes()`, because that copy failed on this camera at 136704 bytes.
+- While the camera is on the arm, the control center does not open the camera USB port. `camera_programs/bridge.py` listens on UART1 pins 6 and 7 at 115200, answers `CAMSNAP`, and prints the JPEG as `CAMIMG` / `CAMD` / `CAMEND` through `M118 P0`. Each `CAMD` line is 45 bytes of base64. RobotDriver uses that same arm framing. The phone picture still comes over the camera USB cable.
+- REPL entry in the jpwilhelms notes is Ctrl-C, Ctrl-B, then Ctrl-A for raw REPL. RobotDriver uses that sequence to install and to read files. `CAMREPL` leaves the running bridge and returns the port to the REPL. Control-center live view leaves by rebooting the camera. RobotDriver does not reboot during install.
+- Touch uses the MaixPy call from `HOWTO.md`: `touchscreen.init()` and `touchscreen.read()`, which returns status, x, and y. `STATUS_PRESS`, `STATUS_MOVE`, `STATUS_RELEASE`, and `STATUS_IDLE` are the status values. The panel on this camera is mounted opposite the upright picture, so the point is turned 180 degrees. `HOWTO.md` notes that `lcd.draw_string` is pixelated; the menu draws short labels on an image and shows that image with `lcd.display`.
+- The control center blocks G28. RobotDriver does the same.
+
+Heap logging writes `gc.mem_free()`, `Maix.utils.heap_free()`, and `utils.gc_heap_size()` into `/flash/rd_crash.txt` at boot, menu, sensor, snap, find, and job. The camera copies `freq.conf` to `freq.conf.bak` once and does not change `freq.conf` or the GC heap size.
+
 ## Stock camera scripts
 
 Factory `robot.py` talks from the camera to the arm:

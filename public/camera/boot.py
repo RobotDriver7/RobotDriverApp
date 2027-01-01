@@ -92,11 +92,23 @@ def launch():
     try:
         import gc
         gc.collect()
+        try:
+            import rd_heap
+            rd_heap.backup_freq_once()
+            rd_heap.log("boot")
+        except Exception:
+            pass
         # Import compiles one module. Do not read bridge.py into one big string.
         import bridge
         return "bridge"
     except Exception as e:
-        _crash("stage boot import bridge: " + str(e))
+        note = "stage boot import bridge: " + str(e)
+        try:
+            import rd_heap
+            note = rd_heap.line("boot-fail") + " " + note
+        except Exception:
+            pass
+        _crash(note)
         _run_stock()
         return "fallback"
 

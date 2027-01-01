@@ -4,7 +4,8 @@ These files are the current camera bridge for RobotDriver. The zip emailed on De
 
 ## Files
 
-- `bridge.py` — camera bridge v4, derived from the MIT-licensed ledicarus/huenit-control-center notes. It answers CAMPING with CAMPONG and the version, finds the mat and workpiece with CAMFIND, stores the mat pose with CAMREG, and runs a camera-run job that traces the pointer frame before the burn. It also draws the English camera screen.
+- `rd_heap.py` — logs `gc.mem_free()` and `Maix.utils.heap_free()` at each camera stage. It copies `freq.conf` to `freq.conf.bak` once and does not change the heap size.
+- `bridge.py` — camera bridge v14, derived from the MIT-licensed ledicarus/huenit-control-center notes. It answers CAMPING with CAMPONG and the version, finds the mat and workpiece with CAMFIND, stores the mat pose with CAMREG, and runs a camera-run job that traces the pointer frame before the burn. It also draws the English camera screen.
 - `menu.py` — English 320x240 camera screen. Robot Control, AI Models, Examples, Robot Data, Trained AI Models, and Language stay on the same tiles.
 - `LICENSE-MIT.txt` — MIT notice for the community bridge notes.
 - `main.py` — launcher. Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.

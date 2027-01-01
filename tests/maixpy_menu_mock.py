@@ -94,6 +94,9 @@ class FakeSensor(types.ModuleType):
     def set_hmirror(self, value):
         return None
 
+    def set_windowing(self, value):
+        return None
+
     def snapshot(self):
         return FakeImage()
 
@@ -122,6 +125,13 @@ sys.modules["touchscreen"] = touch
 sys.modules["led"] = led
 sys.modules["sensor"] = sensor
 sys.modules["time"] = clock
+gc = types.ModuleType("gc")
+gc.collect = lambda: None
+gc.mem_free = lambda: 180000
+sys.modules["gc"] = gc
+maix = types.ModuleType("Maix")
+maix.utils = types.SimpleNamespace(heap_free=lambda: 2500000, gc_heap_size=lambda: 768432)
+sys.modules["Maix"] = maix
 
 sys.path.insert(0, "public/camera")
 import menu

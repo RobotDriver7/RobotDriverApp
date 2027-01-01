@@ -31,7 +31,7 @@ describe("camera connect flow", () => {
     expect(bridge).toMatch(/rd_crash\.txt/);
     expect(bridge).toMatch(/CAMLOG/);
     expect(bridge).toMatch(/CAMREPL/);
-    expect(bridge).toMatch(/QQVGA/);
+    expect(bridge).toMatch(/set_framesize\(sensor\.QVGA\)/);
     expect(bridge).not.toMatch(/resize\(160, 120\)/);
     expect(bridge).not.toMatch(/quality=60/);
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");

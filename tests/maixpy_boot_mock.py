@@ -24,6 +24,7 @@ class FakeGPIO:
 
 class FakeMaix(types.ModuleType):
     GPIO = FakeGPIO
+    utils = types.SimpleNamespace(heap_free=lambda: 2500000, gc_heap_size=lambda: 768432)
 
 
 class FakeFm(types.ModuleType):
@@ -85,7 +86,9 @@ sys.modules["board"] = board
 
 gc = types.ModuleType("gc")
 gc.collect = lambda: events.append("gc")
+gc.mem_free = lambda: 180000
 sys.modules["gc"] = gc
+sys.path.insert(0, "/workspace/public/camera")
 
 class BridgeModule(types.ModuleType):
     def __init__(self):

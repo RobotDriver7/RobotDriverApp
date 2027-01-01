@@ -45,5 +45,19 @@ describe("MaixPy camera scripts", () => {
     expect(bridge).toMatch(/release_for_capture/);
     expect(bridge).toMatch(/CAMREPL/);
     expect(bridge).toMatch(/ERR/);
+    expect(bridge).toMatch(/rd_heap/);
+    expect(bridge).toMatch(/set_framesize\(sensor\.QVGA\)/);
+  });
+
+  it("logs GC heap and system heap without changing freq.conf", () => {
+    const heap = readFileSync(new URL("../public/camera/rd_heap.py", import.meta.url), "utf8");
+    const boot = readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8");
+    expect(heap).toMatch(/gc\.mem_free/);
+    expect(heap).toMatch(/heap_free/);
+    expect(heap).toMatch(/gc_heap_size\(\)/);
+    expect(heap).toMatch(/freq\.conf\.bak/);
+    expect(heap).not.toMatch(/gc_heap_size\([^)]/);
+    expect(boot).toMatch(/backup_freq_once/);
+    expect(boot).not.toMatch(/gc_heap_size\(/);
   });
 });

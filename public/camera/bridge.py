@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 13
+BRIDGE_VERSION = 14
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -54,16 +54,23 @@ led.init()
 try:
     import gc
     gc.collect()
+    import rd_heap
+    rd_heap.log("bridge")
     import menu
     menu.boot(u)
+    rd_heap.log("menu")
 except Exception as e:
     menu = None
     try:
-        f = open("/flash/rd_crash.txt", "w")
-        f.write("import menu: " + str(e))
-        f.close()
+        import rd_heap
+        rd_heap.log("import-menu", e)
     except Exception:
-        pass
+        try:
+            f = open("/flash/rd_crash.txt", "w")
+            f.write("import menu: " + str(e))
+            f.close()
+        except Exception:
+            pass
 
 
 # Phone USB-C is the camera REPL serial. The arm UART is pins 6/7.
@@ -124,16 +131,27 @@ def ensure_sensor():
         if menu and menu.state.get("sensor"):
             SENSOR_OK = True
             return
+        # Same capture setup as the working control-center stream script:
+        # RGB565, QVGA, 320x240 window, then flip. Frames stay in the system heap.
         # MaixPy 0.5.0 sensor.reset() takes only freq. It has no dual_buff option.
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
+        sensor.set_framesize(sensor.QVGA)
+        try:
+            sensor.set_windowing((320, 240))
+        except Exception:
+            pass
         sensor.run(1)
         sensor.set_vflip(1)
         sensor.set_hmirror(1)
         SENSOR_OK = True
         for _ in range(8):
             sensor.snapshot()                       # let exposure settle
+        try:
+            import rd_heap
+            rd_heap.log("sensor")
+        except Exception:
+            pass
         try:
             sensor.set_auto_gain(False)
             sensor.set_auto_whitebal(False)
@@ -172,7 +190,8 @@ def snap(q, half):
         pass
     ensure_sensor()
     try:
-        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
+        import rd_heap
+        rd_heap.log("snap")
     except Exception:
         pass
     img = sensor.snapshot()
@@ -206,8 +225,8 @@ def snap(q, half):
     except Exception:
         pass
     try:
-        import os
-        os.remove("/flash/rd_crash.txt")
+        import rd_heap
+        rd_heap.log("snap-done")
     except Exception:
         pass
 
@@ -216,6 +235,11 @@ def snap(q, half):
 def find_work():
     import gc
     gc.collect()
+    try:
+        import rd_heap
+        rd_heap.log("find")
+    except Exception:
+        pass
     import rd_find
     return rd_find.find_work()
 
@@ -261,6 +285,11 @@ def assemble_job(expected):
 def run_job():
     import gc
     gc.collect()
+    try:
+        import rd_heap
+        rd_heap.log("job")
+    except Exception:
+        pass
     import rd_job
     return rd_job.run_job()
 
@@ -340,11 +369,11 @@ while True:
                         for path in ("/flash/rd_crash.txt", "/flash/rd_boot.log"):
                             try:
                                 f = open(path)
-                                text += path + " " + f.read()[:120] + " | "
+                                text += path + " " + f.read()[:360] + " | "
                                 f.close()
                             except Exception:
                                 pass
-                        send("CAMLOG " + (text or "none").replace("\n", " ")[:160])
+                        send("CAMLOG " + (text or "none").replace("\n", " ")[:400])
                     elif usb_text.startswith("CAMCOUNT"):
                         try:
                             if menu:
@@ -496,11 +525,15 @@ while True:
             break
     except Exception as e:
         try:
-            f = open("/flash/rd_crash.txt", "w")
-            f.write(str(e))
-            f.close()
+            import rd_heap
+            rd_heap.log("bridge-loop", e)
         except Exception:
-            pass
+            try:
+                f = open("/flash/rd_crash.txt", "w")
+                f.write(str(e))
+                f.close()
+            except Exception:
+                pass
         if menu:
             try:
                 menu.show_error(e, "bridge loop")
@@ -527,7 +560,7 @@ while True:
                     usb_bufs[index] = b""
                 elif b"CAMLOG" in usb_bufs[index]:
                     reply_port = port
-                    send("CAMLOG " + (crash_text() or "none")[:160])
+                    send("CAMLOG " + (crash_text() or "none")[:400])
                     reply_port = None
                     usb_bufs[index] = b""
         except Exception:

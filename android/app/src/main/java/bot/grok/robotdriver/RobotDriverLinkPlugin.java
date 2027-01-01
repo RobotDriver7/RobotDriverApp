@@ -33,6 +33,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.WindowManager;
 import android.provider.MediaStore;
 import android.util.Base64;
 
@@ -94,6 +95,16 @@ public class RobotDriverLinkPlugin extends Plugin {
     private PluginCall pendingUsb;
     private boolean pendingUsbCamera;
     private BroadcastReceiver usbReceiver;
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+        call.resolve();
+    }
 
     @PluginMethod
     public void bleAvailable(PluginCall call) {

@@ -65,6 +65,7 @@ interface RobotDriverLinkPlugin {
   addListener(event: "usbAttached", listener: (event: NativeUsbRow) => void): Promise<PluginListenerHandle>;
   usbPermit(options: { id: string }): Promise<NativeUsbRow>;
   requestCameraPermission(): Promise<{ granted: boolean }>;
+  setKeepScreenOn(options: { on: boolean }): Promise<void>;
   saveSharedText(options: { name: string; text: string }): Promise<void>;
   readSharedText(options: { name: string }): Promise<{ text: string }>;
 }
@@ -403,4 +404,14 @@ export function installNativeLink(): void {
 
 export async function permitNativeUsb(id: string): Promise<NativeUsbRow> {
   return Link.usbPermit({ id });
+}
+
+/** Keep the Android screen on while a camera install or check is running. */
+export async function setNativeKeepScreenOn(on: boolean): Promise<void> {
+  if (!nativeLinkActive()) return;
+  try {
+    await Link.setKeepScreenOn({ on });
+  } catch {
+    /* The browser wake lock still covers Chrome. */
+  }
 }

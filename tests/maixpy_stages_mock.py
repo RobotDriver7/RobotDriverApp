@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAM = os.path.join(ROOT, "public", "camera")
 LIMIT = 20000
 
-for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py"):
+for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py", "rd_heap.py"):
     size = os.path.getsize(os.path.join(CAM, name))
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))
@@ -20,6 +20,10 @@ assert "f.read()" not in boot.split("def launch", 1)[1]
 assert "to_bytes" not in bridge and "to_bytes" not in menu
 assert "dual_buff=True" not in bridge
 assert "stage" in menu
+assert "gc.mem_free" in open(os.path.join(CAM, "rd_heap.py")).read()
+assert "heap_free" in open(os.path.join(CAM, "rd_heap.py")).read()
+assert "gc_heap_size(" not in bridge and "freq.conf" not in bridge
+assert "set_framesize(sensor.QVGA)" in bridge
 
 def run(script):
     result = subprocess.run([sys.executable, script], cwd=ROOT, capture_output=True, text=True)

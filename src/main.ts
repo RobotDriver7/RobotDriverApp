@@ -143,6 +143,7 @@ import {
   selfTestStayedOnZ,
   type SetupStep,
 } from "./lib/setup-assistant";
+import { parsePartProgress, setupProgress, shortSetupLine } from "./lib/setup-progress";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -319,7 +320,7 @@ import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
 import { ArmScene, type SceneView } from "./sim/scene";
-import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, permitNativeUsb, requestNativeUsbAccess } from "./lib/native-link";
+import { installNativeLink, listNativeUsb, markNativeUiReady, nativeLinkActive, permitNativeUsb, requestNativeUsbAccess, setNativeKeepScreenOn } from "./lib/native-link";
 import { describeUsbDevice, formatUsbInfo, type UsbInfoRow } from "./lib/camera-usb-info";
 import { USB_ALLOW, USB_NONE, usbAccessMessage, usbFailureMessage } from "./lib/usb-guard";
 import { drawLiveOverlay, liveHandleHit } from "./lib/live-overlay";
@@ -5579,24 +5580,92 @@ function refreshCameraPortStatus(): void {
   $("camera-port-status").textContent = cameraInstallStatusText();
 }
 
+let cameraWorkBusy = false;
+let cameraWorkPart: { done: number; total: number } | null = null;
+const cameraWorkSteps: SetupStep[] = [
+  { id: "connect", label: "Connect", state: "wait" },
+  { id: "work", label: "Camera work", state: "wait" },
+  { id: "done", label: "Done", state: "wait" },
+];
+
+function paintProgressBar(fillId: string, labelId: string, bar: Element | null, progress: { percent: number; label: string }): void {
+  const fill = document.getElementById(fillId);
+  const label = document.getElementById(labelId);
+  if (fill) fill.style.width = `${progress.percent}%`;
+  if (label) label.textContent = progress.label;
+  bar?.setAttribute("aria-valuenow", String(progress.percent));
+}
+
+function paintSetupProgress(): void {
+  const steps = plugSteps.length ? plugSteps : cameraWorkSteps;
+  const progress = setupProgress(steps, cameraWorkPart);
+  paintProgressBar("plug-progress-fill", "plug-progress-label", $("plug-progress"), progress);
+  paintProgressBar("install-progress-fill", "install-progress-label", $("install-progress"), progress);
+  paintProgressBar("setup-chip-fill", "setup-chip-label", $("setup-chip").querySelector(".setup-bar"), progress);
+  const showChip = cameraWorkBusy || plugBusy || !$("plug-sheet").classList.contains("hidden") && plugSteps.length > 0;
+  $("setup-chip").classList.toggle("hidden", !showChip && !cameraWorkBusy && !plugBusy);
+  if (cameraWorkBusy || plugBusy) $("setup-chip").classList.remove("hidden");
+}
+
+function noteSetupDetail(text: string): void {
+  const log = $("setup-detail-log");
+  const line = text.replace(/\s+/g, " ").trim();
+  if (!line) return;
+  const previous = log.textContent === "No setup details yet." ? "" : `${log.textContent}\n`;
+  log.textContent = `${previous}${line}`.split("\n").slice(-40).join("\n");
+}
+
 function setInstallStatus(text: string): void {
-  $("camera-install-status").textContent = text;
-  $("install-status").textContent = text;
+  noteSetupDetail(text);
+  cameraWorkPart = parsePartProgress(text);
+  $("camera-install-status").textContent = shortSetupLine(text);
+  $("install-status").textContent = shortSetupLine(text);
+  paintSetupProgress();
   if (cameraInstallConnected()) refreshCameraPortStatus();
 }
 
+function beginCameraWork(): void {
+  cameraWorkBusy = true;
+  const connect = cameraWorkSteps[0];
+  const work = cameraWorkSteps[1];
+  const done = cameraWorkSteps[2];
+  if (connect) connect.state = "done";
+  if (work) work.state = "active";
+  if (done) done.state = "wait";
+  syncWakeLock();
+  paintSetupProgress();
+}
+
+function endCameraWork(ok: boolean): void {
+  cameraWorkBusy = false;
+  cameraWorkPart = null;
+  const work = cameraWorkSteps[1];
+  const done = cameraWorkSteps[2];
+  if (work) work.state = ok ? "done" : "fail";
+  if (done) done.state = ok ? "done" : "wait";
+  syncWakeLock();
+  paintSetupProgress();
+}
+
 function runInstall(): void {
+  if (cameraWorkBusy || plugBusy) return;
+  beginCameraWork();
   void refreshRealCameraUsb().then(() => installCameraBridge(setInstallStatus, cameraPrefersMock())).then((result) => {
     $("camera-version").textContent = `Installed version ${result.version}`;
     refreshCameraPortStatus();
     if (!cameraInstallConnected()) $("camera-port-status").textContent = cameraPrefersMock() ? "Mock camera. No real camera is connected." : "Camera install finished.";
+    endCameraWork(true);
   }).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : "Camera bridge install failed";
     setInstallStatus(message);
-    if (!cameraBackupReady()) return;
+    if (!cameraBackupReady()) {
+      endCameraWork(false);
+      return;
+    }
     setInstallStatus("Install failed. Restoring the camera backup.");
-    void restoreCameraBridge(setInstallStatus, cameraPrefersMock()).catch((restoreError: unknown) => {
+    void restoreCameraBridge(setInstallStatus, cameraPrefersMock()).then(() => endCameraWork(false)).catch((restoreError: unknown) => {
       setInstallStatus(restoreError instanceof Error ? restoreError.message : "Camera restore failed");
+      endCameraWork(false);
     });
   });
 }
@@ -5649,10 +5718,14 @@ $("camera-backup").addEventListener("click", () => {
   });
 });
 $("camera-check").addEventListener("click", () => {
+  if (cameraWorkBusy || plugBusy) return;
+  beginCameraWork();
   void refreshRealCameraUsb().then(() => checkCameraBridgeVersion(setInstallStatus, cameraPrefersMock())).then((version) => {
     $("camera-version").textContent = `Bridge version ${version}`;
+    endCameraWork(true);
   }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Could not check the bridge version");
+    endCameraWork(false);
   });
 });
 $("camera-zip").addEventListener("click", () => {
@@ -9781,10 +9854,11 @@ function updateBusy(): boolean {
 }
 
 function syncWakeLock(): void {
-  const busy = jobActive();
+  const busy = jobActive() || plugBusy || cameraWorkBusy;
   void wakeLock.setWanted(busy && document.visibilityState === "visible").then(() => {
     document.documentElement.dataset.wakeLock = wakeLock.holding ? "on" : "off";
   });
+  void setNativeKeepScreenOn(busy);
   updateGate = noteBusy(updateGate, updateBusy());
   if (shouldActivateUpdate(updateGate)) applyPendingUpdate();
   if (!updateBusy() && reloadWhenIdle) location.reload();
@@ -10177,12 +10251,16 @@ let plugWait: ((ok: boolean) => void) | null = null;
 const plugSeen = new Set<string>();
 
 function plugStatus(text: string): void {
-  $("plug-status").textContent = text;
+  noteSetupDetail(text);
+  cameraWorkPart = parsePartProgress(text);
+  $("plug-status").textContent = shortSetupLine(text);
   logBle(`setup: ${text}`);
+  paintSetupProgress();
 }
 
 function paintPlugSteps(): void {
   $("plug-steps").innerHTML = renderSetupSteps(plugSteps);
+  paintSetupProgress();
 }
 
 function setPlugStep(id: string, state: SetupStep["state"]): void {
@@ -10206,9 +10284,13 @@ function openSetupAssistant(message = "Plug in the camera or the arm."): void {
 }
 
 function closeSetupAssistant(): void {
-  plugWait?.(false);
-  plugWait = null;
+  // Leaving the sheet does not stop a camera install or check that is already running.
+  if (!plugBusy) {
+    plugWait?.(false);
+    plugWait = null;
+  }
   $("plug-sheet").classList.add("hidden");
+  paintSetupProgress();
 }
 
 function waitForPlugTap(buttonId: string): Promise<boolean> {
@@ -10307,7 +10389,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   plugBusy = true;
   plugMock = mock;
   cameraInstallMock = mock;
-  openSetupAssistant(mock ? "Mock camera setup. No real camera is connected." : "Setting up the real HUENIT camera.");
+  syncWakeLock();
+  openSetupAssistant(mock ? "Mock camera setup." : "Setting up the camera.");
   paintCameraSource();
   plugSteps = cameraSetupSteps(true);
   paintPlugSteps();
@@ -10424,6 +10507,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     logBle(`setup camera failed: ${message}`);
   } finally {
     plugBusy = false;
+    syncWakeLock();
+    paintSetupProgress();
   }
 }
 
@@ -10441,6 +10526,7 @@ async function runArmSetup(mock: boolean): Promise<void> {
   if (plugBusy) return;
   plugBusy = true;
   plugMock = mock;
+  syncWakeLock();
   openSetupAssistant(mock ? "Mock arm setup." : "Setting up the arm.");
   plugSteps = armSetupSteps();
   paintPlugSteps();
@@ -10500,6 +10586,8 @@ async function runArmSetup(mock: boolean): Promise<void> {
     logBle(`setup arm failed: ${message}`);
   } finally {
     plugBusy = false;
+    syncWakeLock();
+    paintSetupProgress();
   }
 }
 
@@ -10537,6 +10625,10 @@ async function preferRealArm(): Promise<void> {
 }
 
 $("plug-close").addEventListener("click", () => closeSetupAssistant());
+$("setup-chip").addEventListener("click", () => {
+  openSetupAssistant($("plug-status").textContent || "Camera setup");
+  paintSetupProgress();
+});
 $("plug-install").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
 $("plug-selftest").addEventListener("click", () => { plugWait?.(true); plugWait = null; });
 $("plug-allow").addEventListener("click", () => { plugWait?.(true); plugWait = null; });

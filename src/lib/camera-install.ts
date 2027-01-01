@@ -81,7 +81,8 @@ export function cameraSnapshotScript(): string {
     "gc.collect()",
     "sensor.reset()",
     "sensor.set_pixformat(sensor.RGB565)",
-    "sensor.set_framesize(sensor.QQVGA)",
+    "sensor.set_framesize(sensor.QVGA)",
+    "sensor.set_windowing((320, 240))",
     "sensor.skip_frames(time=400)",
     "img=sensor.snapshot()",
     "img.compress(quality=40)",
@@ -539,13 +540,19 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const menu = relocateCameraSource(await loadCameraText("/camera/menu.py"), root);
   const find = relocateCameraSource(await loadCameraText("/camera/rd_find.py"), root);
   const job = relocateCameraSource(await loadCameraText("/camera/rd_job.py"), root);
+  const heap = relocateCameraSource(await loadCameraText("/camera/rd_heap.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
   const boot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge);
-  onStatus("Camera software matched. Writing the screen…");
+  onStatus("Camera software matched. Writing the heap log…");
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_heap.py"), heap, true, (done, total) => {
+    onStatus(`Writing the camera heap log, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_heap.py"), heap);
+  onStatus("Writing the screen…");
   await writeCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu, true, (done, total) => {
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
   });
@@ -637,7 +644,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_find.py", "rd_job.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),

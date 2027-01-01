@@ -26,11 +26,13 @@ class RamFile:
         if n is None or n < 0:
             out = data[self.pos:]
             self.pos = len(data)
-            return out
-        out = data[self.pos:self.pos + n]
-        self.pos += len(out)
-        if len(out) > 45:
-            track(len(out))
+        else:
+            out = data[self.pos:self.pos + n]
+            self.pos += len(out)
+            if len(out) > 45:
+                track(len(out))
+        if "b" not in self.mode:
+            return out.decode()
         return out
 
     def seek(self, offset, whence=0):
@@ -91,8 +93,8 @@ class FakeImage:
         self.heap = 0
 
     def compress(self, quality=35):
-        # compress() is in place on MaixPy 0.5.0. The JPEG stays in this image.
-        track(len(self.payload))
+        # compress() is in place on MaixPy 0.5.0. The JPEG stays in this image,
+        # which lives in the system heap, not the MicroPython GC heap.
         self.w = len(self.payload)
         self.h = 1
         return self
@@ -131,7 +133,10 @@ class FakeSensor(types.ModuleType):
         self.framesize = value
 
     def set_windowing(self, value):
-        raise AssertionError("QVGA windowing should not be used")
+        self.window = value
+
+    def skip_frames(self, time=0):
+        return None
 
     def run(self, value):
         return None
@@ -152,11 +157,9 @@ class FakeSensor(types.ModuleType):
         return None
 
     def snapshot(self):
-        if self.framesize != self.QQVGA:
-            # Old path: a QVGA frame, then a JPEG that can reach 136704 bytes.
-            img = FakeImage(320, 240, b"\xff\xd8" + b"x" * 136700 + b"\xff\xd9")
-            return img
-        return FakeImage(160, 120)
+        # QVGA frames and the JPEG live in the system heap. A GC copy of 136704
+        # bytes is what failed on the camera, so snap must not call to_bytes().
+        return FakeImage(320, 240, b"\xff\xd8" + b"x" * 136700 + b"\xff\xd9")
 
 
 class FakeUart:
@@ -256,6 +259,15 @@ clock.sleep_ms = lambda ms: None
 clock.sleep = lambda s: None
 sys.modules["time"] = clock
 sys.modules["ubinascii"] = __import__("binascii")
+gc_mod = types.ModuleType("gc")
+gc_mod.collect = lambda: None
+gc_mod.mem_free = lambda: 200000
+sys.modules["gc"] = gc_mod
+maix = types.ModuleType("Maix")
+utils = types.SimpleNamespace(heap_free=lambda: 3000000, gc_heap_size=lambda: 768432)
+maix.utils = utils
+sys.modules["Maix"] = maix
+sys.path.insert(0, "public/camera")
 
 source = open("public/camera/bridge.py").read().split("\nload_lab()\n", 1)[0]
 scope = {"__name__": "bridge_heap_mock"}
@@ -269,8 +281,12 @@ allocations = []
 scope["reply_port"] = FakeUart()
 scope["snap"](35, True)
 assert menu.released is True, "menu canvas was not released before the snapshot"
-assert sensor.framesize == sensor.QQVGA, sensor.framesize
+assert sensor.framesize == sensor.QVGA, sensor.framesize
 assert largest <= SINGLE_BUDGET, (largest, allocations)
 assert peak <= PEAK_BUDGET, (peak, allocations)
 assert 136704 not in allocations, allocations
+crash = files.get("/flash/rd_crash.txt", b"")
+if isinstance(crash, bytes):
+    crash = crash.decode()
+assert "gc " in crash and "sys " in crash, crash
 print("heap budget ok", "peak", peak, "largest", largest)

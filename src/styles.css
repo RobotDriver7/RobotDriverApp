@@ -115,6 +115,39 @@ h2 { font-size: 1.28rem; font-weight: 750; letter-spacing: -0.02em; }
   max-width: 100%;
 }
 .status-pill span { white-space: nowrap; }
+.setup-chip {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.setup-bar {
+  position: relative;
+  height: 28px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+  margin: 8px 0;
+}
+.setup-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.setup-bar-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.78rem;
+  font-weight: 750;
+  color: var(--ink);
+  pointer-events: none;
+}
 .pill-sep { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: 0.7; }
 #pill-link { color: var(--accent); font-weight: 650; }
 #pill-laser.hot { color: var(--danger); font-weight: 700; }
