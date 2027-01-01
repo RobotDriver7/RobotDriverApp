@@ -570,6 +570,7 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const job = relocateCameraSource(await loadCameraText("/camera/rd_job.py"), root);
   const heap = relocateCameraSource(await loadCameraText("/camera/rd_heap.py"), root);
   const uart = relocateCameraSource(await loadCameraText("/camera/rd_uart.py"), root);
+  const link = relocateCameraSource(await loadCameraText("/camera/rd_link.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
@@ -584,6 +585,10 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera serial buffer, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "rd_uart.py"), uart);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_link.py"), link, true, (done, total) => {
+    onStatus(`Writing the camera link check, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_link.py"), link);
   onStatus("Writing the screen…");
   await writeCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu, true, (done, total) => {
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
@@ -648,11 +653,11 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     onStatus("Boot launcher is present and the auto-start flag is clear.");
     return;
   }
-  if (!bootText.trimStart().startsWith("# RobotDriver camera boot")) {
+  if (cameraBootNeedsHeal(bootText, false)) {
     const original = readOriginalStockBackup();
     if (original?.bootText.trim()) {
       const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-      onStatus("Boot launcher was missing or behind the stock loop. Writing it first.");
+      onStatus("Boot launcher was missing or still shared the camera with stock. Writing it first.");
       await writeCameraFile(session.repl, bootPath, autoBoot, true);
       await verifyCameraFile(session.repl, bootPath, autoBoot);
     }
@@ -723,7 +728,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),

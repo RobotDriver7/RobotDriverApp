@@ -21,6 +21,12 @@ describe("MaixPy camera scripts", () => {
     expect(bridge).toMatch(/UART\.repl_uart/);
     expect(bridge).toMatch(/CAMPING/);
     expect(bridge).toMatch(/CAMSNAP/);
+    const linkPy = readFileSync(new URL("../public/camera/rd_link.py", import.meta.url), "utf8");
+    expect(linkPy).toMatch(/M400/);
+    expect(linkPy).toMatch(/arm_reply_ok/);
+    expect(linkPy).toMatch(/watchdog/);
+    expect(linkPy).toMatch(/rd_session_stock/);
+    expect(bridge).toMatch(/rd_link/);
   });
 
   it("reads MaixPy 0.5 touch status and keeps the raw panel point", () => {
@@ -47,6 +53,8 @@ describe("MaixPy camera scripts", () => {
     expect(stages).toMatch(/stages ok/);
     const loop = execFileSync("python3", ["tests/maixpy_loop_mock.py"], { encoding: "utf8" });
     expect(loop).toMatch(/loop heap flat/);
+    const link = execFileSync("python3", ["tests/maixpy_link_mock.py"], { encoding: "utf8" });
+    expect(link).toMatch(/arm link ok/);
     expect(bridge).toMatch(/read_chunk/);
     expect(bridge).not.toMatch(/buf \+=/);
     expect(bridge).toMatch(/release_for_capture/);

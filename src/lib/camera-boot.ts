@@ -7,7 +7,11 @@ export const CAMERA_BOOT_APPEND_MARK = "RobotDriver camera boot";
  */
 /** True when the live boot.py lost the delayed launcher or a stale pending flag is still set. */
 export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean {
-  return pending || !bootText.trimStart().startsWith("# " + CAMERA_BOOT_APPEND_MARK);
+  const text = bootText.trimStart();
+  return pending
+    || !text.startsWith("# " + CAMERA_BOOT_APPEND_MARK)
+    || text.includes("start_new_thread")
+    || !text.includes("Stock HUENIT stays stopped");
 }
 
 export function cameraBootWithAutoLaunch(stockBoot: string, append: string): string {

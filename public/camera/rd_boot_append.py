@@ -1,6 +1,7 @@
 # RobotDriver camera boot
-# This launcher runs before stock HUENIT boot. It returns at once, waits for home,
-# then starts /flash/main.py the same way the unlabeled-button hold does.
+# Auto launch stays on this thread. Stock HUENIT stays stopped, so only this
+# script owns the LCD, touch, LEDs, and UARTs. Stock starts only after a failed
+# auto start or when HUENIT home was requested.
 def _rd_exists(path):
     try:
         f = open(path)
@@ -45,16 +46,6 @@ def _rd_start_main():
         except Exception:
             pass
 
-def _rd_later():
-    try:
-        import time
-        time.sleep(12)
-    except Exception:
-        pass
-    if _rd_exists("/flash/rd_auto_pending"):
-        return
-    _rd_start_main()
-
 def _rd_schedule():
     if _rd_exists("/flash/rd_auto_pending"):
         # Last auto start did not reach ready. Stay on stock home this boot.
@@ -65,10 +56,19 @@ def _rd_schedule():
         except Exception:
             pass
         return
+    if _rd_exists("/flash/rd_session_stock"):
+        _rd_remove("/flash/rd_session_stock")
+        try:
+            import rd_heap
+            rd_heap.log("launch-stock-session")
+        except Exception:
+            pass
+        return
     try:
-        import _thread
-        _thread.start_new_thread(_rd_later, ())
+        import time
+        time.sleep(2)
     except Exception:
         pass
+    _rd_start_main()
 
 _rd_schedule()

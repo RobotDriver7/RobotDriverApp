@@ -55,8 +55,8 @@ describe("camera script wait stall", () => {
     expect(install).toMatch(/disconnectCameraInstall\(false\)/);
     expect(install).toMatch(/machine\.reset/);
     expect(install).not.toMatch(/exec\(s\)/);
-    expect(main).toMatch(/abortOnStockHome: false/);
-    expect(main).toMatch(/Waiting for the camera script/);
+    expect(main).toMatch(/picture retry/);
+    expect(main).not.toMatch(/Waiting for the camera script/);
   });
 
   it("shows the link mode, a taller Back button, and dim eyes after idle", () => {

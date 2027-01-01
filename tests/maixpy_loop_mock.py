@@ -46,6 +46,9 @@ class FakeUart:
     def init(self, *args, **kwargs):
         return None
 
+    def any(self):
+        return 0
+
     @staticmethod
     def repl_uart():
         port = FakeUart()

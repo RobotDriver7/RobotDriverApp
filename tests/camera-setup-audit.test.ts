@@ -117,5 +117,8 @@ describe("camera setup audit", () => {
     expect(menu).toMatch(/_tap_back/);
     expect(append).toMatch(/rd_auto_pending/);
     expect(append).toMatch(/launch-auto-fallback/);
+    expect(append).not.toMatch(/start_new_thread/);
+    expect(main).not.toMatch(/Wait for the camera script/);
+    expect(menu).toMatch(/state\["arm"\] = False/);
   });
 });

@@ -5,7 +5,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 19
+BRIDGE_VERSION = 20
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -301,6 +301,8 @@ exit_to_repl = False
 banner_on = True
 last_banner = t0
 phone_seen_ms = 0
+import rd_link
+rd_link.start(u, menu, led)
 
 
 def crash_text():
@@ -409,6 +411,8 @@ while True:
                 continue
             if s.startswith("M118 "):
                 s = s.split(" ", 2)[-1] if s.startswith("M118 P") else s[5:].strip()
+            if rd_link.note_arm(s) and menu:
+                menu.set_status(arm=True)
             if menu:
                 menu.note_activity()
             if s.startswith("CAMEYES "):
@@ -515,6 +519,7 @@ while True:
                 token = s[7:].strip() or "1"
                 send(pong_line(token))
         now = time.ticks_ms()
+        rd_link.beat()
         if time.ticks_diff(now, last_banner) >= 1000:
             banner_on = True
             last_banner = now
@@ -546,7 +551,7 @@ while True:
             phone_age = time.ticks_diff(now, phone_seen_ms) if phone_seen_ms else 999999
             phone_on = bool(phone_seen_ms) and phone_age < 6000
             seen = "never" if not phone_seen_ms else ("%d s ago" % (phone_age // 1000))
-            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "", version="v%d" % BRIDGE_VERSION)
+            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "", version="v%d" % BRIDGE_VERSION, arm=rd_link.is_linked())
             menu.tick()
         try:
             import gc

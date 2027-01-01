@@ -20,14 +20,14 @@ class FakeCameraPort implements BytePort {
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
     this.onChunk = onChunk;
-    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v19\n");
+    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v20\n");
   }
 
   async write(data: Uint8Array): Promise<void> {
     const text = new TextDecoder().decode(data);
     this.writes.push(text);
     if (this.reply === "camping" && this.baud === this.bannerBaud && text.includes("CAMPING")) {
-      this.emit("CAMPONG 1 v19\n");
+      this.emit("CAMPONG 1 v20\n");
     }
   }
 
@@ -37,7 +37,7 @@ class FakeCameraPort implements BytePort {
 
   async setBaud(baudRate: number): Promise<void> {
     this.baud = baudRate;
-    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v19\n");
+    if (this.reply === "banner" && this.baud === this.bannerBaud) this.emit("RDCAM READY v20\n");
   }
 
   emit(text: string): void {
@@ -59,10 +59,12 @@ describe("camera script wait", () => {
     expect(main).toMatch(/probeCameraBeforeSetup/);
     expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));
     expect(main).toMatch(/runningCameraStatus/);
-    expect(main).toMatch(/waitForCameraScriptPassive/);
+    expect(main).not.toMatch(/Wait for the camera script/);
+    expect(main).not.toMatch(/Waiting for the camera script/);
+    expect(main).toMatch(/The camera did not answer/);
     expect(main).not.toMatch(/try \$\{attempt\} of \$\{attempts\}/);
     const retry = main.slice(main.indexOf('$("plug-retry")'));
-    expect(retry).toMatch(/waitForCameraScript/);
+    expect(retry).toMatch(/finishCameraFrame/);
     expect(retry.slice(0, 800)).not.toMatch(/installCameraBridge/);
   });
 
@@ -77,7 +79,7 @@ describe("camera script wait", () => {
         timeoutMs: 2500,
         sliceMs: 80,
       });
-      expect(hit.line).toMatch(/RDCAM READY v19/);
+      expect(hit.line).toMatch(/RDCAM READY v20/);
       expect(hit.baud).toBe(baud);
       expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
     }
@@ -95,11 +97,11 @@ describe("camera script wait", () => {
       sliceMs: 60,
       onTick: (text) => ticks.push(text),
     });
-    expect(hit.line).toMatch(/CAMPONG 1 v19/);
+    expect(hit.line).toMatch(/CAMPONG 1 v20/);
     expect(port.writes.some((line) => line.includes("CAMPING"))).toBe(true);
     expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
     expect(ticks[0]).toMatch(/waiting /);
-    expect(cameraScriptHeard("noise\nRDCAM READY v19\n")?.version).toBe(19);
+    expect(cameraScriptHeard("noise\nRDCAM READY v20\n")?.version).toBe(20);
   });
 
   it("reports a current running script and an outdated one without interrupting", async () => {
@@ -114,7 +116,7 @@ describe("camera script wait", () => {
     });
     expect(currentHit?.version).toBe(CAMERA_BRIDGE_VERSION);
     expect(cameraNeedsUpdate(currentHit?.version || 0)).toBe(false);
-    expect(runningCameraStatus(currentHit?.version ?? null, true)).toBe("RobotDriver camera already running (v19), skipping install");
+    expect(runningCameraStatus(currentHit?.version ?? null, true)).toBe("RobotDriver camera already running (v20), skipping install");
     expect(current.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
 
     const outdated = new FakeCameraPort(115200, "camping");
@@ -157,10 +159,10 @@ describe("camera script wait", () => {
       sliceMs: 40,
       onLog: (text) => logs.push(text),
     });
-    expect(hit?.version).toBe(19);
+    expect(hit?.version).toBe(20);
     expect(hit?.baud).toBe(115200);
     expect(logs.some((line) => line.startsWith("Probe 1500000 baud:"))).toBe(true);
-    expect(logs.some((line) => /CAMPONG 1 v19/.test(line))).toBe(true);
+    expect(logs.some((line) => /CAMPONG 1 v20/.test(line))).toBe(true);
     expect(port.writes.join("")).not.toMatch(/[\x01\x02\x03]/);
   });
 

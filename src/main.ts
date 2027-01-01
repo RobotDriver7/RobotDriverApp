@@ -86,7 +86,7 @@ import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, sna
 import { bluetoothPreviewAllowed, previewOverBluetoothLabel, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
-import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard, waitForCameraScriptPassive } from "./lib/camera-wait";
+import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard } from "./lib/camera-wait";
 import { openCameraDiagPort } from "./lib/camera-report";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { CAMERA_BRIDGE_VERSION } from "./lib/camera-bridge";
@@ -10529,48 +10529,39 @@ async function leaveRunningCameraScript(baud: number): Promise<void> {
   logBle(`setup: CAMREPL at ${baud}`);
 }
 
-async function waitForCameraScript(): Promise<{ version: number | null; line: string }> {
-  try {
-    const heard = await waitForCameraScriptPassive({
-      open: async (baud) => {
-        const opened = await openCameraDiagPort(baud, false);
-        return { port: opened.port, close: () => opened.port.close() };
-      },
-      onTick: (_text, remainingMs) => {
-        plugStatus(`Waiting for the camera script, ${Math.ceil(remainingMs / 1000)} s`);
-      },
-      onLog: (text) => {
-        noteSetupDetail(text);
-        logBle(`setup: ${text}`);
-      },
-      abortOnStockHome: false,
-    });
-    logBle(`setup: camera script ready ${heard.line} at ${heard.baud}`);
-    return { version: heard.version, line: heard.line };
-  } catch (error) {
-    const last = error instanceof Error ? error.message : "No banner or CAMPING reply arrived.";
-    logBle(`setup: camera script wait failed: ${last}`);
-    throw new Error(cameraConnectFailure("Wait for the camera script", last));
-  }
-}
-
 async function finishCameraFrame(mock: boolean): Promise<void> {
   setPlugStep("frame", "active");
   showCameraButtonHelp(false);
   let bytes: Uint8Array | null = null;
   if (!mock) {
-    try {
-      setPlugStep("countdown", "active");
-      bytes = await countdownAndSnapCameraUsb((left) => {
-        plugStatus(`Countdown ${left}`);
-        logBle(`setup: countdown ${left}`);
-      });
-      setPlugStep("countdown", "done");
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "USB picture failed";
-      logBle(`setup: camera USB picture failed: ${message}`);
+    const started = Date.now();
+    const timeoutMs = 90_000;
+    let last = "The camera did not answer.";
+    while (Date.now() - started < timeoutMs) {
+      try {
+        setPlugStep("countdown", "active");
+        bytes = await countdownAndSnapCameraUsb((left) => {
+          plugStatus(`Countdown ${left}`);
+          logBle(`setup: countdown ${left}`);
+        });
+        setPlugStep("countdown", "done");
+        break;
+      } catch (error) {
+        last = error instanceof Error ? error.message : last;
+        logBle(`setup: picture retry: ${last}`);
+        bytes = null;
+        if (Date.now() - started >= timeoutMs) break;
+        try {
+          await connectCameraInstall(() => undefined, false, true);
+          await startCameraSoftware(() => undefined, false);
+        } catch (relaunchError) {
+          logBle(`setup: silent relaunch: ${relaunchError instanceof Error ? relaunchError.message : "failed"}`);
+        }
+      }
+    }
+    if (!bytes) {
       showCameraButtonHelp(true);
-      throw new Error(cameraConnectFailure("Take a test picture", message));
+      throw new Error("The camera did not answer.");
     }
   } else {
     bytes = await captureCameraTestPicture(plugStatus, true);
@@ -10722,21 +10713,6 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         throw new Error(cameraConnectFailure("Install update", reason));
       }
       await startCameraSoftware(plugStatus, mock);
-    }
-    if (!mock) {
-      setPlugStep("wait", "active");
-      let heard: { version: number | null; line: string };
-      try {
-        heard = await waitForCameraScript();
-      } catch (error) {
-        plugStatus("No script reply. Resetting the camera once and waiting again.");
-        await connectCameraInstall(plugStatus, false, true);
-        await startCameraSoftware(plugStatus, false);
-        heard = await waitForCameraScript();
-      }
-      setPlugStep("wait", "done");
-      logBle(`setup: camera script ready ${heard.line}`);
-      startCameraPhoneHeartbeat();
     }
     await finishCameraFrame(mock);
     setPlugStep("done", "done");
@@ -10942,14 +10918,8 @@ $("plug-retry").addEventListener("click", () => {
     plugBusy = true;
     showCameraButtonHelp(false);
     try {
-      if (!plugMock) {
-        setPlugStep("wait", "active");
-        const heard = await waitForCameraScript();
-        setPlugStep("wait", "done");
-        logBle(`setup: camera script ready on retry ${heard.line}`);
-        startCameraPhoneHeartbeat();
-      }
       await finishCameraFrame(plugMock);
+      if (!plugMock) startCameraPhoneHeartbeat();
       setPlugStep("done", "done");
       plugStatus("Camera is ready.");
     } catch (error) {

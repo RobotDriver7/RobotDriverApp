@@ -205,9 +205,13 @@ assert "v19" in rows[0], rows
 assert "Phone: not connected" not in rows[0]
 menu.boot(object())
 menu.set_status(phone=False, phone_seen="never", version="v19")
+assert menu._link_line() == "Link: Standalone - waiting for phone or arm  v19", menu._link_line()
+menu.set_status(arm=True, phone=False, version="v19")
 assert menu._link_line() == "Link: Arm (UART)  v19", menu._link_line()
+menu.set_status(phone=True, phone_seen="now", arm=True, version="v19")
+assert menu._link_line().startswith("Link: Phone USB"), menu._link_line()
 menu.boot(None)
-menu.set_status(phone=False, version="v19")
+menu.set_status(phone=False, arm=False, version="v19")
 assert menu._link_line() == "Link: Standalone - waiting for phone or arm  v19", menu._link_line()
 
 print("menu touch ok")

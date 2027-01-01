@@ -45,7 +45,7 @@ state = {
     "touch_down": False,
     "lcd": False,
     "usb": None,
-    "arm": None,
+    "arm": False,
     "last_snap": 0,
     "preview": None,
     "press_box": None,
@@ -101,7 +101,9 @@ def _usb():
 
 
 def boot(arm):
-    state["arm"] = arm
+    # The UART object is not proof the arm answered. Link stays down until a real reply.
+    state["arm_uart"] = arm
+    state["arm"] = False
     _lcd()
     _touch()
     _usb()
@@ -124,9 +126,11 @@ def idle_ms():
     return max(0, _now() - state["activity_ms"])
 
 
-def set_status(phone=None, streaming=None, model=None, phone_seen=None, version=None, arm_seen=None):
+def set_status(phone=None, streaming=None, model=None, phone_seen=None, version=None, arm_seen=None, arm=None):
     if phone is not None:
         state["phone"] = bool(phone)
+    if arm is not None:
+        state["arm"] = bool(arm)
     if streaming is not None:
         state["streaming"] = bool(streaming)
     if model is not None:
