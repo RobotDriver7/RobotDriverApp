@@ -24,7 +24,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 10
+BRIDGE_VERSION = 11
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 # LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
@@ -118,8 +118,9 @@ def ensure_sensor():
             return
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(sensor.QVGA)
-        sensor.set_windowing((320, 240))
+        # QQVGA is 160x120. A QVGA JPEG copy of about 136704 bytes does not fit
+        # beside the menu canvas on the stock 768432-byte GC heap.
+        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
         sensor.run(1)
         sensor.set_vflip(1)
         sensor.set_hmirror(1)
@@ -134,25 +135,48 @@ def ensure_sensor():
             pass
 
 
+def _jpeg_view(img):
+    # Prefer a view. MaixPy 0.5.0 to_bytes() copies the whole JPEG onto the GC heap.
+    try:
+        return memoryview(img)
+    except Exception:
+        if hasattr(img, "to_bytes"):
+            return img.to_bytes()
+        return img
+
+
 def snap(q, half):
     import sensor, ubinascii
-    ensure_sensor()
-    img = sensor.snapshot()
-    if half:
+    if menu:
         try:
-            img = img.resize(160, 120)
+            menu.release_for_capture()
         except Exception:
             pass
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+    ensure_sensor()
+    try:
+        sensor.set_framesize(getattr(sensor, "QQVGA", sensor.QVGA))
+    except Exception:
+        pass
+    img = sensor.snapshot()
+    # Capture is already QQVGA. Do not resize: resize allocates a second image.
     jpg = img.compress(quality=q)
-    data = jpg.to_bytes() if hasattr(jpg, "to_bytes") else jpg
+    data = _jpeg_view(jpg)
     n = (len(data) + 44) // 45
     total = 0
     for b in data:
         total = (total + b) & 0xFFFF
     send_wait("CAMIMG %d %d %d" % (len(data), n, total))
     for i in range(n):
-        c = ubinascii.b2a_base64(data[i * 45:(i + 1) * 45]).strip().decode()
+        piece = data[i * 45:(i + 1) * 45]
+        c = ubinascii.b2a_base64(piece).strip().decode()
         send_wait("CAMD %d %s" % (i, c))
+        piece = None
+        c = None
     send_wait("CAMEND")
     data = None
     jpg = None
@@ -160,6 +184,11 @@ def snap(q, half):
     try:
         import gc
         gc.collect()
+    except Exception:
+        pass
+    try:
+        import os
+        os.remove("/flash/rd_crash.txt")
     except Exception:
         pass
 
@@ -696,6 +725,30 @@ for port in usb_ports:
     send("CAMREADY v%d" % BRIDGE_VERSION)
 reply_port = None
 usb_bufs = [b"" for _ in usb_ports]
+exit_to_repl = False
+
+
+def crash_text():
+    try:
+        f = open("/flash/rd_crash.txt")
+        text = f.read().replace("\n", " ").strip()
+        f.close()
+        return text
+    except Exception:
+        return ""
+
+
+def pong_line(token):
+    note = crash_text()
+    if note:
+        return "CAMPONG " + token + " v%d ERR %s" % (BRIDGE_VERSION, note[:70])
+    return "CAMPONG " + token + " v%d" % BRIDGE_VERSION
+
+
+def want_repl(raw):
+    return raw and (b"\x03" in raw)
+
+
 while True:
     try:
         d = u.read()
@@ -703,6 +756,12 @@ while True:
             usb_d = port.read()
             if not usb_d:
                 continue
+            if want_repl(usb_d):
+                reply_port = port
+                send("CAMACK repl")
+                reply_port = None
+                exit_to_repl = True
+                break
             usb_bufs[index] += usb_d
             if len(usb_bufs[index]) > 1024:
                 usb_bufs[index] = usb_bufs[index][-512:]
@@ -714,9 +773,12 @@ while True:
                     usb_text = ""
                 if usb_text:
                     reply_port = port
-                    if usb_text.startswith("CAMPING"):
+                    if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT"):
+                        send("CAMACK repl")
+                        exit_to_repl = True
+                    elif usb_text.startswith("CAMPING"):
                         token = usb_text[7:].strip() or "1"
-                        send("CAMPONG " + token + " v%d" % BRIDGE_VERSION)
+                        send(pong_line(token))
                     elif usb_text.startswith("CAMLOG"):
                         text = ""
                         for path in ("/flash/rd_crash.txt", "/flash/rd_boot.log"):
@@ -847,9 +909,12 @@ while True:
                         menu.set_mode("Failed")
                     send("CAMERR " + str(e)[:40].replace(" ", "_"))
                 buf = b""
+            elif s.startswith("CAMREPL") or s.startswith("CAMEXIT"):
+                send("CAMACK repl")
+                exit_to_repl = True
             elif s.startswith("CAMPING"):
                 token = s[7:].strip() or "1"
-                send("CAMPONG " + token + " v%d" % BRIDGE_VERSION)
+                send(pong_line(token))
         now = time.ticks_ms()
         if time.ticks_diff(now, last_beat) >= 3000:
             last_beat = now
@@ -871,6 +936,8 @@ while True:
                 menu.set_mode("Ready")
             menu.set_status(model="Bridge" if rec else "")
             menu.tick()
+        if exit_to_repl:
+            break
     except Exception as e:
         try:
             f = open("/flash/rd_crash.txt", "w")
@@ -883,5 +950,33 @@ while True:
                 menu.show_error(e)
             except Exception:
                 pass
+        # Stay on the USB link after the error screen. CAMPING, CAMLOG,
+        # CAMSNAP, and CAMREPL still have to be read.
+        try:
+            for index, port in enumerate(usb_ports):
+                usb_d = port.read()
+                if not usb_d:
+                    continue
+                if want_repl(usb_d) or b"CAMREPL" in usb_d or b"CAMEXIT" in usb_d:
+                    reply_port = port
+                    send("CAMACK repl")
+                    reply_port = None
+                    exit_to_repl = True
+                    break
+                usb_bufs[index] += usb_d
+                if b"CAMPING" in usb_bufs[index]:
+                    reply_port = port
+                    send(pong_line("1"))
+                    reply_port = None
+                    usb_bufs[index] = b""
+                elif b"CAMLOG" in usb_bufs[index]:
+                    reply_port = port
+                    send("CAMLOG " + (crash_text() or "none")[:160])
+                    reply_port = None
+                    usb_bufs[index] = b""
+        except Exception:
+            pass
+        if exit_to_repl:
+            break
         time.sleep(0.2)
     time.sleep_ms(20)

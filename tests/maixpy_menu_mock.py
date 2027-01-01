@@ -74,6 +74,7 @@ class FakeLed(types.ModuleType):
 class FakeSensor(types.ModuleType):
     RGB565 = 1
     QVGA = 2
+    QQVGA = 0
 
     def reset(self):
         return None

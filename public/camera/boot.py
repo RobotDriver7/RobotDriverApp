@@ -34,8 +34,8 @@ def _crash(text):
         lcd.init()
         img = image.Image(size=(320, 240))
         img.draw_rectangle(0, 0, 320, 240, color=(28, 32, 40), fill=True)
-        img.draw_string(8, 8, "RobotDriver stopped", color=(220, 90, 70), scale=1)
-        img.draw_string(8, 32, str(text)[:36], color=(244, 241, 234), scale=1)
+        img.draw_string(20, 8, "RobotDriver stopped", color=(220, 90, 70), scale=1)
+        img.draw_string(20, 32, str(text)[:32], color=(244, 241, 234), scale=1)
         lcd.display(img)
     except Exception:
         pass

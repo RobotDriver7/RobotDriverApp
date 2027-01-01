@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { cameraSnapshotScript } from "../src/lib/camera-install";
@@ -31,5 +32,14 @@ describe("MaixPy camera scripts", () => {
     expect(menu).toMatch(/led\.setColor\(i, 180, 0, 0\)/);
     expect(menu).toMatch(/draw_circle/);
     expect(menu).toMatch(/"Back"/);
+    expect(menu).toMatch(/LEFT = 20/);
+  });
+
+  it("keeps the snapshot under the K210 heap budget", () => {
+    const output = execFileSync("python3", ["tests/maixpy_heap_mock.py"], { encoding: "utf8" });
+    expect(output).toMatch(/heap budget ok/);
+    expect(bridge).toMatch(/release_for_capture/);
+    expect(bridge).toMatch(/CAMREPL/);
+    expect(bridge).toMatch(/ERR/);
   });
 });

@@ -226,6 +226,14 @@ async function waitForPromptOrOutput(repl: RawRepl, timeoutMs: number): Promise<
 async function interruptMain(repl: RawRepl, fast: boolean): Promise<void> {
   const gaps = fast ? [20, 30] : [1000, 1500];
   const afterBreak = fast ? 20 : 1000;
+  // The running camera script owns the USB serial and would swallow Ctrl-C.
+  // CAMREPL asks it to exit so the MicroPython REPL can answer.
+  try {
+    await repl.write("CAMREPL\n");
+    await sleep(fast ? 20 : 250);
+  } catch {
+    // A camera already at the REPL ignores this line.
+  }
   for (const gap of gaps) {
     await repl.write("\x03");
     await sleep(gap);

@@ -214,6 +214,18 @@ export async function probeCameraRepl(preferMock: boolean): Promise<{ text: stri
   const files: Array<{ name: string; text: string }> = [];
   const lines = [`Port ${opened.label}`, `Baud ${CAMERA_REPL_BAUD}, then ${CAMERA_REPL_BAUDS.join(", ")}`];
   try {
+    try {
+      await repl.write("CAMLOG\n");
+      await sleep(400);
+      const crash = repl.peek();
+      if (/CAMLOG/i.test(crash)) {
+        lines.push(`Camera screen: ${crash.trim()}`);
+        logBle(`camera report screen error ${crash.trim()}`);
+      }
+      repl.take();
+    } catch {
+      // The script may already have left the USB link.
+    }
     await enterRaw(repl, {
       bauds: CAMERA_REPL_BAUDS,
       fast: opened.mock,
