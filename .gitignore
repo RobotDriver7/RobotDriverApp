@@ -20,5 +20,5 @@ android/app/src/main/assets/capacitor.plugins.json
 android/capacitor-cordova-android-plugins/
 
 # Published with the live app, not stored in this repository
+public/download/*.apk
 *.apk
-!public/download/RobotDriver.apk
