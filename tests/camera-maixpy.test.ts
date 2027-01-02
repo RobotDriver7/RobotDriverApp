@@ -25,7 +25,8 @@ describe("MaixPy camera scripts", () => {
     expect(linkPy).toMatch(/M400/);
     expect(linkPy).toMatch(/arm_reply_ok/);
     expect(linkPy).toMatch(/watchdog/);
-    expect(linkPy).toMatch(/rd_session_stock/);
+    expect(linkPy).toMatch(/machine\.reset/);
+    expect(linkPy).not.toMatch(/rd_session_stock/);
     expect(bridge).toMatch(/rd_link/);
   });
 

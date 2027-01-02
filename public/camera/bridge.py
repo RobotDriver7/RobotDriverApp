@@ -1,10 +1,10 @@
-# Camera bridge. UART1 pins 6/7 at 115200. Replies use M118 P0.
+# Bridge UART1 6/7 115200.
 import time
 from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 22
+BRIDGE_VERSION = 23
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
 WHITE_LAB = (70, 100, -25, 25, -25, 25)
@@ -370,6 +370,8 @@ while True:
                     elif usb_text.startswith("CAMPING"):
                         token = usb_text[7:].strip() or "1"
                         send(pong_line(token))
+                    elif usb_text.startswith("CAMSTART"):
+                        send("CAMREADY v%d" % BRIDGE_VERSION)
                     elif usb_text.startswith("CAMFILE Z"):
                         send("CAMFILE OK Z")
                         import machine
@@ -538,6 +540,8 @@ while True:
             elif s.startswith("CAMPING"):
                 token = s[7:].strip() or "1"
                 send(pong_line(token))
+            elif s.startswith("CAMSTART"):
+                send("CAMREADY v%d" % BRIDGE_VERSION)
         now = time.ticks_ms()
         rd_link.beat()
         if time.ticks_diff(now, last_banner) >= 1000:

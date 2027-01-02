@@ -104,6 +104,7 @@ import { detectLaserDot, workpieceHeightFromDot, type HeightCalibration } from "
 import {
   CAMERA_HEARTBEAT_STALE_MS,
   CAMERA_PING_COMMAND,
+  CAMERA_START_COMMAND,
   CAMERA_SNAP_COMMAND,
   classifyCameraPing,
   emptyAssembly,
@@ -5667,6 +5668,23 @@ async function snapArmCamera(): Promise<Uint8Array> {
       }
     }
     await waitForPong(state, 1500);
+    if (!state.pong) {
+      logBle("camera: script silent, sending CAMSTART on the arm relay");
+      try {
+        await session.command(CAMERA_START_COMMAND, INTERACTIVE_TIMEOUT_MS);
+      } catch (error) {
+        logBle(`camera: CAMSTART ${error instanceof Error ? error.message : "no reply"}`);
+      }
+      await waitForPong(state, 8000);
+      if (!state.pong) {
+        try {
+          await session.command(CAMERA_PING_COMMAND, INTERACTIVE_TIMEOUT_MS);
+        } catch {
+          // The diagnosis below reports the missing reply.
+        }
+        await waitForPong(state, 1500);
+      }
+    }
     const diagnosis = classifyCameraPing({ timedOut, ack, lines, pong: state.pong, error: pingError || undefined });
     if (diagnosis.kind !== "pong") {
       if (diagnosis.kind === "no-ack") {
@@ -5902,8 +5920,9 @@ function setInstallStatus(text: string): void {
   if (cameraInstallConnected()) refreshCameraPortStatus();
 }
 
-function beginCameraWork(): void {
+function beginCameraWork(update = false): void {
   cameraWorkBusy = true;
+  if (update) showCameraUpdateWarning(true);
   const connect = cameraWorkSteps[0];
   const work = cameraWorkSteps[1];
   const done = cameraWorkSteps[2];
@@ -5917,6 +5936,7 @@ function beginCameraWork(): void {
 
 function endCameraWork(ok: boolean): void {
   cameraWorkBusy = false;
+  showCameraUpdateWarning(false);
   cameraWorkPart = null;
   const work = cameraWorkSteps[1];
   const done = cameraWorkSteps[2];
@@ -5938,6 +5958,7 @@ function runInstall(): void {
       }
       if (running) await leaveRunningCameraScript(running.baud);
     }
+    showCameraUpdateWarning(true);
     return installCameraBridge(setInstallStatus, cameraPrefersMock());
   }).then((result) => {
     $("camera-version").textContent = `Installed version ${result.version}`;
@@ -5960,6 +5981,7 @@ function runInstall(): void {
 }
 
 function runRestore(): void {
+  showCameraUpdateWarning(true);
   void refreshRealCameraUsb().then(async () => {
     if (!cameraPrefersMock()) {
       const running = await probeCameraBeforeSetup();
@@ -5968,8 +5990,10 @@ function runRestore(): void {
     return restoreCameraBridge(setInstallStatus, cameraPrefersMock());
   }).then(() => {
     $("camera-version").textContent = "Original camera software restored.";
+    showCameraUpdateWarning(false);
   }).catch((error: unknown) => {
     setInstallStatus(error instanceof Error ? error.message : "Camera restore failed");
+    showCameraUpdateWarning(false);
   });
 }
 
@@ -8109,7 +8133,12 @@ $("run-checks").addEventListener("click", () => {
       const stop = session.onLine((line) => ingestCameraLine(state, line));
       await session.command(CAMERA_PING_COMMAND, 8000);
       stop();
-      add(state.pong ? `Camera update answered: ${state.pong}` : "The camera did not answer. Register the mat, or turn on the camera update under Advanced.");
+      if (state.pong) {
+        add(`Camera update answered: ${state.pong}`);
+      } else {
+        const started = await relaunchCameraThroughArm();
+        add(started ? `Camera update answered: ${started.line}` : "The camera did not answer. Register the mat, or turn on the camera update under Advanced.");
+      }
     } catch (error) {
       add(`Camera ping failed: ${error instanceof Error ? error.message : "error"}`);
     }
@@ -10662,7 +10691,16 @@ function mockTutorialSteps(): ConstructorParameters<typeof Tutorial>[0] {
 }
 
 function startMockTutorial(): void {
-  tutorial?.startMiniTour(mockTutorialSteps());
+  tutorial?.startMiniTour(mockTutorialSteps(), () => finishMockTutorialOnHome());
+}
+
+function finishMockTutorialOnHome(): void {
+  cancelToolTour();
+  showTab("connect");
+  const toTop = () => window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  toTop();
+  window.setTimeout(toTop, 80);
+  window.setTimeout(toTop, 320);
 }
 
 function afterIntroSlides(): void {
@@ -10846,6 +10884,11 @@ function showCameraButtonHelp(show: boolean): void {
   showPlugButton("plug-restore", show);
 }
 
+function showCameraUpdateWarning(show: boolean): void {
+  $("camera-update-banner").classList.toggle("hidden", !show);
+  $("plug-update-warning").classList.toggle("hidden", !show);
+}
+
 async function openCameraWaitPort(baud: number): Promise<{ port: import("./lib/bytes").BytePort; close: () => Promise<void> }> {
   const opened = await openCameraDiagPort(baud, false);
   return { port: opened.port, close: () => opened.port.close() };
@@ -10997,28 +11040,10 @@ async function runManualCameraFallback(): Promise<boolean> {
   return false;
 }
 
-async function finishCameraFrame(mock: boolean): Promise<void> {
+async function finishCameraFrame(_mock: boolean): Promise<void> {
   showCameraButtonHelp(false);
-  if (mock) {
-    plugStatus("Camera script is ready.");
-    return;
-  }
-  plugStatus("Checking that the camera script answered.");
-  const hit = await probeRunningCameraScript({
-    open: openCameraWaitPort,
-    timeoutMs: 12_000,
-    sliceMs: 800,
-    onLog: (text) => {
-      noteSetupDetail(text);
-      logBle(`setup: ${text}`);
-    },
-  });
-  if (!hit) throw new Error("The camera script did not answer.");
-  if (hit.version && cameraNeedsUpdate(hit.version)) {
-    throw new Error(`The camera script answered version ${hit.version}. Install the update.`);
-  }
-  logBle(`setup: camera script answered ${hit.line} at ${hit.baud}`);
-  plugStatus(`Camera script answered ${hit.line}.`);
+  showCameraUpdateWarning(false);
+  plugStatus("Camera script launched.");
 }
 
 async function trySoftwareCameraLaunch(): Promise<boolean> {
@@ -11073,11 +11098,31 @@ async function pingCameraThroughArm(): Promise<{ version: number | null; line: s
   return null;
 }
 
+async function relaunchCameraThroughArm(): Promise<{ version: number | null; line: string } | null> {
+  logBle("setup: camera script silent, sending CAMSTART on the arm relay");
+  try {
+    await session.command(CAMERA_START_COMMAND, 4000);
+  } catch (error) {
+    logBle(`setup: CAMSTART ${error instanceof Error ? error.message : "no reply"}`);
+  }
+  const started = Date.now();
+  while (Date.now() - started < 14_000) {
+    const hit = await pingCameraThroughArm();
+    if (hit) return hit;
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+  }
+  return null;
+}
+
 /** Camera stays on the arm. Phone stays on the arm. USB camera install is the fallback. */
 async function runArmCameraSetup(): Promise<void> {
   setPlugStep("open", "active");
   plugStatus("Camera is on the arm. Checking the arm relay.");
-  const ping = await pingCameraThroughArm();
+  let ping = await pingCameraThroughArm();
+  if (!ping) {
+    plugStatus("Camera script is not running. Asking the arm to start it.");
+    ping = await relaunchCameraThroughArm();
+  }
   if (!ping) throw new Error(ARM_CAMERA_INSTALL_BLOCKED);
   setPlugStep("open", "done");
   setPlugStep("repl", "done");
@@ -11097,6 +11142,7 @@ async function runArmCameraSetup(): Promise<void> {
   }
   setPlugStep("backup", "done");
   setPlugStep("install", "active");
+  showCameraUpdateWarning(true);
   const files = await cameraArmInstallPayload();
   await installCameraFilesThroughArm(relay, files, plugStatus);
   setPlugStep("install", "done");
@@ -11229,6 +11275,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       if (!mock) await waitForScriptOrRelaunch(plugStatus);
     } else {
       setPlugStep("backup", "active");
+      showCameraUpdateWarning(true);
       await backupCameraMain(plugStatus, mock);
       const backed = cameraBackupCount();
       plugSteps = plugSteps.map((step) => (
@@ -11348,6 +11395,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     void rememberDiagRun("failed", failed?.label || "Camera setup");
   } finally {
     plugBusy = false;
+    showCameraUpdateWarning(false);
     syncWakeLock();
     paintSetupProgress();
   }
@@ -11543,6 +11591,7 @@ $("plug-restore").addEventListener("click", () => {
     if (plugBusy) return;
     plugBusy = true;
     try {
+      showCameraUpdateWarning(true);
       plugStatus("Restoring the original camera software…");
       await connectCameraInstall(plugStatus, plugMock, !plugMock);
       await restoreCameraBridge(plugStatus, plugMock);
@@ -11552,6 +11601,7 @@ $("plug-restore").addEventListener("click", () => {
       plugStatus(error instanceof Error ? error.message : "Restore failed.");
     } finally {
       plugBusy = false;
+      showCameraUpdateWarning(false);
     }
   })();
 });

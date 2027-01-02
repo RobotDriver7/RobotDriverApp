@@ -21,7 +21,9 @@ export class MockArmPort implements BytePort {
   constructor(
     private readonly camera: "bridge" | "missing" | "silent" | "stock" = "bridge",
     readonly replies = true,
-  ) {}
+  ) {
+    this.scriptUp = camera === "bridge";
+  }
 
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private onClose: ((reason?: string) => void) | null = null;
@@ -40,6 +42,7 @@ export class MockArmPort implements BytePort {
   private jobStop = false;
   private shapePoints: { x: number; y: number }[] = [];
   cameraMoves: string[] = [];
+  private scriptUp = true;
 
   async start(onChunk: (chunk: Uint8Array) => void, onClose: (reason?: string) => void): Promise<void> {
     this.onChunk = onChunk;
@@ -124,35 +127,40 @@ export class MockArmPort implements BytePort {
     if (upper.startsWith("M118")) {
       if (this.camera === "silent") return "";
       const payload = cameraPayload(line);
-      if (this.camera === "stock") return "ok\n";
+      if (/^CAMSTART\b/i.test(payload)) {
+        this.scriptUp = true;
+        return `CAMREADY v${CAMERA_BRIDGE_VERSION}\nok\n`;
+      }
+      if (this.camera === "stock" && !this.scriptUp) return "ok\n";
       if (/^CAMPING\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (this.camera === "missing" && !this.scriptUp) return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         const token = payload.split(/\s+/)[1] ?? "1";
         return `CAMPONG ${token} v${CAMERA_BRIDGE_VERSION}\nok\n`;
       }
       if (/^CAMTPL\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         const parts = payload.split(/\s+/);
         if (parts[1] === "B") this.shapePoints = [];
         if (parts[1] === "P" && parts.length >= 5) this.shapePoints.push({ x: Number(parts[3]), y: Number(parts[4]) });
         return "CAMACK tpl\nok\n";
       }
       if (/^CAMSHAPE\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         const shaped = mockCamShapeLine(this.shapePoints);
         return shaped ? `ok\n${shaped}\n` : "ok\nCAMERR shape_failed\n";
       }
       if (/^CAMFIND\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         const found = mockCamFindLine();
         return found ? `ok\n${found}\n` : "ok\nCAMERR find_failed\n";
       }
       if (/^CAMCAL\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         return "CAMACK cal\nok\n";
       }
       if (/^CAMREG\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         const parts = payload.split(/\s+/);
         this.camReg = {
           ox: Number(parts[1]),
@@ -163,11 +171,11 @@ export class MockArmPort implements BytePort {
         return "CAMACK reg\nok\n";
       }
       if (/^CAMJOB\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         return this.handleCameraJob(payload);
       }
       if (/^CAMSNAP\b/i.test(payload)) {
-        if (this.camera === "missing") return "ok\n";
+        if (!this.scriptUp) return "ok\n";
         return `ok\n${cameraImageLines(mockCameraJpeg()).join("\n")}\n`;
       }
       return "ok\n";

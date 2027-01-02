@@ -37,4 +37,25 @@ describe("tutorial card docking", () => {
     const card = { top: 12, bottom: 200, left: 16, right: 396 };
     expect(clipSpotAwayFromCard(spot, card)).toBeNull();
   });
+
+  it("keeps the tour card fixed and scrolls the target before the highlight", () => {
+    const tutorial = readFileSync(new URL("../src/lib/tutorial.ts", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.tour-card \{ height: 268px;/);
+    expect(tutorial).toMatch(/card\.id === "tour-card"/);
+    expect(tutorial).toMatch(/scrollTargetIntoView/);
+    expect(tutorial.indexOf("scrollTargetIntoView")).toBeLessThan(tutorial.indexOf("this.drawSpot"));
+    expect(tutorial).not.toMatch(/window\.setTimeout\(run, reducedMotion\(\) \? 40 : 320\)/);
+    expect(main).toMatch(/target: "#confirm-place"/);
+    expect(html).toMatch(/id="confirm-place"/);
+  });
+
+  it("sends the mock tutorial back to Home Connect at the top", () => {
+    expect(main).toMatch(/function finishMockTutorialOnHome/);
+    expect(main).toMatch(/startMiniTour\(mockTutorialSteps\(\), \(\) => finishMockTutorialOnHome\(\)\)/);
+    const end = main.slice(main.indexOf("function finishMockTutorialOnHome"), main.indexOf("function afterIntroSlides"));
+    expect(end).toMatch(/showTab\("connect"\)/);
+    expect(end).toMatch(/scrollTo\(\{ top: 0/);
+    expect(end).not.toMatch(/scrollIntoView/);
+  });
 });

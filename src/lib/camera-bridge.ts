@@ -1,11 +1,12 @@
 /** Camera bridge over the arm USB link. Protocol from ledicarus/huenit-control-center. */
 
 export const CAMERA_PING_COMMAND = "M118 P0 CAMPING 1";
+export const CAMERA_START_COMMAND = "M118 P0 CAMSTART";
 export const CAMERA_SNAP_COMMAND = "M118 P0 CAMSNAP 35 half";
 export const CAMERA_FIND_COMMAND = "M118 P0 CAMFIND";
 export const CAMERA_CHUNK_BYTES = 45;
 export const CAMERA_HEARTBEAT_STALE_MS = 8000;
-export const CAMERA_BRIDGE_VERSION = 22;
+export const CAMERA_BRIDGE_VERSION = 23;
 
 export interface CameraImageHeader {
   bytes: number;

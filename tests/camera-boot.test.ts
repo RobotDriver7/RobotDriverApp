@@ -19,7 +19,8 @@ describe("delayed camera auto launch", () => {
     expect(later.indexOf("time.sleep(12)")).toBeLessThan(later.indexOf("_rd_start_main()"));
     expect(append).toMatch(/launch-auto/);
     expect(append).toMatch(/rd_auto_pending/);
-    expect(append).toMatch(/launch-auto-fallback/);
+    expect(append).toMatch(/launch-auto-retry/);
+    expect(append).toMatch(/CAMSTART/);
     expect(append).toMatch(/rd_session_stock/);
     expect(install).toMatch(/cameraBootWithAutoLaunch/);
     expect(install).toMatch(/rd_boot_append\.py/);
@@ -33,8 +34,14 @@ describe("delayed camera auto launch", () => {
     expect(append).toMatch(/launch-auto-nothread/);
   });
 
-  it("falls back when the previous auto start never became ready", () => {
-    expect(append).toMatch(/Stay on stock home this boot/);
+  it("retries when the previous auto start never became ready", () => {
+    expect(append).toMatch(/Retry on this boot/);
+    expect(append).not.toMatch(/Stay on stock home this boot/);
     expect(append).toMatch(/_rd_remove\("\/flash\/rd_auto_pending"\)/);
+    expect(append).toMatch(/launch-auto-button/);
+    const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    expect(setup).toMatch(/CAMERA_START_COMMAND/);
+    expect(setup).toMatch(/relaunchCameraThroughArm/);
+    expect(setup).toMatch(/CAMSTART/);
   });
 });

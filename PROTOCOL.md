@@ -64,11 +64,11 @@ The camera bridge is optional and lives under Advanced. The camera cannot be pro
 
 Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.
 
-Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts. The next power-on returns to RobotDriver. If the loading screen stays stuck, short-press Standby once. Pictures travel on the phone USB cable, not through the arm.
+On arm power, the installed camera software starts itself after HUENIT loads. No phone and no button press are required. If the app connects later and the script is quiet, it sends CAMSTART on the arm relay. To skip RobotDriver for one power-on, hold the unlabeled button for 2 seconds while the camera starts. The next power-on returns to RobotDriver. If the loading screen stays stuck, short-press Standby once. Pictures travel on the phone USB cable, not through the arm.
 
-The camera then sends `CAMREADY`, then `CAMALIVE` every 3 seconds. The app shows Camera bridge running while that heartbeat is fresh. If it is absent, press the camera button.
+The camera then sends `CAMREADY`, then `CAMALIVE` every 3 seconds. The app shows Camera bridge running while that heartbeat is fresh. If it is absent, the app sends CAMSTART on the arm relay.
 
-Through the arm USB or Bluetooth link, after the camera button starts the bridge:
+Through the arm USB or Bluetooth link, after the camera software has started:
 
 - `M118 P0 CAMPING 1` expects `CAMPONG`
 - `M118 P0 CAMSNAP 35 half` starts a snapshot

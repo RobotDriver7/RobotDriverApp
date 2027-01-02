@@ -39,6 +39,7 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
+    <p id="camera-update-banner" class="camera-update-warning hidden" role="alert"><strong>DO NOT DISCONNECT CAMERA DURING UPDATE</strong></p>
     <div id="splash" class="splash" role="status">
       <svg viewBox="0 0 64 64" aria-hidden="true">
         <rect width="64" height="64" rx="16" fill="#16181d"/>
@@ -1838,6 +1839,7 @@
         <span id="plug-progress-fill" class="setup-bar-fill"></span>
         <span id="plug-progress-label" class="setup-bar-label">0% · Step 1/1</span>
       </div>
+      <p id="plug-update-warning" class="camera-update-warning hidden" role="alert"><strong>DO NOT DISCONNECT CAMERA DURING UPDATE</strong></p>
       <p id="plug-status" class="note" aria-live="polite">Plug in the camera or the arm.</p>
       <ol id="plug-steps" class="setup-steps"></ol>
       <img id="plug-frame" class="plug-frame hidden" alt="Camera test picture" />

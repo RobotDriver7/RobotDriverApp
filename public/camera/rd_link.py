@@ -22,7 +22,7 @@ def arm_reply_ok(raw):
 def arm_command_ok(text):
     if not text:
         return False
-    for prefix in ("CAMPING", "CAMSNAP", "CAMGET", "CAMFIND", "CAMSHAPE", "CAMTPL", "CAMCAL", "CAMJOB", "CAMREG", "CAMREPL", "CAMEXIT", "CAMEYES", "CAMREC", "CAMFILE", "M118 "):
+    for prefix in ("CAMPING", "CAMSTART", "CAMSNAP", "CAMGET", "CAMFIND", "CAMSHAPE", "CAMTPL", "CAMCAL", "CAMJOB", "CAMREG", "CAMREPL", "CAMEXIT", "CAMEYES", "CAMREC", "CAMFILE", "M118 "):
         if text.startswith(prefix):
             return True
     return arm_reply_ok(text)
@@ -86,12 +86,7 @@ def watchdog():
             except Exception:
                 pass
         if misses >= 3:
-            try:
-                f = open("/flash/rd_session_stock", "w")
-                f.write("1")
-                f.close()
-            except Exception:
-                pass
+            # Restart RobotDriver. Do not hand the camera to the stock menu.
             try:
                 import machine
                 machine.reset()

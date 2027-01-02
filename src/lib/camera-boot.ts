@@ -13,6 +13,9 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
     || !text.includes("start_new_thread")
     || !text.includes("time.sleep(12)")
     || !text.includes("launch-auto-nothread")
+    || !text.includes("CAMSTART")
+    || !text.includes("launch-auto-retry")
+    || text.includes("Stay on stock home this boot")
     || text.includes("sys.exit()")
     || text.includes("Firmware then runs main.py");
 }
@@ -33,6 +36,6 @@ export function cameraBootWithAutoLaunch(stockBoot: string, append: string): str
     throw new Error("The saved stock boot.py is missing.");
   }
   // The launcher returns at once so stock HUENIT can load. After 12 seconds it
-  // runs /flash/main.py, the same file the unlabeled-button hold starts.
+  // runs /flash/main.py. A failed start retries. CAMSTART can start it later.
   return `${body}\n\n${stock}\n`;
 }

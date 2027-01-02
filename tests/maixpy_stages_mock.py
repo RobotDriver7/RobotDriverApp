@@ -42,7 +42,7 @@ def run(script):
 boot_out = run("tests/maixpy_boot_mock.py")
 menu_out = run("tests/maixpy_menu_mock.py")
 snap_out = run("tests/maixpy_heap_mock.py")
-assert "boot fallback ok" in boot_out
+assert "boot retry ok" in boot_out
 assert "menu touch ok" in menu_out
 assert "heap budget ok" in snap_out
 

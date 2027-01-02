@@ -1,6 +1,6 @@
 # RobotDriver camera launcher.
-# Stock HUENIT home loads first. This script runs after the delayed launcher
-# or after Standby, about 10 seconds, and a 2 second hold of the unlabeled button.
+# Stock HUENIT home loads first. This script runs after the delayed launcher.
+# Arm power is enough. No phone and no button press are required.
 try:
     import gc
     gc.collect()

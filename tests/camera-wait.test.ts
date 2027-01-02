@@ -61,8 +61,12 @@ describe("camera script wait", () => {
     expect(main).toMatch(/runningCameraStatus/);
     expect(main).not.toMatch(/Wait for the camera script/);
     expect(main).not.toMatch(/Waiting for the camera script/);
-    expect(main).toMatch(/The camera script did not answer/);
+    expect(main).toMatch(/Camera script launched/);
+    expect(main).not.toMatch(/Checking that the camera script answered/);
     expect(main).not.toMatch(/try \$\{attempt\} of \$\{attempts\}/);
+    const finish = main.slice(main.indexOf("async function finishCameraFrame"), main.indexOf("async function trySoftwareCameraLaunch"));
+    expect(finish).not.toMatch(/probeRunningCameraScript/);
+    expect(finish).not.toMatch(/did not answer/);
     const retry = main.slice(main.indexOf('$("plug-retry")'));
     expect(retry).toMatch(/finishCameraFrame/);
     expect(retry.slice(0, 800)).not.toMatch(/installCameraBridge/);

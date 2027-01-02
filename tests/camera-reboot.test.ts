@@ -37,9 +37,11 @@ describe("camera install reboot", () => {
     expect(result.bootHealed).toBe(true);
   }, 60000);
 
-  it("reopens a stale handle and does not launch while the pending flag is set", async () => {
+  it("reopens a stale handle and retries launch even if the pending flag was set", async () => {
     const sim = new CameraSerialSim("stock-repl");
     sim.pendingFlag = true;
+    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
     await sim.start(() => undefined);
     await sim.write(new TextEncoder().encode("\x02"));
     await sim.write(new TextEncoder().encode("machine.reset()"));
@@ -48,8 +50,8 @@ describe("camera install reboot", () => {
     let text = "";
     await sim.start((chunk) => { text += new TextDecoder().decode(chunk); });
     expect(sim.stale).toBe(false);
-    expect(text).toMatch(/viewPage|switch_view|CANMV/);
-    expect(sim.mode).toBe("stock-home");
+    expect(text).toMatch(/RDCAM READY/);
+    expect(sim.mode).toBe("script-current");
   });
 
   it("does not reinstall a power-cycled camera that is on stock home with current files", async () => {
@@ -60,7 +62,7 @@ describe("camera install reboot", () => {
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "22\n");
+    sim.files.set("/flash/rd_version", "23\n");
     const result = await runSimulatedCameraSetup(sim, "auto");
     expect(result.reinstalled).toBe(false);
     expect(result.pictureBytes).toBeGreaterThan(100);
@@ -75,7 +77,7 @@ describe("camera install reboot", () => {
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "22\n");
+    sim.files.set("/flash/rd_version", "23\n");
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock/i);
     expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
   }, 60000);
@@ -87,7 +89,7 @@ describe("camera install reboot", () => {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
     sim.files.set("/flash/boot.py", "# RobotDriver camera boot\n# MaixPy runs boot.py, then main.py\nimport sys\nsys.exit()\n# stock viewPage loop\n");
-    sim.files.set("/flash/rd_version", "22\n");
+    sim.files.set("/flash/rd_version", "23\n");
     sim.launcherBroken = true;
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock|ENOENT|backup/i);
   }, 60000);

@@ -8,7 +8,7 @@ These files are the current camera bridge for RobotDriver. The zip emailed on De
 - `bridge.py` — camera bridge v14, derived from the MIT-licensed ledicarus/huenit-control-center notes. It answers CAMPING with CAMPONG and the version, finds the mat and workpiece with CAMFIND, stores the mat pose with CAMREG, and runs a camera-run job that traces the pointer frame before the burn. It also draws the English camera screen.
 - `menu.py` — English 320x240 camera screen. Robot Control, AI Models, Examples, Robot Data, Trained AI Models, and Language stay on the same tiles.
 - `LICENSE-MIT.txt` — MIT notice for the community bridge notes.
-- `main.py` — launcher. Setup starts the camera script itself. No button press is required for the picture. To skip RobotDriver for one power-on, hold the unlabeled button while the camera starts.
+- `main.py` — launcher. On arm power the camera starts this script after HUENIT loads. No phone and no button press are required. Hold the unlabeled button for 2 seconds while the camera starts to keep stock HUENIT for that boot.
 - `stock-main.py` — fallback stock stream script used only if no backup of the original `main.py` is available.
 
 ## Manual install

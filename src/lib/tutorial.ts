@@ -110,6 +110,7 @@ export class Tutorial {
   private lockedY = 0;
   private backgroundLocked = false;
   private miniTour = false;
+  private miniEnd: (() => void) | null = null;
   private mainSteps: TourStep[] | null = null;
   private tipDock: "top" | "bottom" | null = null;
 
@@ -123,9 +124,9 @@ export class Tutorial {
     $("tour-skip").addEventListener("click", () => this.close(true));
     $("tip-close").addEventListener("click", () => this.closeTip());
     window.addEventListener("keydown", (event) => this.onKey(event));
-    window.addEventListener("resize", () => this.queuePlace());
+    window.addEventListener("resize", () => this.queuePlace(true));
     window.addEventListener("scroll", () => this.queuePlace(), true);
-    window.visualViewport?.addEventListener("resize", () => this.queuePlace());
+    window.visualViewport?.addEventListener("resize", () => this.queuePlace(true));
     window.visualViewport?.addEventListener("scroll", () => this.queuePlace());
     document.addEventListener("touchmove", (event) => this.blockBackgroundScroll(event), { passive: false });
     document.addEventListener("wheel", (event) => this.blockBackgroundScroll(event), { passive: false });
@@ -146,6 +147,7 @@ export class Tutorial {
 
   startTour(): void {
     this.miniTour = false;
+    this.miniEnd = null;
     if (this.mainSteps) {
       this.steps = this.mainSteps;
       this.mainSteps = null;
@@ -207,20 +209,24 @@ export class Tutorial {
       dots.append(dot);
     });
     this.releaseBackground();
+    const card = $("tour-card");
+    this.dockCard(card, null, "top");
+    this.reserve(card);
     const target = visibleTarget(step.target);
-    target?.scrollIntoView({ block: target.getBoundingClientRect().height > window.innerHeight * 0.45 ? "start" : "center", inline: "nearest", behavior: "auto" });
+    if (target) this.scrollTargetIntoView(target, card);
     this.place();
     this.lockBackground();
     this.refreshSpot();
     this.schedulePlace();
-    $("tour-next").focus();
+    $("tour-next").focus({ preventScroll: true });
   }
 
   /** Short coach tour that reuses the docked card, spotlight, and scroll lock. */
-  startMiniTour(steps: TourStep[]): void {
+  startMiniTour(steps: TourStep[], onEnd?: () => void): void {
     if (!steps.length || this.mainTourActive()) return;
     if (!this.mainSteps) this.mainSteps = this.steps;
     this.miniTour = true;
+    this.miniEnd = onEnd ?? null;
     this.steps = steps;
     this.lastFocus = document.activeElement as HTMLElement | null;
     this.mode = "tour";
@@ -267,7 +273,7 @@ export class Tutorial {
     if (!step) return;
     const target = visibleTarget(step.target);
     if (!target) return;
-    const spot = this.spotlight(target.getBoundingClientRect(), $("tour-card"));
+    const spot = this.highlightFor(target, $("tour-card"));
     if (!spot) {
       this.hideSpot();
       return;
@@ -284,25 +290,25 @@ export class Tutorial {
 
   private schedulePlace(): void {
     const gen = ++this.placeGen;
-    const run = () => {
-      if (gen !== this.placeGen) return;
-      if (this.mode === "tour") this.releaseBackground();
+    const settle = () => {
+      if (gen !== this.placeGen || this.mode !== "tour") return;
+      this.releaseBackground();
       this.place();
-      if (this.mode === "tour") {
-        this.lockBackground();
-        this.refreshSpot();
-      }
+      this.lockBackground();
+      this.refreshSpot();
     };
-    requestAnimationFrame(() => requestAnimationFrame(run));
-    window.setTimeout(run, reducedMotion() ? 40 : 320);
-    window.setTimeout(run, reducedMotion() ? 80 : 640);
+    requestAnimationFrame(() => requestAnimationFrame(settle));
   }
 
-  private queuePlace(): void {
+  private queuePlace(relayout = false): void {
     if (this.placing || !this.mode) return;
     window.clearTimeout(this.queued);
     this.queued = window.setTimeout(() => {
       if (this.mode === "tour") {
+        if (this.backgroundLocked && !relayout) {
+          this.refreshSpot();
+          return;
+        }
         this.releaseBackground();
         this.place();
         this.lockBackground();
@@ -323,9 +329,7 @@ export class Tutorial {
     try {
       this.placeNow();
     } finally {
-      window.setTimeout(() => {
-        this.placing = false;
-      }, 120);
+      this.placing = false;
     }
   }
 
@@ -345,33 +349,16 @@ export class Tutorial {
       this.reserve(null);
       return;
     }
+    this.dockCard(card, null, "top");
+    this.reserve(card);
+    this.scrollTargetIntoView(target, card);
     this.markHot(target);
     let rect = target.getBoundingClientRect();
     if (rect.width < 4 || rect.height < 4) {
       this.hideSpot();
-      this.dockCard(card, null);
-      this.reserve(null);
       return;
     }
-    this.settle(card, target);
-    rect = target.getBoundingClientRect();
-    let spot = this.spotlight(rect, card);
-    if (!spot) {
-      const other = card.dataset.dock === "top" ? "bottom" : "top";
-      this.dockCard(card, boxOf(target), other);
-      this.reserve(card);
-      this.scrollClear(target, card);
-      this.scrollIntoFreeBand(target, card);
-      rect = target.getBoundingClientRect();
-      spot = this.spotlight(rect, card) ?? this.fallbackSpot(rect);
-    }
-    if (!spot) {
-      this.dockCard(card, boxOf(target), "top");
-      this.reserve(card);
-      this.scrollIntoFreeBand(target, card);
-      rect = target.getBoundingClientRect();
-      spot = this.visibleSlice(rect, card);
-    }
+    let spot = this.highlightFor(target, card);
     if (!spot) {
       this.hideSpot();
       return;
@@ -459,11 +446,33 @@ export class Tutorial {
     });
   }
 
+  private freeBand(card: HTMLElement): { top: number; bottom: number } {
+    const cardBox = boxOf(card);
+    const flow = document.querySelector<HTMLElement>(".flow");
+    const flowTop = flow && getComputedStyle(flow).visibility !== "hidden" ? flow.getBoundingClientRect().top : window.innerHeight;
+    const top = card.dataset.dock === "top" ? cardBox.bottom + 12 : 12;
+    const bottom = card.dataset.dock === "bottom" ? cardBox.top - 12 : Math.min(window.innerHeight - 16, flowTop - 10);
+    return { top, bottom: Math.max(top + 48, bottom) };
+  }
+
+  private scrollTargetIntoView(target: HTMLElement, card: HTMLElement): void {
+    if (getComputedStyle(target).position === "fixed") return;
+    for (let pass = 0; pass < 4; pass += 1) {
+      const band = this.freeBand(card);
+      const rect = target.getBoundingClientRect();
+      const before = window.scrollY;
+      if (rect.height > band.bottom - band.top) window.scrollBy({ top: rect.top - band.top, behavior: "auto" });
+      else if (rect.top < band.top) window.scrollBy({ top: rect.top - band.top, behavior: "auto" });
+      else if (rect.bottom > band.bottom) window.scrollBy({ top: rect.bottom - band.bottom, behavior: "auto" });
+      if (Math.abs(window.scrollY - before) < 1) break;
+    }
+  }
+
   private scrollIntoFreeBand(target: HTMLElement, card: HTMLElement): void {
     if (target.closest(".flow")) return;
-    const cardBox = boxOf(card);
-    const topLimit = card.dataset.dock === "top" ? cardBox.bottom + 12 : 12;
-    const bottomLimit = card.dataset.dock === "bottom" ? cardBox.top - 12 : window.innerHeight - 100;
+    const band = this.freeBand(card);
+    const topLimit = band.top;
+    const bottomLimit = band.bottom;
     const rect = target.getBoundingClientRect();
     if (target.id === "place-guide") {
       window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
@@ -553,8 +562,9 @@ export class Tutorial {
   /** Highlight the on-screen slice of a tall target instead of dropping the box. */
   private visibleSlice(rect: DOMRect, card: HTMLElement): SpotBox | null {
     const cardBox = boxOf(card);
-    const top = Math.max(12, rect.top - 6, card.dataset.dock === "top" ? cardBox.bottom + 8 : 12);
-    const bottom = Math.min(window.innerHeight - 88, rect.bottom, card.dataset.dock === "bottom" ? cardBox.top - 8 : window.innerHeight - 88);
+    const band = this.freeBand(card);
+    const top = Math.max(12, rect.top - 6, band.top - 4);
+    const bottom = Math.min(band.bottom, rect.bottom + 6, card.dataset.dock === "bottom" ? cardBox.top - 8 : band.bottom);
     const spot: SpotBox = {
       left: Math.max(12, rect.left - 6),
       top,
@@ -565,7 +575,14 @@ export class Tutorial {
     return spot;
   }
 
-  private spotlight(rect: DOMRect, card: HTMLElement): SpotBox | null {
+  private highlightFor(target: HTMLElement, card: HTMLElement): SpotBox | null {
+    const rect = target.getBoundingClientRect();
+    const onScreen = this.spotlight(rect, card, target.closest(".flow") !== null || getComputedStyle(target).position === "fixed");
+    if (onScreen) return onScreen;
+    return this.visibleSlice(rect, card) ?? this.fallbackSpot(rect);
+  }
+
+  private spotlight(rect: DOMRect, card: HTMLElement, keepFull = false): SpotBox | null {
     const pad = 8;
     const margin = 12;
     let spot: SpotBox = {
@@ -577,7 +594,12 @@ export class Tutorial {
     spot.left = Math.max(margin, spot.left);
     spot.top = Math.max(margin, spot.top);
     spot.right = Math.min(window.innerWidth - margin, spot.right);
-    spot.bottom = Math.min(window.innerHeight - margin, rect.bottom, spot.bottom);
+    spot.bottom = Math.min(window.innerHeight - 4, spot.bottom);
+    if (!keepFull) {
+      const band = this.freeBand(card);
+      spot.top = Math.max(spot.top, band.top - 8);
+      spot.bottom = Math.min(band.bottom, rect.bottom + pad, spot.bottom);
+    }
     const clipped = clipSpotAwayFromCard(spot, boxOf(card), 8);
     if (!clipped) return null;
     if (clipped.right - clipped.left < 12 || clipped.bottom - clipped.top < 12) return null;
@@ -612,6 +634,14 @@ export class Tutorial {
   private dockCard(card: HTMLElement, spot: SpotBox | null, force?: "top" | "bottom"): void {
     const tab = 88;
     const topSafe = 12;
+    if (card.id === "tour-card") {
+      card.dataset.dock = "top";
+      card.style.left = "16px";
+      card.style.right = "16px";
+      card.style.bottom = "auto";
+      card.style.top = `${topSafe}px`;
+      return;
+    }
     const cardH = card.offsetHeight || 180;
     const bottomTop = Math.max(topSafe, window.innerHeight - tab - cardH);
     const mid = spot ? (spot.top + spot.bottom) / 2 : 0;
@@ -653,7 +683,7 @@ export class Tutorial {
       const originY = rect.bottom > window.innerHeight - 100 ? "bottom" : rect.top < 20 ? "top" : "center";
       target.style.transformOrigin = `${originX} ${originY}`;
       target.classList.add("tour-hot");
-      const fits = rect.width * 1.18 <= window.innerWidth - 24 && rect.height * 1.18 <= window.innerHeight - 24;
+      const fits = this.mode !== "tour" && rect.width * 1.18 <= window.innerWidth - 24 && rect.height * 1.18 <= window.innerHeight - 24;
       if (fits && rect.height <= 140) target.classList.add("tour-hot-grow");
       this.hot = target;
     }
@@ -705,12 +735,15 @@ export class Tutorial {
     document.body.classList.remove("tour-open");
     this.unlockBackground();
     if (mini) {
+      const end = this.miniEnd;
       this.miniTour = false;
+      this.miniEnd = null;
       if (this.mainSteps) {
         this.steps = this.mainSteps;
         this.mainSteps = null;
       }
-      if (this.lastFocus && !this.lastFocus.closest(".hidden")) this.lastFocus.focus({ preventScroll: true });
+      if (end) end();
+      else if (this.lastFocus && !this.lastFocus.closest(".hidden")) this.lastFocus.focus({ preventScroll: true });
     } else {
       this.onFinish?.();
     }
