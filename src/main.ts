@@ -90,6 +90,7 @@ import { runCameraFirstStep } from "./lib/camera-first-step";
 import { cameraReplEcho, exitRunningCameraScript, nextCameraSetupAction, probeRunningCameraScript, runningCameraStatus, stockHomeHeard } from "./lib/camera-wait";
 import { CAMERA_MANUAL_PROMPT, waitForManualCameraLaunch } from "./lib/camera-manual-launch";
 import { openCameraDiagPort } from "./lib/camera-report";
+import { cameraTraceLastHeard, formatCameraTrace, noteCameraTrace, resetCameraTrace, withCameraTimeout } from "./lib/camera-trace";
 import { cameraConnectFailure, planCameraConnect } from "./lib/camera-connect";
 import { CAMERA_BRIDGE_VERSION } from "./lib/camera-bridge";
 import { armStatusLabel, cameraStatusLabel } from "./lib/link-status";
@@ -5409,6 +5410,7 @@ function currentCameraReport(): CameraReportData {
       "Read-only report. Camera files were not written.",
       "Install and restore stay in the camera installer, after a backup.",
     ],
+    setupTrace: formatCameraTrace(),
   };
 }
 
@@ -5419,14 +5421,14 @@ async function shareCameraReport(): Promise<void> {
   await refreshRealCameraUsb();
   const preferMock = cameraPrefersMock();
   try {
-    const running = preferMock ? null : await probeCameraBeforeSetup();
+    const running = preferMock ? null : await withCameraTimeout("Camera report probe", 20000, probeCameraBeforeSetup());
     if (running) {
       cameraReplText = runningCameraStatus(running.version, !cameraNeedsUpdate(running.version || 0));
       cameraReportFiles = [];
       cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
       cameraReportTimings.push({ name: "REPL probe", ms: 0 });
     } else {
-      const probe = await probeCameraRepl(preferMock);
+      const probe = await withCameraTimeout("Camera report REPL", 20000, probeCameraRepl(preferMock));
       cameraReplText = probe.text;
       cameraReportFiles = probe.files;
       cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "REPL probe");
@@ -5436,7 +5438,7 @@ async function shareCameraReport(): Promise<void> {
     cameraReplText = error instanceof Error ? error.message : "REPL probe failed.";
   }
   try {
-    const frames = await captureCameraFrames(preferMock, 2);
+    const frames = await withCameraTimeout("Camera report frames", 12000, captureCameraFrames(preferMock, 2));
     cameraReportFrames = frames.frames;
     cameraFrameNotes = frames.notes;
     cameraReportTimings = cameraReportTimings.filter((item) => item.name !== "Test frames");
@@ -10998,46 +11000,53 @@ async function waitForScriptOrRelaunch(onStatus: (text: string) => void): Promis
 let manualLaunchCancel = false;
 let manualLaunchRetry = false;
 
+let cameraLaunchAttempted = false;
+
+function hideCameraSetupResult(): void {
+  $("plug-result").classList.add("hidden");
+  $("plug-result-finish").classList.add("hidden");
+}
+
+function showCameraSetupResult(launchedWithoutReply: boolean): void {
+  showCameraButtonHelp(false);
+  $("plug-result").classList.remove("hidden");
+  $("plug-result-heard").textContent = `Last heard: ${cameraTraceLastHeard()}`;
+  $("plug-result-try").textContent = launchedWithoutReply
+    ? "The camera script was started, but no reply arrived. Retry, share the report, or finish anyway."
+    : "No script reply arrived. Keep the camera on the phone USB, then Retry or Share report.";
+  $("plug-result-finish").classList.toggle("hidden", !launchedWithoutReply);
+  plugStatus(launchedWithoutReply ? "Camera script started, but it did not answer." : "Camera setup stopped. No script reply arrived.");
+}
+
 async function runManualCameraFallback(): Promise<boolean> {
   showCameraButtonHelp(true);
   $("plug-manual-prompt").textContent = CAMERA_MANUAL_PROMPT;
   showPlugButton("plug-manual-retry", true);
   showPlugButton("plug-manual-cancel", true);
-  while (!manualLaunchCancel) {
-    manualLaunchRetry = false;
-    try {
-      const heard = await waitForManualCameraLaunch({
-        open: (baud) => openCameraWaitPort(baud),
-        onTick: (text) => plugStatus(text),
-        onLog: (text) => {
-          noteSetupDetail(text);
-          logBle(`setup: ${text}`);
-        },
-        cancelled: () => manualLaunchCancel || manualLaunchRetry,
-      });
-      logBle(`setup: manual launch heard ${heard.line}`);
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "No script reply.";
-      logBle(`setup: manual launch ${message}`);
-      if (manualLaunchCancel) return false;
-      if (manualLaunchRetry) continue;
-      plugStatus("No script reply yet. Retry or Cancel.");
-      await new Promise((resolve) => window.setTimeout(resolve, 400));
-      if (!manualLaunchRetry && !manualLaunchCancel) {
-        // Keep the prompt up. Retry starts another listen.
-        await new Promise<void>((resolve) => {
-          const timer = window.setInterval(() => {
-            if (manualLaunchRetry || manualLaunchCancel) {
-              window.clearInterval(timer);
-              resolve();
-            }
-          }, 100);
-        });
-      }
-    }
+  manualLaunchRetry = false;
+  noteCameraTrace("launch", "launch path: manual button hold");
+  try {
+    const heard = await waitForManualCameraLaunch({
+      open: (baud) => openCameraWaitPort(baud),
+      timeoutMs: 30_000,
+      onTick: (text) => plugStatus(text),
+      onLog: (text) => {
+        noteSetupDetail(text);
+        noteCameraTrace("note", text);
+        logBle(`setup: ${text}`);
+      },
+      cancelled: () => manualLaunchCancel || manualLaunchRetry,
+    });
+    cameraLaunchAttempted = true;
+    noteCameraTrace("launch", `manual launch heard ${heard.line}`);
+    logBle(`setup: manual launch heard ${heard.line}`);
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "No script reply.";
+    noteCameraTrace("error", `manual launch ${message}`);
+    logBle(`setup: manual launch ${message}`);
+    return false;
   }
-  return false;
 }
 
 async function finishCameraFrame(_mock: boolean): Promise<void> {
@@ -11048,6 +11057,8 @@ async function finishCameraFrame(_mock: boolean): Promise<void> {
 
 async function trySoftwareCameraLaunch(): Promise<boolean> {
   plugStatus("Starting the camera script over USB. The unlabeled button is not required yet.");
+  noteCameraTrace("launch", "launch path: USB REPL exec of main.py");
+  cameraLaunchAttempted = true;
   logBle("setup: software launch from the camera REPL");
   try {
     await connectCameraInstall(plugStatus, false, true);
@@ -11169,6 +11180,10 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   plugBusy = true;
   plugMock = mock;
   cameraInstallMock = mock;
+  cameraLaunchAttempted = false;
+  resetCameraTrace();
+  hideCameraSetupResult();
+  noteCameraTrace("launch", mock ? "launch path: mock setup" : "launch path: camera setup");
   syncWakeLock();
   openSetupAssistant(mock ? "Mock camera setup." : "Setting up the camera.");
   paintCameraSource();
@@ -11271,6 +11286,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     } else if (plan === "start-only") {
       plugStatus("Camera files are current. Starting the script.");
       logBle("setup: files current, starting script without install");
+      noteCameraTrace("launch", "launch path: delayed boot start after reset");
+      cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
       if (!mock) await waitForScriptOrRelaunch(plugStatus);
     } else {
@@ -11307,6 +11324,8 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         await restoreCameraBridge(plugStatus, mock);
         throw new Error(cameraConnectFailure("Install update", reason));
       }
+      noteCameraTrace("launch", "launch path: delayed boot start after install");
+      cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
       if (!mock) await waitForScriptOrRelaunch(plugStatus);
     }
@@ -11343,8 +11362,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         void rememberDiagRun("ready", "");
         return;
       }
-      plugStatus("Camera setup cancelled.");
-      showCameraButtonHelp(false);
+      showCameraSetupResult(cameraLaunchAttempted);
     } else if (
       !mock
       && (plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
@@ -11385,9 +11403,11 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         void rememberDiagRun("ready", "");
         return;
       }
-      plugStatus("Camera setup cancelled.");
-      showCameraButtonHelp(false);
-    } else if (cameraBackupReady()) {
+      showCameraSetupResult(cameraLaunchAttempted);
+    } else {
+      showCameraSetupResult(cameraLaunchAttempted);
+    }
+    if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
     }
     logBle(`setup camera failed: ${message}`);
@@ -11560,6 +11580,22 @@ $("plug-coin").addEventListener("click", () => {
 });
 $("plug-manual-retry").addEventListener("click", () => {
   manualLaunchRetry = true;
+});
+$("plug-result-retry").addEventListener("click", () => {
+  hideCameraSetupResult();
+  void runCameraSetup(plugMock);
+});
+$("plug-result-share").addEventListener("click", () => {
+  void shareCameraReport().catch((error: unknown) => {
+    $("plug-status").textContent = error instanceof Error ? error.message : "Camera report failed.";
+  });
+});
+$("plug-result-finish").addEventListener("click", () => {
+  hideCameraSetupResult();
+  setPlugStep("done", "done");
+  plugStatus("Camera setup finished without a script reply.");
+  noteCameraTrace("note", "Finish anyway: script launch was attempted and no reply arrived.");
+  void rememberDiagRun("ready", "Finished without a script reply");
 });
 $("plug-manual-cancel").addEventListener("click", () => {
   manualLaunchCancel = true;

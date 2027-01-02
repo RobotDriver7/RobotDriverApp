@@ -42,6 +42,7 @@ describe("camera first step from the fix-19 log", () => {
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\nstock\n", true)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\n", false)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nlaunch-auto-retry\nCAMSTART\nstock\n", false)).toBe(false);
+    expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nlaunch-auto-retry\nCAMSTART\n_rd_button_down\nstock\n", false)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nStay on stock home this boot\nstock\n", false)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\nFirmware then runs main.py\n", false)).toBe(true);
   });

@@ -4,7 +4,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 23
+BRIDGE_VERSION = 24
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
 WHITE_LAB = (70, 100, -25, 25, -25, 25)

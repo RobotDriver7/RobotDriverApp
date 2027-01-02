@@ -16,6 +16,8 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
     || !text.includes("CAMSTART")
     || !text.includes("launch-auto-retry")
     || text.includes("Stay on stock home this boot")
+    || text.includes("_rd_button_down")
+    || text.includes("launch-auto-button")
     || text.includes("sys.exit()")
     || text.includes("Firmware then runs main.py");
 }

@@ -1,6 +1,6 @@
 /** Why a first camera install cannot travel through the arm. */
 export const ARM_CAMERA_INSTALL_BLOCKED =
-  "The arm cannot write the camera files for this install. The camera MicroPython REPL is the camera USB serial. Stock boot leaves that serial at 1500000. Stock robot.py uses the arm UART only to send G-code and read ok, and the public camera dump has no file-write command on that UART. The phone talks to the arm as a Marlin host, so raw REPL bytes are parsed as arm commands and are not a camera REPL session. Plug the camera into the phone for this install. After camera software 23 is on the camera, later updates can use the arm relay.";
+  "The arm cannot write the camera files for this install. The camera MicroPython REPL is the camera USB serial. Stock boot leaves that serial at 1500000. Stock robot.py uses the arm UART only to send G-code and read ok, and the public camera dump has no file-write command on that UART. The phone talks to the arm as a Marlin host, so raw REPL bytes are parsed as arm commands and are not a camera REPL session. Plug the camera into the phone for this install. After camera software 24 is on the camera, later updates can use the arm relay.";
 
 export const CAMERA_ARM_FILES = [
   "rd_file.py",

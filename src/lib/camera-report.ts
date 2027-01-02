@@ -10,6 +10,7 @@ import { MockCameraPort } from "./mock-camera";
 import { mockCameraJpeg } from "./mock-jpeg";
 import { serialSupported, WebSerialPort } from "./web-serial";
 import { zipStore } from "./zip-store";
+import { formatCameraTrace, traceCameraPort, withCameraTimeout } from "./camera-trace";
 
 export const CAMERA_REPORT_BAUDS = [115200, 1500000, 921600, 460800, 230400] as const;
 export const CAMERA_STREAM_BAUD = 1_500_000;
@@ -39,6 +40,7 @@ export interface CameraReportData {
   files: Array<{ name: string; text: string }>;
   timings: CameraReportTiming[];
   notes: string[];
+  setupTrace?: string;
 }
 
 export interface CameraDiagPort {
@@ -109,6 +111,7 @@ export function formatCameraReport(data: CameraReportData): string {
   if (data.notes.length) {
     lines.push("", "Notes", ...data.notes);
   }
+  lines.push("", data.setupTrace?.trim() || formatCameraTrace());
   return lines.join("\n");
 }
 
@@ -118,6 +121,7 @@ export function cameraReportZip(data: CameraReportData): Blob {
   ];
   for (const frame of data.frames) files.push({ name: frame.name, bytes: frame.bytes });
   for (const file of data.files) files.push({ name: file.name.replace(/^\//, "").replace(/\//g, "-"), text: file.text });
+  files.push({ name: "setup-trace.txt", text: data.setupTrace?.trim() || formatCameraTrace() });
   return zipStore(files);
 }
 
@@ -125,7 +129,7 @@ export async function openCameraDiagPort(baud: number, preferMock: boolean): Pro
   if (cameraInstallConnected()) await disconnectCameraInstall(false);
   if (preferMock) {
     const port = new MockCameraPort();
-    return { port, label: "Mock camera HUECAM", mock: true, baud };
+    return { port: traceCameraPort(port, "Mock camera HUECAM", baud), label: "Mock camera HUECAM", mock: true, baud };
   }
   if (serialSupported() && navigator.serial) {
     const serialPort = await navigator.serial.requestPort();
@@ -133,7 +137,7 @@ export async function openCameraDiagPort(baud: number, preferMock: boolean): Pro
     const serial = ((info as { serialNumber?: string }).serialNumber || "").toUpperCase();
     if (serial.includes("HUEARM")) throw new Error("That port is the arm. Pick the camera port, often named HUECAM.");
     const port = new WebSerialPort(serialPort, baud);
-    await port.open();
+    await withCameraTimeout("Camera serial open", 8000, port.open());
     try {
       await port.setSignals({ dataTerminalReady: false, requestToSend: false });
     } catch {
@@ -141,7 +145,8 @@ export async function openCameraDiagPort(baud: number, preferMock: boolean): Pro
     }
     const vid = (info.usbVendorId ?? 0).toString(16).padStart(4, "0");
     const pid = (info.usbProductId ?? 0).toString(16).padStart(4, "0");
-    return { port, label: `Camera serial ${vid}:${pid}${serial ? ` ${serial}` : ""}`, mock: false, baud };
+    const label = `Camera serial ${vid}:${pid}${serial ? ` ${serial}` : ""}`;
+    return { port: traceCameraPort(port, label, baud), label, mock: false, baud };
   }
   if (navigator.usb) {
     const opened = await openCameraUsbPort(baud);
@@ -149,7 +154,7 @@ export async function openCameraDiagPort(baud: number, preferMock: boolean): Pro
       await opened.port.close();
       throw new Error("That USB device is the arm. Pick the camera, often named HUECAM.");
     }
-    return { port: opened.port, label: opened.label, mock: false, baud };
+    return { port: traceCameraPort(opened.port, opened.label, baud), label: opened.label, mock: false, baud };
   }
   throw new Error("Camera USB needs the Android app or Chrome on Android.");
 }

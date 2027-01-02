@@ -503,7 +503,12 @@ export async function readCameraFile(
         onProgress?.(part, total);
       }
       if (bytes.length !== size) throw new Error(`Read ${bytes.length} of ${size} bytes from ${path}.`);
-      return new TextDecoder().decode(Uint8Array.from(bytes));
+      const text = new TextDecoder().decode(Uint8Array.from(bytes));
+      if (/\/(boot|main)\.py$/.test(path)) {
+        const { noteCameraFile } = await import("./camera-trace");
+        noteCameraFile(path, text);
+      }
+      return text;
     } catch (error) {
       lastError = error instanceof Error ? error.message : lastError;
       if (attempt === 3) break;

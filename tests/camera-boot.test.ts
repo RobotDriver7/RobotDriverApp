@@ -38,7 +38,8 @@ describe("delayed camera auto launch", () => {
     expect(append).toMatch(/Retry on this boot/);
     expect(append).not.toMatch(/Stay on stock home this boot/);
     expect(append).toMatch(/_rd_remove\("\/flash\/rd_auto_pending"\)/);
-    expect(append).toMatch(/launch-auto-button/);
+    expect(append).not.toMatch(/_rd_button_down|launch-auto-button/);
+    expect(append).toMatch(/time\.sleep\(12\)/);
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
     expect(setup).toMatch(/CAMERA_START_COMMAND/);
     expect(setup).toMatch(/relaunchCameraThroughArm/);

@@ -29,6 +29,7 @@ import { FtdiPort, isArmUsbSerial, isCameraUsbSerial, type FtdiUsbDevice } from 
 import { usbRole } from "./usb-role";
 import { MockCameraPort } from "./mock-camera";
 import { serialSupported, WebSerialPort } from "./web-serial";
+import { noteCameraError, noteCameraFile, traceCameraPort, withCameraTimeout } from "./camera-trace";
 import { zipStore } from "./zip-store";
 import { base64ToBytes } from "./camera-repl";
 import {
@@ -220,15 +221,18 @@ async function openGrantedCamera(): Promise<{ port: BytePort; info: CameraPortIn
   const port = device.vendorId === 0x0403
     ? new FtdiPort(device as FtdiUsbDevice, CAMERA_REPL_BAUD, false)
     : new CameraUsbPort(device as ConstructorParameters<typeof CameraUsbPort>[0], CAMERA_REPL_BAUD);
-  await port.open();
-  return { port, info: { label: cameraSerialLabel(device), mock: false } };
+  await withCameraTimeout("Camera USB open", 8000, port.open());
+  const label = cameraSerialLabel(device);
+  return { port: traceCameraPort(port, label, CAMERA_REPL_BAUD), info: { label, mock: false } };
 }
 
 async function openCameraPort(preferMock: boolean, preferGranted = false): Promise<{ port: BytePort; info: CameraPortInfo }> {
-  if (injectedPort) return injectedPort;
+  if (injectedPort) {
+    return { port: traceCameraPort(injectedPort.port, injectedPort.info.label, CAMERA_REPL_BAUD), info: injectedPort.info };
+  }
   if (preferMock) {
     mockCamera ??= new MockCameraPort();
-    return { port: mockCamera, info: { label: "Mock camera HUECAM", mock: true } };
+    return { port: traceCameraPort(mockCamera, "Mock camera HUECAM", CAMERA_REPL_BAUD), info: { label: "Mock camera HUECAM", mock: true } };
   }
   if (preferGranted) {
     const granted = await openGrantedCamera();
@@ -240,8 +244,9 @@ async function openCameraPort(preferMock: boolean, preferGranted = false): Promi
     const serial = ((info as { serialNumber?: string }).serialNumber || "").toUpperCase();
     if (serial.includes("HUEARM")) throw new Error("That port is the arm. Pick the camera port, often named HUECAM.");
     const port = new WebSerialPort(serialPort, CAMERA_REPL_BAUD);
-    await port.open();
-    return { port, info: { label: cameraSerialLabel(info), mock: false } };
+    await withCameraTimeout("Camera serial open", 8000, port.open());
+    const label = cameraSerialLabel(info);
+    return { port: traceCameraPort(port, label, CAMERA_REPL_BAUD), info: { label, mock: false } };
   }
   if (navigator.usb) {
     const device = await requestCameraUsbDevice();
@@ -251,8 +256,9 @@ async function openCameraPort(preferMock: boolean, preferGranted = false): Promi
     const port = device.vendorId === 0x0403
       ? new FtdiPort(device as FtdiUsbDevice, CAMERA_REPL_BAUD, false)
       : new CameraUsbPort(device, CAMERA_REPL_BAUD);
-    await port.open();
-    return { port, info: { label: cameraSerialLabel(device), mock: false } };
+    await withCameraTimeout("Camera USB open", 8000, port.open());
+    const label = cameraSerialLabel(device);
+    return { port: traceCameraPort(port, label, CAMERA_REPL_BAUD), info: { label, mock: false } };
   }
   throw new Error("Use the Android app or a PC. This browser cannot open the camera USB connection.");
 }

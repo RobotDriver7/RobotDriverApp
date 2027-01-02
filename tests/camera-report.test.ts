@@ -66,6 +66,7 @@ describe("camera report", () => {
     expect(text).toMatch(/camera-report\.txt/);
     expect(text).toMatch(/frame-1\.jpg/);
     expect(text).toMatch(/flash-main\.py/);
+    expect(text).toMatch(/setup-trace\.txt/);
     expect(zipStore([{ name: "frame.jpg", bytes: frames.frames[0]!.bytes }]).size).toBeGreaterThan(20);
   });
 });
