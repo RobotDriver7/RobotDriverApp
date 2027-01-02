@@ -43,7 +43,7 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 24/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 25/);
     expect(bridge).toMatch(/CAMSHAPE/);
     expect(bridge).toMatch(/CAMTPL/);
     expect(bridge).toMatch(/RDCAM READY/);
@@ -67,6 +67,8 @@ describe("camera bridge installer", () => {
     await writeCameraFile(repl, "/flash/main.py", main, true);
     await verifyCameraFile(repl, "/flash/main.py", main, true);
     expect(port.files.get("/flash/bridge.py")).toBe(bridge);
+    expect(readFileSync(new URL("../src/lib/camera-repl.ts", import.meta.url), "utf8")).toMatch(/os\.sync\(\)/);
+    expect(readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8")).toMatch(/confirmCameraFilesPersisted/);
     expect(fnv1a(bridge)).toHaveLength(8);
     expect(cameraFileHashScript("/flash/bridge.py")).toMatch(/2166136261/);
     expect(cameraListScript()).toMatch(/\/flash/);

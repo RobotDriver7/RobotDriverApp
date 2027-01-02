@@ -1,10 +1,12 @@
 # RobotDriver camera boot
-# Stock HUENIT boot stays after this launcher and loads the home screen first.
-# This launcher returns at once, waits 12 seconds, and runs /flash/main.py.
-# The wait runs on a thread. MaixPy keeps that thread only while the main
-# script is still running, so stock boot must return into HUENIT home.
+# Stock HUENIT boot stays after this launcher and loads the camera first.
+# After HUENIT home has loaded, this launcher runs /flash/main.py.
 # Arm power is enough. No phone and no button press are required.
+# Hold the unlabeled button for 2 seconds while the camera starts to keep
+# stock HUENIT for that boot. The next power-on returns to RobotDriver.
 # If the script is not running later, the arm relay can send CAMSTART.
+_rd_key = None
+
 def _rd_exists(path):
     try:
         f = open(path)
@@ -35,6 +37,19 @@ def _rd_log(stage, extra=""):
     except Exception:
         pass
 
+def _rd_button_down():
+    global _rd_key
+    try:
+        if _rd_key is None:
+            from Maix import GPIO
+            from fpioa_manager import fm
+            from board import board_info
+            fm.register(board_info.BOOT_KEY, fm.fpioa.GPIOHS0)
+            _rd_key = GPIO(GPIO.GPIOHS0, GPIO.IN, GPIO.PULL_UP)
+        return _rd_key.value() == 0
+    except Exception:
+        return False
+
 def _rd_start_main():
     try:
         import gc
@@ -45,8 +60,10 @@ def _rd_start_main():
         src = f.read()
         f.close()
         exec(src)
+        return True
     except Exception as e:
         _rd_log("launch-auto-fail", e)
+        return False
 
 def _rd_heard_start(uart, buf):
     try:
@@ -90,15 +107,47 @@ def _rd_listen():
 def _rd_later():
     try:
         import time
-        time.sleep(12)
+        waited = 0
+        held = 0
+        seen_up = False
+        while waited < 12000:
+            if _rd_button_down():
+                # A key that is already down when the wait starts is not a hold.
+                # Only a press after the key has been seen released can keep stock.
+                if seen_up:
+                    held += 100
+                    if held >= 2000:
+                        _rd_write("/flash/rd_session_stock", "1")
+                        _rd_log("launch-auto-button")
+                        return
+            else:
+                seen_up = True
+                held = 0
+            time.sleep_ms(100)
+            waited += 100
     except Exception:
-        pass
+        try:
+            import time
+            time.sleep(12)
+        except Exception:
+            pass
     if _rd_exists("/flash/rd_session_stock"):
         return
-    _rd_start_main()
-    # A running bridge does not return. If it did not become ready, wait for CAMSTART.
-    if _rd_exists("/flash/rd_auto_pending"):
-        _rd_listen()
+    for _attempt in range(3):
+        if _rd_exists("/flash/rd_auto_pending") and _attempt == 0:
+            _rd_remove("/flash/rd_auto_pending")
+            _rd_log("launch-auto-retry")
+        started = _rd_start_main()
+        # The bridge clears the pending flag when it is ready. If the script
+        # then exits, wait for CAMSTART instead of starting it again at once.
+        if started and not _rd_exists("/flash/rd_auto_pending"):
+            break
+        try:
+            import time
+            time.sleep(1)
+        except Exception:
+            pass
+    _rd_listen()
 
 def _rd_schedule():
     if _rd_exists("/flash/rd_session_stock"):

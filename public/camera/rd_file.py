@@ -141,6 +141,11 @@ def handle(line):
             if size != expect or total != int(parts[3]):
                 return "CAMERR file_crc"
             _copy(path + ".rdpart", path)
+            try:
+                import os
+                os.sync()
+            except Exception:
+                pass
             return "CAMFILE OK E " + name + " " + str(size)
         if op == "Q":
             if not _exists(path):
@@ -152,6 +157,11 @@ def handle(line):
             if not _exists(bak):
                 return "CAMERR file_bak"
             _copy(bak, path)
+            try:
+                import os
+                os.sync()
+            except Exception:
+                pass
             return "CAMFILE OK U " + name
     except Exception as e:
         return "CAMERR file " + str(e)[:40].replace(" ", "_")

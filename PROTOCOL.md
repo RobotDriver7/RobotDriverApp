@@ -64,7 +64,7 @@ The camera bridge is optional and lives under Advanced. The camera cannot be pro
 
 Connect DC power to the arm before attaching the camera. Attaching the camera first and then connecting DC can cause an overcurrent.
 
-On arm power, the installed camera software starts itself after HUENIT loads. No phone and no button press are required. If the app connects later and the script is quiet, it sends CAMSTART on the arm relay. The camera screen can open HUENIT home for one power-on. The next power-on returns to RobotDriver. If the loading screen stays stuck, short-press Standby once. Pictures travel on the phone USB cable, not through the arm.
+On arm power, the installed camera software starts itself after HUENIT loads. No phone and no button press are required. If the app connects later and the script is quiet, it sends CAMSTART on the arm relay. Hold the unlabeled button for 2 seconds while the camera starts to keep stock HUENIT for that boot. The camera screen can also open HUENIT home for one power-on. The next power-on returns to RobotDriver. Setup finishes once install and launch are done, even if no reply arrives. If the loading screen stays stuck, short-press Standby once. Pictures travel on the phone USB cable, not through the arm.
 
 The camera then sends `CAMREADY`, then `CAMALIVE` every 3 seconds. The app shows Camera bridge running while that heartbeat is fresh. If it is absent, the app sends CAMSTART on the arm relay.
 

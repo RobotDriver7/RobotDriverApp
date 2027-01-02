@@ -1,6 +1,6 @@
 /** Why a first camera install cannot travel through the arm. */
 export const ARM_CAMERA_INSTALL_BLOCKED =
-  "The arm cannot write the camera files for this install. The camera MicroPython REPL is the camera USB serial. Stock boot leaves that serial at 1500000. Stock robot.py uses the arm UART only to send G-code and read ok, and the public camera dump has no file-write command on that UART. The phone talks to the arm as a Marlin host, so raw REPL bytes are parsed as arm commands and are not a camera REPL session. Plug the camera into the phone for this install. After camera software 24 is on the camera, later updates can use the arm relay.";
+  "The arm cannot write the camera files for this install. The camera MicroPython REPL is the camera USB serial. Stock boot leaves that serial at 1500000. Stock robot.py uses the arm UART only to send G-code and read ok, and the public camera dump has no file-write command on that UART. The phone talks to the arm as a Marlin host, so raw REPL bytes are parsed as arm commands and are not a camera REPL session. Plug the camera into the phone for this install. After camera software 25 is on the camera, later updates can use the arm relay.";
 
 export const CAMERA_ARM_FILES = [
   "rd_file.py",
@@ -22,6 +22,12 @@ export function cameraFileSum(data: Uint8Array): number {
   let total = 0;
   for (const byte of data) total = (total + byte) & 0xffff;
   return total;
+}
+
+/** True when a CAMFILE Q read-back matches the bytes that should be on the camera. */
+export function cameraFileMatches(checked: { size: number; sum: number }, text: string): boolean {
+  const bytes = new TextEncoder().encode(text);
+  return checked.size === bytes.length && checked.sum === cameraFileSum(bytes);
 }
 
 export function cameraFileHex(data: Uint8Array): string {
@@ -81,6 +87,13 @@ export async function cameraRelaySupportsFiles(relay: CameraRelay): Promise<bool
   } catch {
     return false;
   }
+}
+
+/** Read one camera file's size and sum back through the arm relay. */
+export async function queryCameraFileThroughArm(relay: CameraRelay, name: string): Promise<{ size: number; sum: number; line: string }> {
+  const line = await ask(relay, `CAMFILE Q ${name}`, new RegExp(`^CAMFILE SUM ${name}\\b`, "i"), 4000);
+  const parts = line.trim().split(/\s+/);
+  return { size: Number(parts[3] || 0), sum: Number(parts[4] || 0), line };
 }
 
 async function writeOne(relay: CameraRelay, name: string, text: string, onStatus: (text: string) => void): Promise<void> {

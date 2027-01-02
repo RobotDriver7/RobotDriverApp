@@ -61,7 +61,14 @@ describe("camera script wait", () => {
     expect(main).toMatch(/runningCameraStatus/);
     expect(main).not.toMatch(/Wait for the camera script/);
     expect(main).not.toMatch(/Waiting for the camera script/);
-    expect(main).toMatch(/Camera script launched/);
+    expect(main).toMatch(/Installed, launch sent/);
+    expect(main).toMatch(/inspectInstalledCamera/);
+    expect(main).toMatch(/confirmCameraFilesPersisted/);
+    expect(main).toMatch(/armCameraFilesMatch/);
+    expect(main).toMatch(/readArmCameraFilesAfterReset/);
+    expect(main).toMatch(/cameraNeedsUpdate\(ping\.version\)/);
+    expect(main).not.toMatch(/Install skipped/);
+    expect(main).toMatch(/checkCameraReplyInBackground/);
     expect(readFileSync(new URL("../index.html", import.meta.url), "utf8")).toMatch(/Finish anyway/);
     expect(main).toMatch(/showCameraSetupResult/);
     expect(main).toMatch(/formatCameraTrace/);

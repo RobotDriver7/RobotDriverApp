@@ -28,9 +28,9 @@ describe("delayed camera auto launch", () => {
     expect(main).toMatch(/launch-manual/);
     expect(main).toMatch(/rd_auto_pending/);
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    const wait = setup.slice(setup.indexOf("async function waitForScriptOrRelaunch"), setup.indexOf("let manualLaunchCancel"));
-    expect(wait).not.toMatch(/relaunchCameraScript/);
-    expect(wait).toMatch(/30_000/);
+    expect(setup).toMatch(/Installed, launch sent/);
+    expect(setup).toMatch(/checkCameraReplyInBackground/);
+    expect(setup).not.toMatch(/await waitForScriptOrRelaunch/);
     expect(append).toMatch(/launch-auto-nothread/);
   });
 
@@ -38,7 +38,9 @@ describe("delayed camera auto launch", () => {
     expect(append).toMatch(/Retry on this boot/);
     expect(append).not.toMatch(/Stay on stock home this boot/);
     expect(append).toMatch(/_rd_remove\("\/flash\/rd_auto_pending"\)/);
-    expect(append).not.toMatch(/_rd_button_down|launch-auto-button/);
+    expect(append).toMatch(/_rd_button_down/);
+    expect(append).toMatch(/launch-auto-button/);
+    expect(append).toMatch(/seen_up/);
     expect(append).toMatch(/time\.sleep\(12\)/);
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
     expect(setup).toMatch(/CAMERA_START_COMMAND/);

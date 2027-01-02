@@ -510,51 +510,88 @@ async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boole
   return true;
 }
 
-async function repairMismatchedCameraFiles(repl: RawRepl, root: string, onStatus: (text: string) => void): Promise<void> {
-  for (const name of CAMERA_HASH_FILES) {
-    const expected = relocateCameraSource(await loadCameraText(`/camera/${name}`), root);
-    try {
-      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
-    } catch {
-      onStatus(`Rewriting ${name}.`);
-      await writeCameraFile(repl, cameraFilePath(root, name), expected, true);
-      await verifyCameraFile(repl, cameraFilePath(root, name), expected);
-    }
+export interface InstalledCameraFiles {
+  version: number;
+  stampVersion: number;
+  bridgeVersion: number;
+  filesCurrent: boolean;
+  detail: string;
+}
+
+async function readVersionStamp(repl: RawRepl, root: string): Promise<number> {
+  try {
+    const stamp = await readCameraFile(repl, cameraFilePath(root, "rd_version"));
+    const version = Number(stamp.trim().split(/\s+/)[0] || 0);
+    return Number.isFinite(version) ? version : 0;
+  } catch {
+    return 0;
   }
 }
 
-export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
+/** Read the version stamp, bridge.py, file hashes, and boot launcher back from the camera. */
+export async function inspectInstalledCamera(onStatus: (text: string) => void, preferMock = false): Promise<InstalledCameraFiles> {
   const active = await requireSession(onStatus, preferMock);
   const found = await discoverCamera(active.repl);
   const root = found.root || rememberedCameraRoot() || "/flash";
-  let version = 0;
+  const stampVersion = await readVersionStamp(active.repl, root);
+  let bridgeVersion = 0;
   try {
-    const stamp = await readCameraFile(active.repl, cameraFilePath(root, "rd_version"));
-    version = Number(stamp.trim().split(/\s+/)[0] || 0);
+    bridgeVersion = await readBridgeVersion(active.repl, root);
   } catch {
-    version = 0;
+    bridgeVersion = 0;
   }
-  if (!version) {
-    try {
-      const bridge = await readCameraFile(active.repl, cameraFilePath(root, "bridge.py"));
-      version = Number(bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "version read failed";
-      logBle(`camera version read failed: ${message}`);
-      onStatus("Could not read the camera version file. The camera may still have bridge files.");
-      return 0;
-    }
+  const versions = [stampVersion, bridgeVersion].filter((value) => value > 0);
+  const version = versions.length ? Math.min(...versions) : 0;
+  let bootText = "";
+  try {
+    bootText = await readCameraFile(active.repl, cameraFilePath(root, "boot.py"));
+  } catch {
+    bootText = "";
   }
-  if (version && !(await cameraFileHashesMatch(active.repl, root))) {
-    const again = await cameraFileHashesMatch(active.repl, root);
-    if (!again) {
-      onStatus(`Installed camera version ${version}. Repairing only the files whose hash did not match.`);
-      logBle(`setup: camera file hash mismatch at version ${version}; repairing those files`);
-      await repairMismatchedCameraFiles(active.repl, root, onStatus);
-    }
+  const { cameraBootNeedsHeal } = await import("./camera-boot");
+  const hashesMatch = version > 0 && await cameraFileHashesMatch(active.repl, root);
+  const bootCurrent = !cameraBootNeedsHeal(bootText, false);
+  const filesCurrent = version >= CAMERA_BRIDGE_VERSION && stampVersion === bridgeVersion && hashesMatch && bootCurrent;
+  noteCameraFile(cameraFilePath(root, "rd_version"), stampVersion ? `${stampVersion}\n` : "");
+  noteCameraFile(cameraFilePath(root, "bridge.py"), bridgeVersion ? `BRIDGE_VERSION = ${bridgeVersion}\n` : "");
+  onStatus(
+    filesCurrent
+      ? `Camera files read back as version ${version}.`
+      : version
+        ? `Camera files read back as version ${version}. Bundled version ${CAMERA_BRIDGE_VERSION} still needs installing.`
+        : "This camera is still on the original software.",
+  );
+  logBle(`setup: file read-back stamp ${stampVersion || 0} bridge ${bridgeVersion || 0} hashes ${hashesMatch ? "match" : "differ"} boot ${bootCurrent ? "current" : "old"}`);
+  return { version, stampVersion, bridgeVersion, filesCurrent, detail: root };
+}
+
+export async function readInstalledCameraVersion(onStatus: (text: string) => void, preferMock = false): Promise<number> {
+  const inspected = await inspectInstalledCamera(onStatus, preferMock);
+  return inspected.version;
+}
+
+/** Reset, read the files back again, and fail if the write did not stay on the camera. */
+export async function confirmCameraFilesPersisted(onStatus: (text: string) => void, preferMock = false): Promise<number> {
+  const before = await inspectInstalledCamera(onStatus, preferMock);
+  if (!before.filesCurrent) {
+    throw new Error(`Camera files read back as version ${before.version || 0}, not ${CAMERA_BRIDGE_VERSION}.`);
   }
-  onStatus(version ? `Installed camera version ${version}.` : "This camera is still on the original software.");
-  return Number.isFinite(version) ? version : 0;
+  onStatus("Resetting the camera to read the files back from flash.");
+  const active = await requireSession(onStatus, preferMock);
+  try {
+    await execRaw(active.repl, "import os\ntry:\n os.sync()\nexcept Exception:\n pass\nimport machine\nmachine.reset()", preferMock ? 1000 : 4000);
+  } catch {
+    // A full reset drops the serial port.
+  }
+  await disconnectCameraInstall(false);
+  await sleep(preferMock ? 20 : CAMERA_RESET_WAIT_MS);
+  await connectCameraInstall(onStatus, preferMock, !preferMock);
+  const after = await inspectInstalledCamera(onStatus, preferMock);
+  if (!after.filesCurrent) {
+    throw new Error(`After reset the camera files read back as version ${after.version || 0}, not ${CAMERA_BRIDGE_VERSION}.`);
+  }
+  onStatus(`Camera files stayed at version ${after.version} after reset.`);
+  return after.version;
 }
 
 export async function installCameraBridge(onStatus: (text: string) => void, preferMock = false): Promise<{ version: number; backup: string }> {
@@ -679,11 +716,19 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   }
   const version = await readBridgeVersion(active.repl, root);
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
+  if (version < CAMERA_BRIDGE_VERSION) {
+    throw new Error(`The camera bridge file read back as version ${version}, not ${CAMERA_BRIDGE_VERSION}.`);
+  }
   await healCameraBootLauncher(onStatus);
   await execRaw(active.repl, "import os\ntry:\n os.remove('/flash/rd_auto_pending')\nexcept Exception:\n pass\nprint('pending-cleared')", CAMERA_LIST_TIMEOUT_MS);
-  await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${version}\n`, true);
-  onStatus(`Camera update installed. Version ${version}. Stock boot.py is kept.`);
-  return { version: version || CAMERA_BRIDGE_VERSION, backup: current };
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${CAMERA_BRIDGE_VERSION}\n`, true);
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${CAMERA_BRIDGE_VERSION}\n`);
+  const checked = await inspectInstalledCamera(onStatus, preferMock);
+  if (!checked.filesCurrent) {
+    throw new Error(`Camera files read back as version ${checked.version || 0}, not ${CAMERA_BRIDGE_VERSION}.`);
+  }
+  onStatus(`Camera update installed. Version ${checked.version}. Stock boot.py is kept.`);
+  return { version: checked.version, backup: current };
 }
 
 /**

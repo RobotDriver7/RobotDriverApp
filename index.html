@@ -114,6 +114,7 @@
           <p id="home-mode" class="home-mode">Not connected</p>
           <p id="home-mode-note" class="note">Choose Mock to practice with a pretend arm and camera. Choose Real when the HUENIT is plugged in or paired.</p>
           <p id="camera-source" class="note" role="status">Camera: checking for a real HUENIT camera…</p>
+          <p id="home-camera-reply" class="note" role="status">Camera reply: not checked yet.</p>
           <div class="seg mode-switch" id="mode-switch" role="group" aria-label="Mock or real">
             <button type="button" id="mode-mock" data-mode="mock">Mock</button>
             <button type="button" id="mode-real" data-mode="real" class="active">Real</button>
@@ -1495,6 +1496,7 @@
             <h2>Diagnostics</h2>
             <button id="diag-report-copy" type="button">Copy</button>
           </div>
+          <p id="diag-app-version" class="app-version">App</p>
           <p class="note">Last 7 runs. Files stay in Documents/RobotDriver/diagnostics.</p>
           <div id="diag-report-list" class="diag-report-list"></div>
           <pre id="diag-report-out" class="code">No report yet.</pre>
@@ -1833,6 +1835,7 @@
     <div id="plug-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">
       <div class="title-row">
         <h2 id="plug-title">Setup assistant</h2>
+        <p id="plug-app-version" class="app-version">App</p>
         <button class="help-btn" type="button" data-help="Plug the camera into the phone only for setup or Teach. After setup, put the camera back on the arm. Placement connects the phone to the arm, not to the camera. The assistant reads the USB product name, opens the right setup, and logs every step. Writing to the camera waits for Install update. The arm self-test only raises Z after you confirm." aria-label="About the setup assistant">?</button>
       </div>
       <div id="plug-progress" class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">

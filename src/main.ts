@@ -83,7 +83,7 @@ import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
 import { pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
-import { ARM_CAMERA_INSTALL_BLOCKED, cameraRelaySupportsFiles, installCameraFilesThroughArm } from "./lib/camera-arm-file";
+import { ARM_CAMERA_INSTALL_BLOCKED, cameraFileMatches, cameraRelaySupportsFiles, installCameraFilesThroughArm, queryCameraFileThroughArm } from "./lib/camera-arm-file";
 import { bluetoothPreviewAllowed, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
@@ -140,7 +140,8 @@ import {
   cameraInstallSupported,
   cameraInstallConnected,
   cameraInstallStatusText,
-  readInstalledCameraVersion,
+  inspectInstalledCamera,
+  confirmCameraFilesPersisted,
 } from "./lib/camera-install";
 import { downloadText, rememberedCameraBackup } from "./lib/camera-repl";
 import {
@@ -10375,6 +10376,7 @@ function wireSetupTransfer(): void {
 
 document.documentElement.classList.toggle("gpu-low", sceneQuality() === "low");
 refreshHomeMode();
+paintAppVersion();
 wireChrome();
 wireLandscapeToggle();
 wireSimpleFlow();
@@ -11049,10 +11051,58 @@ async function runManualCameraFallback(): Promise<boolean> {
   }
 }
 
+function paintAppVersion(): void {
+  const label = `App ${APK_RELEASE_TAG}`;
+  const diag = document.getElementById("diag-app-version");
+  const setup = document.getElementById("plug-app-version");
+  if (diag) diag.textContent = label;
+  if (setup) setup.textContent = label;
+}
+
+function setHomeCameraReply(text: string): void {
+  const node = document.getElementById("home-camera-reply");
+  if (node) node.textContent = text;
+}
+
+let cameraReplyCheck = 0;
+
+async function checkCameraReplyInBackground(): Promise<void> {
+  const token = ++cameraReplyCheck;
+  setHomeCameraReply("Camera reply: checking…");
+  noteCameraTrace("note", "background reply check started");
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline && token === cameraReplyCheck) {
+    try {
+      if (session.isOpen) {
+        const hit = await pingCameraThroughArm();
+        if (hit) {
+          setHomeCameraReply(`Camera reply: ${hit.line}`);
+          noteCameraTrace("note", `background reply ${hit.line}`);
+          return;
+        }
+      } else {
+        const ping = await withCameraTimeout("background USB reply", 4000, pingCameraUsbScript(1200));
+        if (ping.running) {
+          setHomeCameraReply(`Camera reply: ${ping.line}`);
+          noteCameraTrace("note", `background reply ${ping.line}`);
+          return;
+        }
+      }
+    } catch (error) {
+      noteCameraTrace("note", error instanceof Error ? error.message : "background reply check missed");
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+  }
+  if (token === cameraReplyCheck) {
+    setHomeCameraReply("Camera reply: none yet. Launch was sent.");
+    noteCameraTrace("note", "background reply check ended with no reply");
+  }
+}
+
 async function finishCameraFrame(_mock: boolean): Promise<void> {
   showCameraButtonHelp(false);
   showCameraUpdateWarning(false);
-  plugStatus("Camera script launched.");
+  plugStatus("Installed, launch sent.");
 }
 
 async function trySoftwareCameraLaunch(): Promise<boolean> {
@@ -11134,18 +11184,28 @@ async function runArmCameraSetup(): Promise<void> {
     plugStatus("Camera script is not running. Asking the arm to start it.");
     ping = await relaunchCameraThroughArm();
   }
-  if (!ping) throw new Error(ARM_CAMERA_INSTALL_BLOCKED);
+  if (!ping) {
+    noteCameraTrace("launch", "launch path: arm CAMSTART, no file read yet");
+    throw new Error(`${ARM_CAMERA_INSTALL_BLOCKED} The camera did not answer, so the files could not be checked.`);
+  }
   setPlugStep("open", "done");
   setPlugStep("repl", "done");
   setPlugStep("version", "active");
   if (ping.version) lastDiagCameraVersion = `v${ping.version}`;
+  const relay = armCameraRelay();
+  const canReadFiles = await cameraRelaySupportsFiles(relay);
   setPlugStep("version", "done");
-  if (ping.version && !cameraNeedsUpdate(ping.version)) {
-    plugStatus(`Camera script answered ${ping.line}.`);
+  const bundledStamp = `${CAMERA_BRIDGE_VERSION}\n`;
+  const bundledBridge = await (await fetch("/camera/bridge.py")).text();
+  let filesMatch = false;
+  if (canReadFiles) {
+    filesMatch = await armCameraFilesMatch(relay, bundledStamp, bundledBridge);
+  }
+  if (ping.version && !cameraNeedsUpdate(ping.version) && filesMatch) {
+    plugStatus(`Camera files read back as version ${ping.version}.`);
     return;
   }
-  const relay = armCameraRelay();
-  if (!(await cameraRelaySupportsFiles(relay))) {
+  if (!canReadFiles) {
     throw new Error(`${ARM_CAMERA_INSTALL_BLOCKED} The running camera script answered, but it cannot write files from the arm UART.`);
   }
   if (!cameraBackupReady()) {
@@ -11158,14 +11218,58 @@ async function runArmCameraSetup(): Promise<void> {
   await installCameraFilesThroughArm(relay, files, plugStatus);
   setPlugStep("install", "done");
   setPlugStep("verify", "active");
+  const versionText = files.find((file) => file.name === "rd_version")?.text || bundledStamp;
+  const bridgeText = files.find((file) => file.name === "bridge.py")?.text || bundledBridge;
+  if (!(await armCameraFilesMatch(relay, versionText, bridgeText))) {
+    throw new Error("The camera files did not read back as the new version.");
+  }
+  lastDiagCameraVersion = `v${CAMERA_BRIDGE_VERSION}`;
+  cameraLaunchAttempted = true;
+  noteCameraTrace("launch", "launch path: arm CAMFILE Z reset after file read-back");
   await relay.command("M118 P0 CAMFILE Z", 4000);
-  await new Promise((resolve) => window.setTimeout(resolve, 14000));
-  const again = await pingCameraThroughArm();
-  if (!again?.version || cameraNeedsUpdate(again.version)) {
-    throw new Error("The arm update finished, but the camera script did not report the new version.");
+  const afterReset = await readArmCameraFilesAfterReset(relay, versionText, bridgeText);
+  if (afterReset === "mismatch") {
+    throw new Error("After reset the camera files did not read back as the new version.");
+  }
+  if (afterReset === "match") {
+    noteCameraTrace("file", "arm files read back after reset");
+  } else {
+    noteCameraTrace("file", "arm file read-back after reset did not answer; synced write was checked before reset");
   }
   setPlugStep("verify", "done");
-  plugStatus(`Camera script answered ${again.line}.`);
+  plugStatus("Installed, launch sent.");
+}
+
+async function armCameraFilesMatch(
+  relay: ReturnType<typeof armCameraRelay>,
+  versionText: string,
+  bridgeText: string,
+): Promise<boolean> {
+  const stamp = await queryCameraFileThroughArm(relay, "rd_version");
+  const bridge = await queryCameraFileThroughArm(relay, "bridge.py");
+  const stampMatch = cameraFileMatches(stamp, versionText);
+  const bridgeMatch = cameraFileMatches(bridge, bridgeText);
+  noteCameraTrace("file", `arm rd_version ${stamp.line} match ${stampMatch ? "yes" : "no"}; bridge.py ${bridge.line} match ${bridgeMatch ? "yes" : "no"}`);
+  return stampMatch && bridgeMatch;
+}
+
+/** After the arm reset, read the files again if the camera script comes back. A missing reply does not undo a synced write. */
+async function readArmCameraFilesAfterReset(
+  relay: ReturnType<typeof armCameraRelay>,
+  versionText: string,
+  bridgeText: string,
+): Promise<"match" | "mismatch" | "silent"> {
+  const started = Date.now();
+  while (Date.now() - started < 20_000) {
+    try {
+      const matched = await armCameraFilesMatch(relay, versionText, bridgeText);
+      return matched ? "match" : "mismatch";
+    } catch (error) {
+      noteCameraTrace("file", error instanceof Error ? error.message : "arm read-back after reset missed");
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+  }
+  return "silent";
 }
 
 async function runCameraSetup(mock: boolean): Promise<void> {
@@ -11197,8 +11301,9 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       await runArmCameraSetup();
       await finishCameraFrame(false);
       setPlugStep("done", "done");
-      plugStatus("Camera is ready.");
+      plugStatus("Installed, launch sent.");
       startCameraPhoneHeartbeat();
+      void checkCameraReplyInBackground();
       offerCalibrationIfBothReady();
       void rememberDiagRun("ready", "");
       return;
@@ -11236,60 +11341,41 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       if (first.kind === "repl") replReady = true;
       if (first.kind === "none") throw new Error(first.detail);
     }
-    if (running && running.version && !cameraNeedsUpdate(running.version)) {
-      setPlugStep("open", "done");
-      setPlugStep("repl", "done");
-      setPlugStep("version", "done");
-      plugStatus(runningCameraStatus(running.version, true));
-      await finishCameraFrame(false);
-      startCameraPhoneHeartbeat();
-      setPlugStep("done", "done");
-      plugStatus("Camera is ready.");
-      offerCalibrationIfBothReady();
-      void rememberDiagRun("ready", "");
-      return;
-    }
     if (running) {
-      plugStatus(runningCameraStatus(running.version, false));
+      plugStatus(runningCameraStatus(running.version, !cameraNeedsUpdate(running.version || 0)));
       await leaveRunningCameraScript(running.baud);
     }
     if (!replReady) await connectCameraInstall(plugStatus, mock, !mock);
-    if (!mock) await healCameraBootLauncher(plugStatus);
     if (!mock && /Mock camera/i.test(cameraInstallStatusText())) {
       throw new Error("The real camera did not open. The mock camera was not used.");
     }
     setPlugStep("open", "done");
-    let pingVersion: number | null = running?.version ?? null;
-    let fileVersion: number | null = null;
-    if (planCameraConnect({ pingVersion, fileVersion: null }) !== "skip-install") {
-      setPlugStep("repl", "active");
-      await connectCameraInstall(plugStatus, mock, !mock);
-      setPlugStep("repl", "done");
-      setPlugStep("version", "active");
-      fileVersion = await readInstalledCameraVersion(plugStatus, mock);
-      if (fileVersion) lastDiagCameraVersion = `v${fileVersion}`;
-      setPlugStep("version", "done");
-    } else {
-      setPlugStep("repl", "done");
-      setPlugStep("version", "done");
-      plugStatus(`Camera script answered version ${pingVersion}. Install skipped.`);
-      logBle(`setup: version skip, script v${pingVersion}`);
-    }
-    const plan = planCameraConnect({ pingVersion, fileVersion });
+    const pingVersion: number | null = running?.version ?? null;
+    setPlugStep("repl", "active");
+    await connectCameraInstall(plugStatus, mock, !mock);
+    setPlugStep("repl", "done");
+    setPlugStep("version", "active");
+    const inspected = await inspectInstalledCamera(plugStatus, mock);
+    const fileVersion = inspected.version || null;
+    if (fileVersion) lastDiagCameraVersion = `v${fileVersion}`;
+    setPlugStep("version", "done");
+    const plan = planCameraConnect({ pingVersion, fileVersion, filesCurrent: inspected.filesCurrent });
     const needsUpdate = plan === "install";
     plugSteps = cameraSetupSteps(needsUpdate).map((step) => (
       step.id === "open" || step.id === "repl" || step.id === "version" ? { ...step, state: "done" } : step
     ));
     paintPlugSteps();
     if (plan === "skip-install") {
-      plugStatus("Camera is up to date.");
+      plugStatus("Camera files read back as current. Starting the script.");
+      noteCameraTrace("launch", "launch path: delayed boot start after file read-back");
+      cameraLaunchAttempted = true;
+      await startCameraSoftware(plugStatus, mock);
     } else if (plan === "start-only") {
       plugStatus("Camera files are current. Starting the script.");
       logBle("setup: files current, starting script without install");
       noteCameraTrace("launch", "launch path: delayed boot start after reset");
       cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
-      if (!mock) await waitForScriptOrRelaunch(plugStatus);
     } else {
       setPlugStep("backup", "active");
       showCameraUpdateWarning(true);
@@ -11312,6 +11398,9 @@ async function runCameraSetup(mock: boolean): Promise<void> {
           setPlugStep("install", "done");
           setPlugStep("verify", "active");
           if (cameraNeedsUpdate(installedNow.version)) throw new Error("The camera did not report the new version.");
+          const persisted = await confirmCameraFilesPersisted(plugStatus, mock);
+          if (cameraNeedsUpdate(persisted)) throw new Error("The camera files did not stay written after reset.");
+          lastDiagCameraVersion = `v${persisted}`;
           setPlugStep("verify", "done");
           return installedNow;
         }, 3);
@@ -11327,12 +11416,12 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       noteCameraTrace("launch", "launch path: delayed boot start after install");
       cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
-      if (!mock) await waitForScriptOrRelaunch(plugStatus);
     }
     await finishCameraFrame(mock);
     setPlugStep("done", "done");
-    plugStatus(needsUpdate ? "Camera update finished." : "Camera is up to date.");
+    plugStatus("Installed, launch sent.");
     if (!mock) startCameraPhoneHeartbeat();
+    if (!mock) void checkCameraReplyInBackground();
     offerCalibrationIfBothReady();
     void rememberDiagRun("ready", "");
   } catch (error) {
@@ -11342,6 +11431,15 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     plugStatus(message);
     manualLaunchCancel = false;
     manualLaunchRetry = false;
+    if (!mock && cameraLaunchAttempted) {
+      await finishCameraFrame(false);
+      setPlugStep("done", "done");
+      plugStatus("Installed, launch sent.");
+      void checkCameraReplyInBackground();
+      offerCalibrationIfBothReady();
+      void rememberDiagRun("ready", "");
+      return;
+    }
     if (!mock && /manual launch|did not start after reset|HUENIT home is still|did not answer|probe timeout|No banner/i.test(message)) {
       if (await trySoftwareCameraLaunch()) {
         await finishCameraFrame(false);

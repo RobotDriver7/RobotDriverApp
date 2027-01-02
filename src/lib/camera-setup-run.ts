@@ -6,7 +6,8 @@ import {
   useCameraInstallPort,
   healCameraBootLauncher,
   installCameraBridge,
-  readInstalledCameraVersion,
+  inspectInstalledCamera,
+  confirmCameraFilesPersisted,
   startCameraSoftware,
   relaunchCameraScript,
 } from "./camera-install";
@@ -123,12 +124,18 @@ export async function runSimulatedCameraSetup(
     }
     if (!ready) throw new Error("The simulated camera did not enter the REPL.");
     await healCameraBootLauncher(note);
-    const fileVersion = await readInstalledCameraVersion(note, true);
-    const plan = planCameraConnect({ pingVersion: state === "script-outdated" ? sim.scriptVersion : null, fileVersion });
+    const inspected = await inspectInstalledCamera(note, true);
+    const fileVersion = inspected.version;
+    const plan = planCameraConnect({
+      pingVersion: state === "script-outdated" ? sim.scriptVersion : null,
+      fileVersion,
+      filesCurrent: inspected.filesCurrent,
+    });
     let reinstalled = false;
-    if (plan === "install" || cameraNeedsUpdate(fileVersion || 0)) {
+    if (plan === "install" || cameraNeedsUpdate(fileVersion || 0) || !inspected.filesCurrent) {
       await backupCameraMain(note, true);
       await installCameraBridge(note, true);
+      await confirmCameraFilesPersisted(note, true);
       reinstalled = true;
     }
     await startCameraSoftware(note, true);

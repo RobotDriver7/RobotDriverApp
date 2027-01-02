@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ARM_CAMERA_INSTALL_BLOCKED,
   cameraFileChunks,
+  cameraFileMatches,
   cameraFileSum,
   cameraRelayLine,
   installCameraFilesThroughArm,
@@ -70,6 +71,10 @@ describe("arm relay camera files", () => {
     expect(ARM_CAMERA_INSTALL_BLOCKED).toMatch(/REPL is the camera USB serial/);
     expect(ARM_CAMERA_INSTALL_BLOCKED).toMatch(/raw REPL bytes/);
     expect(ARM_CAMERA_INSTALL_BLOCKED).toMatch(/Plug the camera into the phone/);
+    const stamp = "25\n";
+    const bytes = new TextEncoder().encode(stamp);
+    expect(cameraFileMatches({ size: bytes.length, sum: cameraFileSum(bytes) }, stamp)).toBe(true);
+    expect(cameraFileMatches({ size: bytes.length, sum: cameraFileSum(bytes) }, "22\n")).toBe(false);
   });
 
   it("writes a file through the arm, checks the sum, and restores the backup after a failed write", async () => {

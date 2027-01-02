@@ -55,7 +55,7 @@ describe("manual camera launch fallback", () => {
           port: {
             start: async (listener) => {
               onChunk = listener;
-              if (baud === 1_500_000) listener(new TextEncoder().encode("RDCAM READY v24\n"));
+              if (baud === 1_500_000) listener(new TextEncoder().encode("RDCAM READY v25\n"));
             },
             write: async () => undefined,
             close: async () => undefined,
@@ -65,7 +65,7 @@ describe("manual camera launch fallback", () => {
       },
     });
     expect(hit.baud).toBe(1_500_000);
-    expect(hit.line).toMatch(/RDCAM READY v24/);
+    expect(hit.line).toMatch(/RDCAM READY v25/);
     expect(opens).toBeGreaterThan(1);
   });
 });

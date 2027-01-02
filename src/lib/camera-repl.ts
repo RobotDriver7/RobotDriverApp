@@ -534,7 +534,7 @@ export async function writeCameraFile(
     const encoded = bytesToBase64(slice);
     const reply = await execRaw(
       repl,
-      `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\nf.close()\nprint(len(d))\nn=2166136261\nfor b in d:\n    n^=b\n    n=(n*16777619)&0xffffffff\nprint('%08x'%n)`,
+      `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\nf.flush()\nf.close()\nprint(len(d))\nn=2166136261\nfor b in d:\n    n^=b\n    n=(n*16777619)&0xffffffff\nprint('%08x'%n)`,
       CAMERA_FILE_TIMEOUT_MS,
       paste,
     );
@@ -547,6 +547,12 @@ export async function writeCameraFile(
     part += 1;
     onProgress?.(part, total);
   }
+  await execRaw(
+    repl,
+    "import os\ntry:\n os.sync()\nexcept Exception:\n pass\nprint('synced')",
+    CAMERA_FILE_TIMEOUT_MS,
+    paste,
+  );
 }
 
 export async function verifyCameraFile(

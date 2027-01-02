@@ -5,7 +5,7 @@ import types
 
 events = []
 files = {
-    "/flash/main.py": "events.append('main')\n",
+    "/flash/main.py": "events.append('main')\nfiles.pop('/flash/rd_auto_pending', None)\n",
 }
 pending_threads = []
 uart_reads = []
@@ -134,16 +134,15 @@ run_boot()
 assert "stock" in events, events
 assert events.index("stock") < events.index("main"), events
 assert events.count("main") == 1, events
-assert "sleep-12" in events, events
 assert "launch-auto" in files.get("/flash/rd_crash.txt", "")
-assert "/flash/rd_auto_pending" in files
+assert "/flash/rd_auto_pending" not in files
 
 files["/flash/rd_auto_pending"] = "1"
 events.clear()
 run_boot()
 assert events.count("main") == 1, events
-assert "sleep-12" in events, events
 assert "launch-auto" in files.get("/flash/rd_crash.txt", "")
+assert "/flash/rd_auto_pending" not in files
 
 files["/flash/rd_session_stock"] = "1"
 events.clear()

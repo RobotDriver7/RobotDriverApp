@@ -139,6 +139,7 @@ export class CameraSerialSim implements BytePort {
       }
       if (text.includes("\x03") || text.includes("\x01") || this.inRepl()) {
         this.mode = "stock-repl";
+        if (this.onChunk && !this.repl.isOpen()) await this.repl.start(this.onChunk);
         await this.repl.write(data);
         if (text.includes("main.py") && text.includes("exec")) {
           this.mode = "script-current";

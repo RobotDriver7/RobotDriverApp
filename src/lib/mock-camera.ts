@@ -48,6 +48,10 @@ export class MockCameraPort implements BytePort {
       .filter((name) => name && !name.includes("/"));
   }
 
+  isOpen(): boolean {
+    return !this.closed;
+  }
+
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
     this.closed = false;
     this.raw = false;
@@ -218,14 +222,13 @@ export class MockCameraPort implements BytePort {
         if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         const seek = Number(code.match(/seek\((\d+)\)/)?.[1] || 0);
         const take = Number(code.match(/read\((\d+)\)/)?.[1] || 64);
-        const slice = data.slice(seek, seek + take);
+        const bytes = new TextEncoder().encode(data).slice(seek, seek + take);
         if (/b2a_base64/.test(code)) {
-          const bytes = Uint8Array.from(slice, (item) => item.charCodeAt(0));
           let binary = "";
           for (const value of bytes) binary += String.fromCharCode(value);
           return { stdout: `${btoa(binary)}\n${bytes.length}\n`, stderr: "" };
         }
-        const hex = [...slice].map((item) => item.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+        const hex = [...bytes].map((item) => item.toString(16).padStart(2, "0")).join("");
         return { stdout: `${hex}\n`, stderr: "" };
       }
       if (path && /print\(len\(d\)\)/.test(code) && /2166136261/.test(code)) {
@@ -244,6 +247,9 @@ export class MockCameraPort implements BytePort {
         const version = bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1];
         if (!version) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${version}\n`, stderr: "" };
+      }
+      if (/os\.sync\(/.test(code)) {
+        return { stdout: "synced\n", stderr: "" };
       }
       if (/os\.remove\(/.test(code)) {
         const removed = code.match(/os\.remove\((['"])(\/[^'"]+)\1\)/)?.[2];

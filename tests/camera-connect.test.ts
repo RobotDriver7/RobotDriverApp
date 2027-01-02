@@ -11,9 +11,12 @@ const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta
 
 describe("camera connect flow", () => {
   it("skips install when the running script already reports the current version", () => {
-    expect(planCameraConnect({ pingVersion: CAMERA_BRIDGE_VERSION, fileVersion: null })).toBe("skip-install");
-    expect(planCameraConnect({ pingVersion: null, fileVersion: CAMERA_BRIDGE_VERSION })).toBe("start-only");
+    expect(planCameraConnect({ pingVersion: CAMERA_BRIDGE_VERSION, fileVersion: null })).toBe("install");
+    expect(planCameraConnect({ pingVersion: CAMERA_BRIDGE_VERSION, fileVersion: CAMERA_BRIDGE_VERSION, filesCurrent: true })).toBe("skip-install");
+    expect(planCameraConnect({ pingVersion: CAMERA_BRIDGE_VERSION, fileVersion: 22, filesCurrent: false })).toBe("install");
+    expect(planCameraConnect({ pingVersion: null, fileVersion: CAMERA_BRIDGE_VERSION, filesCurrent: true })).toBe("start-only");
     expect(planCameraConnect({ pingVersion: null, fileVersion: CAMERA_BRIDGE_VERSION - 1 })).toBe("install");
+    expect(planCameraConnect({ pingVersion: null, fileVersion: 22, filesCurrent: false })).toBe("install");
     expect(planCameraConnect({ pingVersion: null, fileVersion: 0 })).toBe("install");
   });
 
@@ -24,7 +27,7 @@ describe("camera connect flow", () => {
   });
 
   it("finishes setup when the camera script answers", () => {
-    expect(main).toMatch(/Camera script answered/);
+    expect(main).toMatch(/Camera files read back/);
     expect(main).toMatch(/trySoftwareCameraLaunch/);
     expect(bridge).toMatch(/CAMCOUNT/);
     expect(bridge).toMatch(/show_countdown/);
