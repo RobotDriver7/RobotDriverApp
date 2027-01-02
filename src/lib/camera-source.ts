@@ -29,9 +29,9 @@ export function chooseCameraSource(input: CameraSourceInput): CameraSourceChoice
     };
   }
   if (input.armIsMock) {
-    return { kind: "mock", mock: true, label: "No camera on the phone USB. Mock pictures only." };
+    return { kind: "mock", mock: true, label: "Mock pictures for laser practice." };
   }
-  return { kind: "none", mock: false, label: "No camera connected." };
+  return { kind: "none", mock: false, label: "Camera stays on the arm." };
 }
 
 /** Mock is allowed only when no real camera USB device and no real arm are present. */

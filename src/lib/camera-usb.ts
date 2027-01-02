@@ -78,11 +78,11 @@ export function isArmUsb(device: { vendorId: number; productId: number }): boole
 }
 
 export async function requestCameraUsbDevice(): Promise<UsbDevice> {
-  if (!navigator.usb) throw new Error("Camera USB on a phone needs Chrome on Android.");
+  if (!navigator.usb) throw new Error("USB camera on a phone needs the Android app or Chrome.");
   // The camera chip id is not confirmed, so the picker shows USB devices and the arm is rejected after the choice.
   const device = await navigator.usb.requestDevice({ acceptAllDevices: true }) as UsbDevice;
   if (isArmUsb(device) && !isCameraUsbSerial(device)) {
-    throw new Error("That USB device is the arm. Use USB (phone) for the arm, and Camera USB for the camera.");
+    throw new Error("That USB device is the arm. Use USB arm for the arm, and USB camera for the camera.");
   }
   return device;
 }

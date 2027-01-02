@@ -30,14 +30,15 @@ describe("tool tours", () => {
       expect(steps.length).toBeGreaterThan(project.tools.length - 1);
       expect(steps.every((step) => step.target !== "#tools-index")).toBe(true);
     }
-    expect(TOOL_TOURS.placement?.map((step) => step.target)).toEqual(["#auto-position", "#frame", "#run"]);
+    expect(TOOL_TOURS.placement?.map((step) => step.target)).toEqual(["#auto-position", "#place-frame", "#run"]);
   });
 
-  it("does not start a tool tour from a page change, and lands the main tutorial on Home", () => {
+  it("does not start a tool tour from a page change, and lands the main tutorial on Laser", () => {
     const showTools = main.slice(main.indexOf("function showToolsPage"), main.indexOf("function showRoot"));
     expect(showTools).not.toMatch(/maybeToolTour/);
     expect(main).toMatch(/function finishTutorialOnHome/);
-    expect(main).toMatch(/showTab\("connect"\)/);
+    expect(main).toMatch(/showRoot\("laser"\)/);
+    expect(main).not.toMatch(/showTab\("connect"\)/);
     expect(main).not.toMatch(/Use the main button on this page/);
     expect(main).not.toMatch(/Try the controls/);
   });

@@ -10,7 +10,7 @@ import {
   type ToolCard,
 } from "./tools-catalog";
 
-const ADVANCED_TOOL_IDS = new Set(["commands", "camera", "report"]);
+const ADVANCED_TOOL_IDS = new Set(["commands", "camera", "report", "teach"]);
 
 function icon(name: string): string {
   const stroke = "fill='none' stroke='#e2c56a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'";

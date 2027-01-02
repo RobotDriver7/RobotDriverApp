@@ -79,7 +79,7 @@ export const TOOL_TOURS: Record<string, ToolTourDef[]> = {
   ],
   placement: [
     { id: "placement-0", page: "preview", target: "#auto-position", title: "Auto-position", body: "**Leave the camera on the arm.** Connect the phone to the arm with USB or Bluetooth, then Auto-position." },
-    { id: "placement-1", page: "placement", target: "#frame", title: "Trace the outline", body: "**Review and fine-tune**, then watch the pointer trace the outline." },
+    { id: "placement-1", page: "preview", target: "#place-frame", title: "Trace the outline", body: "**Review and fine-tune**, then watch the pointer trace the outline." },
     { id: "placement-2", page: "burn", target: "#run", title: "Burn", body: "**Stay with the job.** Stop stays on screen while the arm moves." },
   ],
   grid: [

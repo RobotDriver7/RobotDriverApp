@@ -101,7 +101,7 @@ export async function requestArmUsbDevice(): Promise<FtdiUsbDevice> {
   const device = await navigator.usb.requestDevice({
     filters: [{ vendorId: HUENIT_USB_VENDOR_ID, productId: HUENIT_USB_PRODUCT_ID }],
   });
-  if (usbRole(device) === "camera") throw new Error("That USB device is the camera. Use Camera USB for the camera, and USB (phone) for the arm.");
+  if (usbRole(device) === "camera") throw new Error("That USB device is the camera. Use USB camera for the camera, and USB arm for the arm.");
   return device;
 }
 

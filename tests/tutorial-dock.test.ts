@@ -27,6 +27,8 @@ describe("tutorial card docking", () => {
     expect(html.indexOf('id="place-guide"')).toBeLessThan(html.indexOf('id="preview-stage"'));
     expect(html.indexOf('id="show-map"')).toBeLessThan(html.indexOf('id="preview-stage"'));
     expect(main).toMatch(/target: "#place-guide"/);
+    expect(main).toMatch(/target: "#place-frame"/);
+    expect(html).toMatch(/id="place-frame"/);
     expect(main).toMatch(/Leave the camera on the arm/);
     expect(main).not.toMatch(/The phone camera is not used/);
     expect(main).toMatch(/resetPageScroll/);
@@ -65,12 +67,21 @@ describe("tutorial card docking", () => {
     expect(html).toMatch(/id="confirm-place"/);
   });
 
-  it("sends the mock tutorial back to Home Connect at the top", () => {
+  it("sends the mock tutorial back to Laser at the top", () => {
     expect(main).toMatch(/function finishMockTutorialOnHome/);
     expect(main).toMatch(/startMiniTour\(mockTutorialSteps\(\), \(\) => finishMockTutorialOnHome\(\)\)/);
     const end = main.slice(main.indexOf("function finishMockTutorialOnHome"), main.indexOf("function afterIntroSlides"));
-    expect(end).toMatch(/showTab\("connect"\)/);
+    expect(end).toMatch(/showLaserHome\(\)/);
     expect(end).toMatch(/scrollTo\(\{ top: 0/);
     expect(end).not.toMatch(/scrollIntoView/);
+  });
+
+  it("points the Mock or Live tutorial step at the Laser tab", () => {
+    expect(main).toMatch(/id: "connect", target: "#mode-switch"/);
+    expect(main).toMatch(/prepare: \(\) => showLaserHome\(\)/);
+    expect(main).not.toMatch(/data-root='connect'/);
+    expect(html).toMatch(/id="mode-switch"/);
+    expect(html.indexOf('id="home-hero"')).toBeGreaterThan(html.indexOf('id="tab-place"'));
+    expect(html.indexOf('id="home-hero"')).toBeLessThan(html.indexOf('id="laser-projects-link"'));
   });
 });
