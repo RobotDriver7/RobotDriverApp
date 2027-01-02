@@ -122,6 +122,7 @@
             <button type="button" id="mode-real" data-mode="live" class="active">Live</button>
           </div>
         </div>
+        <div id="laser-side">
         <button class="tools-hero rd-hero" id="laser-projects-link" type="button">
           <span class="tools-kicker">Learn</span>
           <strong>Laser projects</strong>
@@ -153,6 +154,12 @@
                 <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M24 8l4.4 10.2 11 .8-8.4 7.2 2.6 10.8L24 31.6 14.4 37l2.6-10.8-8.4-7.2 11-.8z"/></svg>
                 <strong data-i18n="gallery.star">Star</strong>
                 <span class="note">Load the sample star drawing.</span>
+                <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>1-2 min</span></span>
+              </button>
+              <button type="button" class="rd-tile tool-card" data-sample="ladder">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" d="M10 36V12M16 36V12M22 36V12M28 36V12M34 36V12M40 36V12"/></svg>
+                <strong data-i18n="gallery.ladder">Power test ladder</strong>
+                <span class="note">Twenty lines from 5% to 100%.</span>
                 <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>1-2 min</span></span>
               </button>
             </div>
@@ -674,6 +681,7 @@
               <button id="restore-bridge" type="button">Restore original camera software</button>
             </div>
           </div>
+        </div>
         </div>
       </section>
 
@@ -1407,7 +1415,7 @@
 
       <section id="tab-arm" class="tab hidden">
         <div class="card jog-card rd-hero" id="jog-card">
-          <p id="jog-connect-prompt" class="note connect-prompt">Connect the arm first. Jog moves the real HUENIT.</p>
+          <p id="jog-connect-prompt" class="note connect-prompt">Connect the arm, or switch to Mock, to jog.</p>
           <div class="jog-head">
             <div>
               <h2>Jog</h2>
@@ -1481,7 +1489,9 @@
         <div class="card laser-card" id="laser-card">
           <h2>Laser</h2>
           <p id="laser-state" class="status">Laser off</p>
-          <label>Power <input id="laser-power" type="range" min="0" max="100" value="20" /></label>
+          <label class="slider">Power <output id="laser-power-out">20%</output>
+            <input id="laser-power" type="range" min="0" max="100" value="20" />
+          </label>
           <div class="row">
             <button id="laser-on" class="laser-btn" type="button">Laser on</button>
             <button id="laser-off" class="laser-btn" type="button">Laser off</button>
@@ -1642,6 +1652,18 @@
             <button id="ai-capture" type="button" class="hidden">Save this example</button>
           </div>
           <p id="ai-result" class="note" role="status"></p>
+          <div id="ai-coin-panel" class="hidden">
+            <canvas id="ai-coin-map" width="576" height="432" aria-label="Coin positions on the mat map"></canvas>
+            <p id="ai-coin-tally" class="note" role="status"></p>
+            <div class="row">
+              <button id="ai-coin-point" type="button">Point to each</button>
+              <label>Teach this coin
+                <select id="ai-coin-teach-kind"></select>
+              </label>
+              <button id="ai-coin-teach" type="button">Save example</button>
+            </div>
+            <p class="note">Point to each moves the arm over every coin with the laser off. The arm has no gripper.</p>
+          </div>
           <div class="tools-grid rd-tile-grid" id="ai-project-grid"></div>
         </div>
       </section>
@@ -1705,7 +1727,7 @@
               <li><strong>Choose a design</strong> on Laser.</li>
               <li><strong>Auto-position</strong> on Preview. The camera stays on the arm. The phone uses USB or Bluetooth to the arm.</li>
               <li><strong>Review and fine-tune</strong>, then trace the outline and Burn. Stay with the job.</li>
-              <li><strong>Jog</strong> and <strong>AI Models</strong> use the real arm and the camera on the arm.</li>
+              <li><strong>Jog</strong> works in Mock with the simulated arm, or on the real arm in Live. <strong>AI Models</strong> uses the real camera through the arm.</li>
             </ol>
             <details class="why">
               <summary>Details</summary>
@@ -1715,7 +1737,7 @@
                 <p>Bluetooth follows the official Android app. If the arm answers, position and camera tools stay available. If it sends no replies, jobs still stream in timed mode.</p>
                 <p>A diagonal jog is one straight move. Hold to keep moving, then release to stop. Smooth is the default. Fast uses the arm's full jog speed. If a jog stops at the reach limit, move inward or reset the position estimate.</p>
                 <p>Leave the camera on the arm while placing. The installed camera software matches the design shape and sends a small result through the arm, over USB or Bluetooth. Live view is optional and turns on only when that link is fast enough. Locate the mat again each session. The pointer still traces the frame.</p>
-                <p>AI Models runs shape, color, face, and teach on the HUENIT camera. The camera stays on the arm, and the phone talks to the arm. Jog and AI Models need the real arm. Mock on Laser is practice only.</p>
+                <p>AI Models runs shape, color, face, and teach on the HUENIT camera. The camera stays on the arm, and the phone talks to the arm. Jog works in Mock with the simulated arm. AI Models still uses the real camera through the arm.</p>
               </div></div>
             </details>
           </div>
@@ -1823,6 +1845,10 @@
       <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg><span data-i18n="nav.help">Help</span></button>
     </nav>
 
+    <button id="mode-pill" class="mode-pill hidden" type="button" role="switch" aria-checked="false" aria-label="Mock or Live" data-mode="mock">
+      <span class="mode-pill-thumb" aria-hidden="true"></span>
+      <span class="mode-pill-label">Mock</span>
+    </button>
     <button id="estop" class="estop hidden" type="button">Stop</button>
     <div id="rotate-lock" class="rotate-lock hidden" role="status">
       <p data-i18n="help.rotatePortrait">Rotate the phone to portrait. Landscape is off in Help.</p>
@@ -1833,7 +1859,7 @@
       <div class="more-sheet-grid rd-tile-grid">
         <button type="button" class="rd-tile tool-card" data-tab="preview"><strong>3D path</strong><span class="note">Watch the planned arm path.</span></button>
         <button type="button" class="rd-tile tool-card" data-tab="jobs"><strong>Jobs</strong><span class="note">Open a saved job.</span></button>
-        <button type="button" class="rd-tile tool-card" data-tab="arm"><strong>Jog</strong><span class="note">Move the real arm.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="arm"><strong>Jog</strong><span class="note">Move the arm, or the simulated arm in Mock.</span></button>
         <button type="button" class="rd-tile tool-card" data-tab="diagnostics"><strong>Diagnostics</strong><span class="note">Test the link and copy a report.</span></button>
         <button type="button" class="rd-tile tool-card" data-tab="settings"><strong>Settings</strong><span class="note">Theme, language, and downloads.</span></button>
         <button type="button" class="rd-tile tool-card advanced-only" data-tab="manual"><strong>Commands and reference</strong><span class="note">Send a manual command.</span></button>
@@ -1988,6 +2014,7 @@
         </div>
       </div>
     </div>
+    <div id="tip-dim" class="tip-dim hidden" aria-hidden="true"></div>
     <div id="tip-card" class="tip-card rd-hero hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
       <h2 id="tip-title"></h2>
       <p id="tip-body"></p>
@@ -2050,6 +2077,17 @@
           <p id="ble-scan-status" class="note">Scan looks for the arm. It does not connect.</p>
           <button id="ble-scan-connect" class="hidden" type="button">Connect now</button>
           <pre id="ble-scan-out" class="code"></pre>
+        </div>
+      </div>
+    </div>
+
+    <div id="live-switch-sheet" class="connect-sheet live-switch-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="live-switch-title">
+      <div class="connect-sheet-card live-switch-card">
+        <h2 id="live-switch-title">Arm connected. Switch to Live?</h2>
+        <p class="note">Mock stays on until you choose. The arm is not used while Mock is on.</p>
+        <div class="row">
+          <button id="live-switch-yes" class="primary" type="button">Switch</button>
+          <button id="live-switch-stay" type="button">Stay in Mock</button>
         </div>
       </div>
     </div>

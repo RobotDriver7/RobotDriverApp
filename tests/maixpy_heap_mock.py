@@ -85,7 +85,9 @@ def release(size):
 
 
 class FakeImage:
-    def __init__(self, w=160, h=120, payload=None):
+    def __init__(self, w=160, h=120, payload=None, size=None):
+        if size:
+            w, h = size
         self.w = w
         self.h = h
         self.payload = payload if payload is not None else (b"\xff\xd8" + b"q" * 1800 + b"\xff\xd9")
@@ -106,6 +108,12 @@ class FakeImage:
 
     def save(self, path):
         files[path] = self.payload
+
+    def draw_rectangle(self, *args, **kwargs):
+        return None
+
+    def draw_string(self, *args, **kwargs):
+        return None
 
     def resize(self, w, h):
         raise AssertionError("resize allocates a second full image")
@@ -255,6 +263,16 @@ sys.modules["fpioa_manager"] = FakeFm()
 sys.modules["led"] = FakeLed("led")
 sys.modules["sensor"] = sensor
 sys.modules["menu"] = menu
+image_mod = types.ModuleType("image")
+image_mod.Image = FakeImage
+sys.modules["image"] = image_mod
+lcd_mod = types.ModuleType("lcd")
+lcd_mod.init = lambda freq=None: None
+lcd_mod.rotation = lambda value: None
+lcd_mod.clear = lambda color=None: None
+lcd_mod.display = lambda img: None
+lcd_mod.draw_string = lambda *args, **kwargs: None
+sys.modules["lcd"] = lcd_mod
 clock = types.ModuleType("time")
 clock.ticks_ms = lambda: 0
 clock.ticks_diff = lambda a, b: a - b

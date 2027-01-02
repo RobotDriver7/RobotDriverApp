@@ -29,6 +29,15 @@ export interface SpotBox {
 const TOUR_KEY = "huenit-tour-seen";
 const TIP_PREFIX = "huenit-tip-";
 
+function safeInset(side: "top" | "right" | "bottom" | "left"): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;padding-${side}:env(safe-area-inset-${side}, 0px)`;
+  document.body.appendChild(probe);
+  const value = parseFloat(getComputedStyle(probe).getPropertyValue(`padding-${side}`)) || 0;
+  probe.remove();
+  return value;
+}
+
 export function tourSeen(): boolean {
   return localStorage.getItem(TOUR_KEY) === "1";
 }
@@ -186,6 +195,7 @@ export class Tutorial {
     this.index = 0;
     $("tour").classList.remove("hidden");
     $("tip-card").classList.add("hidden");
+    document.getElementById("tip-dim")?.classList.add("hidden");
     document.body.classList.add("tour-open");
     this.showStep();
   }
@@ -206,9 +216,11 @@ export class Tutorial {
     fillGuideText($("tip-body"), tip.body);
     const card = $("tip-card");
     card.classList.remove("hidden");
+    document.getElementById("tip-dim")?.classList.remove("hidden");
     markTipSeen(id);
     const target = this.tipTarget ? visibleTarget(this.tipTarget) : null;
-    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+    const landscape = document.documentElement.dataset.landscape === "on" && window.innerWidth > window.innerHeight;
+    if (!landscape) target?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
     this.placeTip();
     this.tipDock = card.dataset.dock === "top" ? "top" : "bottom";
     this.lockBackground();
@@ -262,6 +274,7 @@ export class Tutorial {
     this.index = 0;
     $("tour").classList.remove("hidden");
     $("tip-card").classList.add("hidden");
+    document.getElementById("tip-dim")?.classList.add("hidden");
     document.body.classList.add("tour-open");
     this.showStep();
   }
@@ -567,7 +580,8 @@ export class Tutorial {
   }
 
   private reserve(card: HTMLElement | null): void {
-    if (!card || card.classList.contains("hidden")) {
+    const landscape = document.documentElement.dataset.landscape === "on" && window.innerWidth > window.innerHeight;
+    if (landscape || !card || card.classList.contains("hidden")) {
       document.body.style.paddingTop = "";
       document.body.style.paddingBottom = "";
       document.body.classList.remove("coach-top", "coach-bottom");
@@ -708,31 +722,44 @@ export class Tutorial {
   }
 
   private dockCard(card: HTMLElement, spot: SpotBox | null, force?: "top" | "bottom"): void {
+    const landscape = document.documentElement.dataset.landscape === "on" && window.innerWidth > window.innerHeight;
+    if (landscape) {
+      card.dataset.dock = "center";
+      card.style.left = "50%";
+      card.style.right = "auto";
+      card.style.bottom = "auto";
+      card.style.top = "50%";
+      card.style.transform = "translate(-50%, -50%)";
+      return;
+    }
+    card.style.transform = "";
     const tab = 88;
-    const topSafe = 12;
+    const topSafe = Math.max(12, safeInset("top"));
+    const leftSafe = Math.max(16, safeInset("left"));
+    const rightSafe = Math.max(16, safeInset("right"));
     if (card.id === "tour-card") {
       card.dataset.dock = "top";
-      card.style.left = "16px";
-      card.style.right = "16px";
+      card.style.left = `${leftSafe}px`;
+      card.style.right = `${rightSafe}px`;
       card.style.bottom = "auto";
       card.style.top = `${topSafe}px`;
       return;
     }
     const cardH = card.offsetHeight || 180;
-    const bottomTop = Math.max(topSafe, window.innerHeight - tab - cardH);
+    const bottomTop = Math.max(topSafe, window.innerHeight - tab - cardH - safeInset("bottom"));
     const mid = spot ? (spot.top + spot.bottom) / 2 : 0;
     let side = force || (spot ? dockSide(mid, window.innerHeight) : "bottom");
     if (spot && !force) {
-      const topBox = { top: topSafe, bottom: topSafe + cardH, left: 16, right: window.innerWidth - 16 };
-      const bottomBox = { top: bottomTop, bottom: bottomTop + cardH, left: 16, right: window.innerWidth - 16 };
+      const topBox = { top: topSafe, bottom: topSafe + cardH, left: leftSafe, right: window.innerWidth - rightSafe };
+      const bottomBox = { top: bottomTop, bottom: bottomTop + cardH, left: leftSafe, right: window.innerWidth - rightSafe };
       const topHit = boxesOverlap(spot, topBox, 8);
       const bottomHit = boxesOverlap(spot, bottomBox, 8);
       if (side === "top" && topHit && !bottomHit) side = "bottom";
       if (side === "bottom" && bottomHit && !topHit) side = "top";
     }
     card.dataset.dock = side;
-    card.style.left = "16px";
-    card.style.right = "16px";
+    card.style.left = `${leftSafe}px`;
+    card.style.right = `${rightSafe}px`;
     card.style.bottom = "auto";
     card.style.top = `${side === "top" ? topSafe : bottomTop}px`;
   }
@@ -830,6 +857,7 @@ export class Tutorial {
     this.placeGen += 1;
     this.tipDock = null;
     $("tip-card").classList.add("hidden");
+    document.getElementById("tip-dim")?.classList.add("hidden");
     this.reserve(null);
     this.unlockBackground();
     this.lastFocus?.focus({ preventScroll: true });

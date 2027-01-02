@@ -112,6 +112,107 @@ def class_run():
     return "CAMCI %s %d" % (best, conf)
 
 
+def _tone(img, cx, cy, r):
+    red = 0
+    green = 0
+    blue = 0
+    n = 0
+    span = max(2, int(r * 0.45))
+    for dy in range(-span, span + 1, 2):
+        for dx in range(-span, span + 1, 2):
+            x = int(cx + dx)
+            y = int(cy + dy)
+            if x < 0 or y < 0 or x >= img.width() or y >= img.height():
+                continue
+            pix = img.get_pixel(x, y)
+            if isinstance(pix, tuple):
+                red += pix[0]
+                green += pix[1]
+                blue += pix[2]
+            else:
+                red += pix
+                green += pix
+                blue += pix
+            n += 1
+    if not n:
+        return "s"
+    red /= n
+    green /= n
+    blue /= n
+    if red > green + 12 and red > blue + 18:
+        return "c"
+    if red > blue + 16 and green > blue + 8:
+        return "g"
+    return "s"
+
+
+def _mm_per_px(img):
+    try:
+        import rd_find
+        payload = rd_find.detect_payload()
+        corners = payload.get("c") or []
+        if len(corners) >= 2:
+            dx = corners[1][0] - corners[0][0]
+            dy = corners[1][1] - corners[0][1]
+            span = (dx * dx + dy * dy) ** 0.5
+            if span > 40:
+                return 203.2 / span
+    except Exception:
+        pass
+    return 203.2 / float(max(img.width(), 1))
+
+
+def find_coins(send):
+    img = _snap()
+    scale = _mm_per_px(img)
+    try:
+        circles = img.find_circles(threshold=2600, x_margin=8, y_margin=8, r_margin=8)
+    except Exception:
+        circles = []
+    kept = []
+    for circle in circles or []:
+        r = float(circle.r())
+        if r < 6 or r > 42:
+            continue
+        cx = float(circle.x())
+        cy = float(circle.y())
+        if any((cx - k[0]) ** 2 + (cy - k[1]) ** 2 < (r * 0.7) ** 2 for k in kept):
+            continue
+        kept.append((cx, cy, r, _tone(img, cx, cy, r)))
+    send("CAMCN %d %.3f" % (len(kept), scale))
+    for i, coin in enumerate(kept):
+        diam_mm = coin[2] * 2 * scale
+        label = ""
+        best = 1 << 30
+        feat = (int(diam_mm * 10), 0 if coin[3] == "c" else 1)
+        for name, sample in COIN_TAUGHT:
+            dist = abs(feat[0] - sample[0]) + abs(feat[1] - sample[1]) * 8
+            if dist < best:
+                best = dist
+                label = name
+        extra = (" " + label) if label and best <= 18 else ""
+        send("CAMCN %d %d %d %d %s %.2f%s" % (i + 1, int(coin[0]), int(coin[1]), int(coin[2] * 2), coin[3], diam_mm, extra))
+    return True
+
+
+def teach_coin(label):
+    img = _snap()
+    scale = _mm_per_px(img)
+    try:
+        circles = img.find_circles(threshold=2600, x_margin=8, y_margin=8, r_margin=8)
+    except Exception:
+        circles = []
+    if not circles:
+        return "CAMERR no_coin"
+    circle = max(circles, key=lambda c: c.r())
+    diam = int(circle.r() * 2 * scale * 10)
+    tone = 0 if _tone(img, circle.x(), circle.y(), circle.r()) == "c" else 1
+    COIN_TAUGHT.append((_label(label), (diam, tone)))
+    if len(COIN_TAUGHT) > 12:
+        del COIN_TAUGHT[0]
+    return "CAMACK coin %s" % _label(label)
+
+
 def handle(line, send):
     text = (line or "").strip()
     try:
@@ -121,6 +222,13 @@ def handle(line, send):
             return True
         if text.startswith("CAMFACE"):
             send(find_face())
+            return True
+        if text.startswith("CAMCOIN"):
+            parts = text.split()
+            if len(parts) > 1 and parts[1].upper() == "TEACH":
+                send(teach_coin(parts[2] if len(parts) > 2 else "coin"))
+            else:
+                find_coins(send)
             return True
         if text.startswith("CAMCLASS"):
             parts = text.split()

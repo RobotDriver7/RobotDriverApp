@@ -158,6 +158,7 @@ export function gcodeBurnPaths(text: string): { lines: Polyline[]; width: number
   let x = 0;
   let y = 0;
   let laserOn = false;
+  let powerPercent = 0;
   let current: { x: number; y: number }[] = [];
   let minX = Infinity;
   let minY = Infinity;
@@ -172,12 +173,21 @@ export function gcodeBurnPaths(text: string): { lines: Polyline[]; width: number
   };
 
   const flush = () => {
-    if (current.length >= 2) lines.push({ points: current });
+    if (current.length >= 2) lines.push({ points: current, power: powerPercent || undefined });
     current = [];
   };
 
   for (const item of commands) {
     const command = item.command;
+    const huenit = command.match(/^M1601\s+S(-?\d+)/i);
+    const marlin = command.match(/^M0?3\b.*?S(-?\d+(?:\.\d+)?)/i);
+    if (huenit) {
+      const raw = Number(huenit[1]);
+      if (raw > 0) powerPercent = Math.round(raw / 10);
+    } else if (marlin) {
+      const raw = Number(marlin[1]);
+      if (raw > 0) powerPercent = raw > 100 ? Math.round(raw / 10) : Math.round(raw);
+    }
     if (laserTurnsOn(command)) laserOn = true;
     if (laserTurnsOff(command)) {
       laserOn = false;
@@ -210,6 +220,7 @@ export function gcodeBurnPaths(text: string): { lines: Polyline[]; width: number
   return {
     lines: lines.map((line) => ({
       points: line.points.map((point) => ({ x: point.x - minX, y: point.y - minY })),
+      power: line.power,
     })),
     width,
     height,

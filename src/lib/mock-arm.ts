@@ -15,6 +15,7 @@ import {
 import { defaultSampleMatPose, matMmToArm } from "./mat-pose";
 import { detectMat, detectWorkpieceOnMat } from "./mat";
 import { mockCameraJpeg } from "./mock-jpeg";
+import { mockCoinLines } from "./coin-sort";
 import { renderPhotoMat } from "./mat-synth";
 
 export class MockArmPort implements BytePort {
@@ -151,6 +152,15 @@ export class MockArmPort implements BytePort {
         const prefer = (payload.split(/\s+/)[1] || "red").toLowerCase();
         const name = ["red", "orange", "yellow", "green", "blue"].includes(prefer) ? prefer : "red";
         return `ok\nCAMCO ${name} 84 48 36 70 54\n`;
+      }
+      if (/^CAMCOIN\b/i.test(payload)) {
+        if (!this.scriptUp) return "ok\n";
+        const parts = payload.split(/\s+/);
+        if ((parts[1] || "").toUpperCase() === "TEACH") return `ok\nCAMACK coin ${parts[2] || "coin"}\n`;
+        const currency = (parts[1] || "USD").toUpperCase();
+        const allowed = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"];
+        const code = allowed.includes(currency) ? currency : "USD";
+        return `ok\n${mockCoinLines(code as "USD" | "EUR" | "GBP" | "CAD" | "AUD" | "JPY" | "CHF").join("\n")}\n`;
       }
       if (/^CAMFACE\b/i.test(payload)) {
         if (!this.scriptUp) return "ok\n";

@@ -29,7 +29,7 @@ describe("learn projects and camera AI", () => {
       expect(project.minutes).toBeGreaterThan(0);
     }
     const features = new Set(AI_PROJECTS.map((project) => project.feature));
-    expect(features).toEqual(new Set(["shape", "color", "face", "teach"]));
+    expect(features).toEqual(new Set(["shape", "color", "face", "teach", "coin"]));
     expect(html).toMatch(/id="learn-laser-projects"/);
     expect(html).toMatch(/id="learn-ai-projects"/);
     expect(html).toMatch(/id="laser-projects-link"/);

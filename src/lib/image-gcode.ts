@@ -31,6 +31,8 @@ export interface RasterOptions {
 
 export interface Polyline {
   points: { x: number; y: number }[];
+  /** Laser power percent for this stroke, when the job varies power. */
+  power?: number;
 }
 
 function fmt(value: number): string {

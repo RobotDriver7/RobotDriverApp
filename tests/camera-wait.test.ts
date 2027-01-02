@@ -57,7 +57,9 @@ describe("camera script wait", () => {
     expect(install).toMatch(/Restarting the camera so HUENIT can load, then the delayed start runs main\.py/);
     expect(install).toMatch(/machine\.reset/);
     expect(main).toMatch(/probeCameraBeforeSetup/);
-    expect(main.indexOf("probeCameraBeforeSetup")).toBeLessThan(main.indexOf("await connectCameraInstall(plugStatus"));
+    const setup = main.slice(main.indexOf("async function runCameraSetup"));
+    expect(setup.indexOf("probeCameraBeforeSetup")).toBeGreaterThan(-1);
+    expect(setup.indexOf("probeCameraBeforeSetup")).toBeLessThan(setup.indexOf("await connectCameraInstall(plugStatus"));
     expect(main).toMatch(/runningCameraStatus/);
     expect(main).not.toMatch(/Wait for the camera script/);
     expect(main).not.toMatch(/Waiting for the camera script/);

@@ -22,7 +22,7 @@ def arm_reply_ok(raw):
 def arm_command_ok(text):
     if not text:
         return False
-    for prefix in ("CAMPING", "CAMSTART", "CAMSNAP", "CAMGET", "CAMFIND", "CAMSHAPE", "CAMTPL", "CAMCAL", "CAMJOB", "CAMREG", "CAMREPL", "CAMEXIT", "CAMEYES", "CAMREC", "CAMFILE", "CAMCOLOR", "CAMFACE", "CAMCLASS", "M118 "):
+    for prefix in ("CAMPING", "CAMSTART", "CAMSNAP", "CAMGET", "CAMFIND", "CAMSHAPE", "CAMTPL", "CAMCAL", "CAMJOB", "CAMREG", "CAMREPL", "CAMEXIT", "CAMEYES", "CAMREC", "CAMFILE", "CAMCOLOR", "CAMFACE", "CAMCLASS", "CAMCOIN", "M118 "):
         if text.startswith(prefix):
             return True
     return arm_reply_ok(text)

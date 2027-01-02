@@ -1,4 +1,4 @@
-const PRESS_SELECTOR = ".rd-tile, .rd-hero, .tools-recent button, .sample-gallery button, .diag-report-list button, .style-card, .material-card, a.rd-tile, .help-actions button, .saved-work button, .import-actions button, .connect-choices button, .teach-projects button, .source-tiles .rd-tile";
+const PRESS_SELECTOR = "button, .rd-tile, .rd-hero, .filebtn, a.rd-tile, .style-card, .material-card, .sample-gallery button, .connect-choices button";
 
 function reducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -8,17 +8,28 @@ function clearPressed(root: ParentNode = document): void {
   for (const node of root.querySelectorAll(".is-pressed")) node.classList.remove("is-pressed");
 }
 
-/** Instant press on tiles and hero cards. Dense controls keep their own feedback. */
+function dropRipple(target: HTMLElement, clientX: number, clientY: number): void {
+  const rect = target.getBoundingClientRect();
+  const ripple = document.createElement("span");
+  ripple.className = "rd-ripple";
+  ripple.style.left = `${clientX - rect.left}px`;
+  ripple.style.top = `${clientY - rect.top}px`;
+  target.appendChild(ripple);
+  const done = () => ripple.remove();
+  ripple.addEventListener("animationend", done, { once: true });
+  window.setTimeout(done, 520);
+}
+
+/** Water-drop ripple from the touch point. Layout stays put. */
 export function wirePress(root: Document | HTMLElement = document): void {
   root.addEventListener("pointerdown", (event) => {
     const pointer = event as PointerEvent;
     const target = (pointer.target as HTMLElement | null)?.closest<HTMLElement>(PRESS_SELECTOR);
-    if (!target || target.closest(".jog-pad, .xy-pad, .z-rocker, .code, .console, pre")) return;
-    if (reducedMotion()) return;
-    const rect = target.getBoundingClientRect();
-    target.style.setProperty("--press-x", `${pointer.clientX - rect.left}px`);
-    target.style.setProperty("--press-y", `${pointer.clientY - rect.top}px`);
+    if (!target || target.closest(".code, .console, pre")) return;
+    if (target instanceof HTMLButtonElement && target.disabled) return;
     target.classList.add("is-pressed");
+    if (reducedMotion()) return;
+    dropRipple(target, pointer.clientX, pointer.clientY);
   });
   const release = () => clearPressed(root instanceof Document ? root : root);
   root.addEventListener("pointerup", release);

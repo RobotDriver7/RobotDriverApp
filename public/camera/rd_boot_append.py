@@ -63,6 +63,15 @@ def _rd_start_main():
         return True
     except Exception as e:
         _rd_log("launch-auto-fail", e)
+        try:
+            print("CAMERR " + str(e))
+        except Exception:
+            pass
+        try:
+            import rd_lcd
+            rd_lcd.error(e)
+        except Exception:
+            pass
         return False
 
 def _rd_heard_start(uart, buf):

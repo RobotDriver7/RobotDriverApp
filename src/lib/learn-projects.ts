@@ -3,7 +3,8 @@ import type { SimMaterialId } from "./sim-burn";
 export type LaserDesign =
   | { kind: "text"; text: string }
   | { kind: "shape"; shape: "rect" | "circle" | "triangle"; sizeMm: number }
-  | { kind: "snowflake" };
+  | { kind: "snowflake" }
+  | { kind: "ladder" };
 
 export interface LaserProject {
   id: string;
@@ -17,7 +18,7 @@ export interface LaserProject {
   minutes: number;
 }
 
-export type AiFeature = "shape" | "color" | "face" | "teach";
+export type AiFeature = "shape" | "color" | "face" | "teach" | "coin";
 
 export interface AiProject {
   id: string;
@@ -34,6 +35,7 @@ export interface AiProject {
 
 export const LASER_PROJECTS: LaserProject[] = [
   { id: "laser-name-tag", group: "laser", title: "Softwood name tag", blurb: "HELLO on softwood at the 2.5 W starting point.", presetId: "softwood", design: { kind: "text", text: "HELLO" }, simMaterial: "wood", icon: "text", minutes: 4 },
+  { id: "laser-power-ladder", group: "laser", title: "Power test ladder", blurb: "Twenty 1 inch lines from 5% to 100% on wood.", presetId: "softwood", design: { kind: "ladder" }, simMaterial: "wood", icon: "focus", minutes: 2 },
   { id: "laser-snowflake", group: "laser", title: "Paper snowflake", blurb: "A six-fold paper cut with the copy-paper preset.", presetId: "copy-paper-cut", design: { kind: "snowflake" }, simMaterial: "paper", icon: "snowflake", minutes: 6 },
   { id: "laser-leather", group: "laser", title: "Leather mark", blurb: "A short word on vegetable-tanned leather.", presetId: "leather", design: { kind: "text", text: "HUENIT" }, simMaterial: "leather", icon: "text", minutes: 5 },
   { id: "laser-cork", group: "laser", title: "Cork coaster", blurb: "A circle outline on cork.", presetId: "cork", design: { kind: "shape", shape: "circle", sizeMm: 48 }, simMaterial: "wood", icon: "shape", minutes: 5 },
@@ -60,6 +62,7 @@ export const AI_PROJECTS: AiProject[] = [
   { id: "ai-hands", group: "ai", title: "Teach hand signs", blurb: "Show an open hand and a fist. The camera classifies the next picture.", feature: "teach", labels: ["open_hand", "fist"], examplesPerLabel: 2, icon: "teach", minutes: 7 },
   { id: "ai-pets", group: "ai", title: "Teach two toys", blurb: "Show toy A and toy B. The camera tells them apart.", feature: "teach", labels: ["toy_a", "toy_b"], examplesPerLabel: 2, icon: "teach", minutes: 7 },
   { id: "ai-custom", group: "ai", title: "Teach two objects", blurb: "Show object A and object B, then ask the camera which one it sees.", feature: "teach", labels: ["object_a", "object_b"], examplesPerLabel: 2, icon: "teach", minutes: 7 },
+  { id: "ai-coin-sorter", group: "ai", title: "Coin sorter", blurb: "The camera counts coins on the mat and totals their value.", feature: "coin", labels: [], examplesPerLabel: 1, icon: "coin", minutes: 4 },
 ];
 
 export function laserProject(id: string): LaserProject | undefined {

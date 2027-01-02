@@ -77,10 +77,10 @@ describe("tutorial card docking", () => {
   });
 
   it("points the Mock or Live tutorial step at the Laser tab", () => {
-    expect(main).toMatch(/id: "connect", target: "#mode-switch"/);
+    expect(main).toMatch(/id: "connect", target: "#mode-pill"/);
     expect(main).toMatch(/prepare: \(\) => showLaserHome\(\)/);
     expect(main).not.toMatch(/data-root='connect'/);
-    expect(html).toMatch(/id="mode-switch"/);
+    expect(html).toMatch(/id="mode-pill"/);
     expect(html.indexOf('id="home-hero"')).toBeGreaterThan(html.indexOf('id="tab-place"'));
     expect(html.indexOf('id="home-hero"')).toBeLessThan(html.indexOf('id="laser-projects-link"'));
   });

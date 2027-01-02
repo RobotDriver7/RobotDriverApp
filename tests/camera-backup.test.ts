@@ -82,7 +82,7 @@ describe("camera original backup", () => {
       writeMain: null,
       writeBoot: "# stock boot\n",
       removeMain: true,
-      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "main.py.bak", "rd_boot.log"],
+      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "rd_safe", "main.py.bak", "rd_boot.log"],
     });
   });
 

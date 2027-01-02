@@ -12,13 +12,13 @@ The signing key changed. Anyone upgrading from an older RobotDriver build has to
 
 ## What you can do
 
-- Connect the arm over USB or Bluetooth. Mock on Laser practices laser work with no hardware attached.
+- Connect the arm over USB or Bluetooth. Skip Connect to stay in Mock. Mock practices laser work and Jog with the simulated arm.
 - Design with text, photos, shapes, snowflakes, and imported G-code.
 - Place the job on the mat with the HUENIT camera on the arm, preview the path, and burn with Stop always available.
 - Practice a burn offline in **Sim Burn**, then send the same design to the guarded Burn screen.
 - Turn a design into a printable STL with **Make 3D**: raised, engraved, lithophane, cookie cutter, stamp, or keychain.
 - Keep the HUENIT camera on the arm for placement and AI Models. Plug it into the phone only for setup. The phone's own camera is not used.
-- Jog and AI Models use the real arm.
+- Jog works in Mock with the simulated arm. AI Models uses the real arm and the camera on the arm.
 - Keep setup, jobs, and diagnostics on the device. There is no account, backend, or database.
 
 ## Safety

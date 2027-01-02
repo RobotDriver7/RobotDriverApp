@@ -122,11 +122,11 @@ export function syncSimTools(page: string): void {
   else printView?.stop();
 }
 
-export function prefillSimBurn(material: SimMaterialId, power: number, speed: number): void {
+export function prefillSimBurn(material: SimMaterialId, power: number, speed: number, followPath = false): void {
   materialId = material;
-  followJob = false;
+  followJob = followPath;
   const follow = document.getElementById("sim-burn-follow") as HTMLInputElement | null;
-  if (follow) follow.checked = false;
+  if (follow) follow.checked = followPath;
   setRange("sim-burn-power", power);
   setRange("sim-burn-feed", speed);
   syncMaterialButtons();
@@ -202,7 +202,7 @@ function buildBurn(source: SimDesignSource, width: number, height: number): { st
   }
   if (source.designLines?.lines.length || source.gcodePreview?.lines.length) {
     const drawing = source.designLines ?? source.gcodePreview!;
-    const strokes = strokesFromLines(drawing.lines.map((line) => ({ points: line.points, power, speed })), width, height);
+    const strokes = strokesFromLines(drawing.lines.map((line) => ({ points: line.points, power: line.power ?? power, speed })), width, height);
     return { state: createSimBurn(mask, power, speed, strokes), note: "Using this drawing. Higher power and slower speed burn darker and deeper." };
   }
   const note = source.designImage

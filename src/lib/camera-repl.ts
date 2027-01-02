@@ -149,6 +149,30 @@ export function formatReplCapture(bytes: Uint8Array, bauds: readonly number[]): 
   ].join("\n");
 }
 
+/** Exact bytes install sends when it re-enters raw REPL. */
+export const RAW_REENTER_COMMAND = 'Ctrl-B, Ctrl-C, Ctrl-A, wait "raw REPL"';
+
+let lastCameraCommand = "";
+
+export function noteCameraCommand(command: string): void {
+  lastCameraCommand = command.replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+export function cameraLastCommand(): string {
+  return lastCameraCommand;
+}
+
+function cameraSaid(text: string): string {
+  return text.replace(/[^\x20-\x7e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+export function cameraCommandFailure(command: string, detail: string, said = ""): Error {
+  noteCameraCommand(command);
+  const heard = cameraSaid(said);
+  const tail = heard ? ` Camera said: ${heard}` : "";
+  return new Error(`${detail} Command: ${command}.${tail}`);
+}
+
 export class RawRepl {
   private buffer = "";
   private raw: number[] = [];
@@ -319,6 +343,7 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
     for (let attempt = 0; attempt < attempts; attempt++) {
       log(`camera REPL interrupt baud ${baud} attempt ${attempt + 1}`);
       if (await tryRawBanner(repl, fast, bannerWait + attempt * (fast ? 40 : 400))) {
+        repl.paste = "no";
         log(`camera raw REPL ready at ${baud}`);
         return "raw";
       }
@@ -334,6 +359,7 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
       await waitForPromptOrOutput(repl, fast ? 40 : 12000);
       log(`camera waiting for the home screen after reset. ${CAMERA_HANG_MESSAGE}`);
       if (await tryRawBanner(repl, fast, bannerWait)) {
+        repl.paste = "no";
         log(`camera raw REPL ready at ${baud} after reset`);
         return "raw";
       }
@@ -348,19 +374,51 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
 }
 
 async function recoverRaw(repl: RawRepl): Promise<void> {
-  repl.paste = "no";
+  noteCameraCommand(RAW_REENTER_COMMAND);
+  repl.paste = "unknown";
   await repl.write("\x02");
   await sleep(80);
   await repl.write("\x03\x03");
   await sleep(120);
+  const interrupted = repl.peek();
   repl.take();
   await repl.write("\x01");
-  await repl.waitFor("raw REPL", 4000);
-  repl.take();
+  try {
+    await repl.waitFor("raw REPL", 4000);
+    repl.take();
+    repl.paste = "no";
+    return;
+  } catch {
+    const heard = `${interrupted} ${repl.peek()}`;
+    // Owner firmware answers Ctrl-C with KeyboardInterrupt and a soft reboot.
+    // The stock boot then needs longer than 4 s before raw REPL can answer.
+    if (/soft reboot|KeyboardInterrupt|HUENIT|CanMV/i.test(heard)) {
+      await sleep(1500);
+      repl.clear();
+      await repl.write("\x01");
+      try {
+        await repl.waitFor("raw REPL", 8000);
+        repl.take();
+        repl.paste = "no";
+        return;
+      } catch {
+        // Report the original re-entry command and the reboot bytes.
+      }
+    }
+    throw cameraCommandFailure(
+      RAW_REENTER_COMMAND,
+      'Camera did not answer "raw REPL".',
+      `${interrupted} ${repl.peek()}`,
+    );
+  }
 }
 
-/** Re-enter raw REPL after a `>` prompt or a broken paste exchange. */
+/** Stay in the raw REPL already opened for backup. Re-enter only when that session is gone. */
 export async function ensureRawRepl(repl: RawRepl): Promise<void> {
+  if (repl.paste === "yes" || repl.paste === "no") {
+    noteCameraCommand("raw REPL already open");
+    return;
+  }
   await recoverRaw(repl);
 }
 
@@ -512,18 +570,26 @@ async function rawWrite(repl: RawRepl, code: string): Promise<void> {
 }
 
 export async function execRaw(repl: RawRepl, code: string, timeoutMs = 8000, paste = true): Promise<string> {
-  if (paste && repl.paste !== "no") await pasteWrite(repl, code);
-  else await rawWrite(repl, code);
-  const reply = await repl.waitFor("\x04>", timeoutMs);
-  repl.take();
-  if (!reply.includes("OK")) {
-    throw new Error(reply.slice(0, 180) || "Camera raw mode failed.");
+  const command = code.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 2).join(" | ") || "exec";
+  noteCameraCommand(command);
+  try {
+    if (paste && repl.paste !== "no") await pasteWrite(repl, code);
+    else await rawWrite(repl, code);
+    const reply = await repl.waitFor("\x04>", timeoutMs);
+    repl.take();
+    if (!reply.includes("OK")) {
+      throw new Error(reply.slice(0, 180) || "Camera raw mode failed.");
+    }
+    const body = reply.replace(/^[\s\S]*OK/, "");
+    const [stdout, rest] = body.split("\x04");
+    const stderr = (rest ?? "").split("\x04")[0] ?? "";
+    if (stderr.trim()) throw new Error(stderr.trim());
+    return stdout ?? "";
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Camera raw mode failed.";
+    if (detail.includes("Command:")) throw error instanceof Error ? error : new Error(detail);
+    throw cameraCommandFailure(command, detail, repl.peek());
   }
-  const body = reply.replace(/^[\s\S]*OK/, "");
-  const [stdout, rest] = body.split("\x04");
-  const stderr = (rest ?? "").split("\x04")[0] ?? "";
-  if (stderr.trim()) throw new Error(stderr.trim());
-  return stdout ?? "";
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {

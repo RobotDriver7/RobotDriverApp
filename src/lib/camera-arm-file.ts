@@ -12,6 +12,8 @@ export const CAMERA_ARM_FILES = [
   "rd_find.py",
   "rd_job.py",
   "rd_ai.py",
+  "rd_lcd.py",
+  "safe_main.py",
   "main.py",
   "boot.py",
   "rd_version",

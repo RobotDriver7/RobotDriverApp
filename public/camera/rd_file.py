@@ -18,6 +18,8 @@ ALLOW = (
     "rd_find.py",
     "rd_job.py",
     "rd_ai.py",
+    "rd_lcd.py",
+    "safe_main.py",
     "rd_file.py",
     "rd_version",
 )

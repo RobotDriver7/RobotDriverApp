@@ -41,6 +41,9 @@ describe("shared tile and hero cards", () => {
     expect(css).toMatch(/-webkit-tap-highlight-color:\s*transparent/);
     expect(css).toMatch(/\.is-pressed/);
     expect(css).toMatch(/rd-ripple|@keyframes rd-ripple/);
+    expect(css).not.toMatch(/button:active \{ transform: scale/);
+    expect(css).not.toMatch(/transform: scale\(0\.975\)/);
+    expect(css).not.toMatch(/transform: scale\(0\.97\)/);
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/);
     expect(css).toMatch(/\.screen-enter/);
     expect(main).toMatch(/wirePress/);

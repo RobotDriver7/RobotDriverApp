@@ -82,7 +82,7 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
-import { pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { captureCameraBootOutput, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
 import { ARM_CAMERA_INSTALL_BLOCKED, cameraFileMatches, cameraRelaySupportsFiles, installCameraFilesThroughArm, queryCameraFileThroughArm } from "./lib/camera-arm-file";
 import { bluetoothPreviewAllowed, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
@@ -138,8 +138,10 @@ import {
   healCameraBootLauncher,
   restoreCameraBridge,
   cameraBootStillStarts,
+  cameraInstallWroteFiles,
   cameraInstallSupported,
   cameraInstallConnected,
+  cameraInstallReplReady,
   cameraInstallStatusText,
   inspectInstalledCamera,
   confirmCameraFilesPersisted,
@@ -163,7 +165,7 @@ import { advancedIsOn, applyAdvanced, friendlyDiagLine, friendlyUserStatus, full
 import { wirePress } from "./lib/press";
 import { markScreenEnter, paintThenLoad } from "./lib/nav-motion";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
-import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
+import { applyI18n, currentLang, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
 import { styleName } from "./lib/style-cards";
 import { markTipSeen, resetTutorialState, tourSeen, Tutorial } from "./lib/tutorial";
@@ -216,6 +218,13 @@ import {
   type FocusStripPlan,
   type FocusVariable,
 } from "./lib/focus-strip";
+import {
+  POWER_LADDER_SPEED_MM_MIN,
+  powerLadderGcode,
+  powerLadderLegend,
+  powerLadderPreviewLines,
+  powerLadderSize,
+} from "./lib/power-ladder";
 import {
   applyLaserCommand,
   emptyLaser,
@@ -343,7 +352,7 @@ import { MotionDiscarded, MotionQueue, assertAbsoluteMotionLine, isMotionLine } 
 import { drawReachMap } from "./lib/reach-map";
 import { previouslyGrantedPorts, requestArmPort, serialSupported, WebSerialPort } from "./lib/web-serial";
 import { FtdiPort, previouslyGrantedArmUsb, requestArmUsbDevice, webUsbSupported } from "./lib/ftdi";
-import { CameraUsbLink } from "./lib/camera-usb";
+import { CameraUsbLink, requestCameraUsbDevice } from "./lib/camera-usb";
 import { setTaughtBands } from "./lib/envelope";
 import { loadTaughtLimits, saveTaughtLimits, upsertTaughtBand } from "./lib/teach-limits";
 import { HOME_SAFE_POSE } from "./lib/protocol";
@@ -375,6 +384,20 @@ import {
 import { durationChip, durationLabel, renderAiHome, renderLearnHome, renderToolsHome, toolIcon } from "./lib/tools-ui";
 import { mountSimTools, openSimBurn, prefillSimBurn, syncSimTools } from "./lib/sim-tools-ui";
 import { aiProject, laserProject, type AiProject, type LaserProject } from "./lib/learn-projects";
+import { CAMERA_FIND_COMMAND, matFromCamFind, parseCamFound } from "./lib/camfind";
+import {
+  cameraCoinCommand,
+  cameraCoinTeachCommand,
+  coinPointMoves,
+  coinTallyText,
+  coinsForCurrency,
+  currencyForLanguage,
+  drawCoinMap,
+  parseCamCoinHeader,
+  parseCamCoins,
+  sortCoins,
+  type CoinTally,
+} from "./lib/coin-sort";
 import {
   CAMERA_CLASS_CLEAR,
   CAMERA_CLASS_RUN,
@@ -605,6 +628,7 @@ let paperCutJob = false;
 let focusVariable: FocusVariable = "z";
 let focusPlan: FocusStripPlan | null = null;
 let focusStripJob = false;
+let powerLadderJob = false;
 let focusPauseWait: (() => void) | null = null;
 let focusPauseCancelled = false;
 let focusHandZ = 0;
@@ -914,6 +938,21 @@ function realHardwareOpen(): boolean {
   return session.isOpen && (lastLink === "usb" || lastLink === "ble");
 }
 
+function mockHardwareOpen(): boolean {
+  return session.isOpen && lastLink === "mock";
+}
+
+function jogHardwareReady(): boolean {
+  return realHardwareOpen() || mockHardwareOpen();
+}
+
+let startupConnectOpen = false;
+let connectPopupShown = false;
+let liveConnectRequested = false;
+let livePromptOpen = false;
+let stayInMockUntilLive = false;
+let usbCameraInstallRequested = false;
+
 function refreshLinkChip(): void {
   const chip = document.getElementById("link-chip");
   if (!chip) return;
@@ -937,9 +976,23 @@ function refreshLinkChip(): void {
 }
 
 function refreshHardwarePrompts(): void {
-  const ready = realHardwareOpen();
-  document.getElementById("jog-connect-prompt")?.classList.toggle("hidden", ready);
-  document.getElementById("ai-connect-prompt")?.classList.toggle("hidden", ready);
+  const jogReady = jogHardwareReady();
+  const aiReady = realHardwareOpen();
+  document.getElementById("jog-connect-prompt")?.classList.toggle("hidden", jogReady);
+  document.getElementById("ai-connect-prompt")?.classList.toggle("hidden", aiReady);
+  refreshModePill();
+}
+
+function refreshModePill(): void {
+  const pill = document.getElementById("mode-pill");
+  if (!pill) return;
+  const onScreen = navRoot === "laser" || navRoot === "jog";
+  pill.classList.toggle("hidden", !onScreen);
+  const mode = realHardwareOpen() ? "live" : "mock";
+  pill.dataset.mode = mode;
+  pill.setAttribute("aria-checked", mode === "live" ? "true" : "false");
+  const label = pill.querySelector(".mode-pill-label");
+  if (label) label.textContent = mode === "live" ? "Live" : "Mock";
 }
 
 function introBlockingConnect(): boolean {
@@ -949,16 +1002,28 @@ function introBlockingConnect(): boolean {
 }
 
 function openConnectPopup(note?: string): void {
-  if (introBlockingConnect()) return;
+  if (introBlockingConnect() || plugBusy || cameraWorkBusy) return;
   const sheet = document.getElementById("connect-sheet");
   if (!sheet) return;
   if (note) {
     const copy = document.getElementById("connect-sheet-note");
     if (copy) copy.textContent = note;
   }
+  if (!sheet.classList.contains("hidden")) return;
   sheet.classList.remove("hidden");
   $("sheet-backdrop").classList.remove("hidden");
+  const card = sheet.querySelector(".connect-sheet-card");
+  if (card instanceof HTMLElement) card.scrollTop = 0;
+  connectPopupShown = true;
   syncModalLock();
+}
+
+function forceMockAfterConnectSkip(): void {
+  if (!startupConnectOpen) return;
+  startupConnectOpen = false;
+  liveConnectRequested = false;
+  if (realHardwareOpen()) return;
+  if (!mockHardwareOpen()) startMockMode();
 }
 
 function closeConnectPopup(): void {
@@ -967,15 +1032,36 @@ function closeConnectPopup(): void {
   const cautionOpen = !document.getElementById("caution-sheet")?.classList.contains("hidden");
   if (!disclaimerOpen && !cautionOpen) $("sheet-backdrop").classList.add("hidden");
   syncModalLock();
+  forceMockAfterConnectSkip();
 }
 
 function offerConnectPopup(note: string): void {
+  if (plugBusy || cameraWorkBusy) return;
   if (realHardwareOpen()) return;
   openConnectPopup(note);
-  if (lastLink === "mock" && session.isOpen) setLink("Mock is on for laser practice. Connect the real arm to continue.");
+  if (mockHardwareOpen()) setLink("Mock is on. Connect the real arm when you want Live.");
   void autoDetectHardware().then((found) => {
-    if (found) closeConnectPopup();
+    if (found && realHardwareOpen()) closeConnectPopup();
   });
+}
+
+function offerLiveSwitch(): void {
+  if (livePromptOpen || stayInMockUntilLive || liveConnectRequested) return;
+  if (!mockHardwareOpen()) return;
+  livePromptOpen = true;
+  $("live-switch-sheet").classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden");
+  syncModalLock();
+}
+
+function closeLiveSwitch(): void {
+  livePromptOpen = false;
+  $("live-switch-sheet").classList.add("hidden");
+  const connectOpen = !document.getElementById("connect-sheet")?.classList.contains("hidden");
+  const disclaimerOpen = !document.getElementById("disclaimer-sheet")?.classList.contains("hidden");
+  const cautionOpen = !document.getElementById("caution-sheet")?.classList.contains("hidden");
+  if (!connectOpen && !disclaimerOpen && !cautionOpen) $("sheet-backdrop").classList.add("hidden");
+  syncModalLock();
 }
 
 let armCameraSetupQueued = false;
@@ -993,6 +1079,11 @@ async function setupCameraAfterArm(): Promise<void> {
 }
 
 function afterArmConnected(kind: "usb" | "ble" | "mock"): void {
+  if (kind !== "mock") {
+    startupConnectOpen = false;
+    liveConnectRequested = false;
+    stayInMockUntilLive = false;
+  }
   refreshHomeMode();
   refreshHardwarePrompts();
   refreshLinkChip();
@@ -1029,6 +1120,11 @@ async function connectUsbArm(): Promise<void> {
 
 async function autoDetectHardware(): Promise<boolean> {
   if (realHardwareOpen()) return true;
+  if (mockHardwareOpen() && !liveConnectRequested) {
+    const waiting = await armIsWaiting();
+    if (waiting) offerLiveSwitch();
+    return false;
+  }
   try {
     if (nativeLinkActive()) {
       const devices = await listNativeUsb();
@@ -1072,13 +1168,31 @@ async function autoDetectHardware(): Promise<boolean> {
   return realHardwareOpen();
 }
 
+async function armIsWaiting(): Promise<boolean> {
+  try {
+    if (nativeLinkActive()) {
+      const devices = await listNativeUsb();
+      return devices.some((device) => usbRole(device) === "arm");
+    }
+    if (await previouslyGrantedArmUsb()) return true;
+    const ports = await previouslyGrantedPorts();
+    if (ports[0]) return true;
+  } catch {
+    return false;
+  }
+  return !!rememberedBleDevice();
+}
+
 async function beginHardwareConnect(): Promise<void> {
   showLaserHome();
+  if (connectPopupShown && !startupConnectOpen) return;
   const found = await autoDetectHardware();
   if (found) {
+    startupConnectOpen = false;
     closeConnectPopup();
     return;
   }
+  startupConnectOpen = true;
   openConnectPopup("RobotDriver looks for a connected arm and finishes the handshake on its own.");
 }
 
@@ -1310,6 +1424,8 @@ function syncSliderLabels(): void {
   $("power-out").textContent = `${Math.round(num("power"))}%`;
   $("feed-out").textContent = `${Math.round(num("feed"))} mm/min`;
   $("margin-out").textContent = `${num("margin")} mm`;
+  const laserOut = document.getElementById("laser-power-out");
+  if (laserOut) laserOut.textContent = `${Math.round(num("laser-power"))}%`;
 }
 
 function shownStatus(text: string): string {
@@ -1350,7 +1466,7 @@ function wireChrome(): void {
     scene?.applyTheme(next === "dark");
     updateAppState();
   });
-  for (const id of ["power", "feed", "margin"]) {
+  for (const id of ["power", "feed", "margin", "laser-power"]) {
     $(id).addEventListener("input", () => syncSliderLabels());
   }
   $("work-z").addEventListener("change", () => {
@@ -1629,12 +1745,13 @@ function drawPolylinePreview(
   const scale = Math.min((canvasWidth - pad * 2) / Math.max(1, width), (canvasHeight - pad * 2) / Math.max(1, height));
   const ox = (canvasWidth - width * scale) / 2;
   const oy = (canvasHeight - height * scale) / 2;
-  ctx.strokeStyle = "#2a2410";
   ctx.lineWidth = 1.6;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   for (const line of lines) {
     if (line.points.length < 2) continue;
+    const shade = line.power == null ? 1 : 0.22 + 0.78 * (Math.max(0, Math.min(100, line.power)) / 100);
+    ctx.strokeStyle = `rgba(42, 36, 16, ${shade.toFixed(3)})`;
     ctx.beginPath();
     line.points.forEach((point, index) => {
       const x = ox + point.x * scale;
@@ -1713,7 +1830,10 @@ function refreshDesignPreview(): void {
   ctx.fillStyle = "#5e6872";
   ctx.font = "12px sans-serif";
   ctx.fillText(`${size.widthMm.toFixed(0)} × ${size.heightMm.toFixed(0)} mm`, 10, canvas.height - 10);
-  $("file-meta").textContent = focusStripJob && focusPlan
+  if (powerLadderJob) ctx.fillText("5% to 100%, step 5%", 10, 16);
+  $("file-meta").textContent = powerLadderJob
+    ? `Power test ladder. ${powerLadderLegend()}`
+    : focusStripJob && focusPlan
     ? `${focusPlan.squares.length} focus squares. Stay with the arm, paper can ignite.`
     : designEditor === "snowflake" && $("snow-count").textContent
       ? `${$("snow-count").textContent}. Stay with the arm, paper can ignite.`
@@ -2415,7 +2535,19 @@ $("reconnect-usb").addEventListener("click", () => {
   })();
 });
 
+function requestLiveMode(): void {
+  stayInMockUntilLive = false;
+  if (realHardwareOpen()) {
+    refreshHomeMode();
+    return;
+  }
+  liveConnectRequested = true;
+  refreshHomeMode();
+  offerConnectPopup("Live uses the real HUENIT. Connect the arm.");
+}
+
 function startMockMode(): void {
+  liveConnectRequested = false;
   const camera = new URLSearchParams(location.search).get("mockCamera");
   const mode = camera === "missing" || camera === "silent" || camera === "bridge" ? camera : "stock";
   mockPicture = mode !== "missing" && mode !== "silent";
@@ -2434,14 +2566,40 @@ function startMockMode(): void {
 
 $("mock").addEventListener("click", () => startMockMode());
 $("mode-mock")?.addEventListener("click", () => startMockMode());
-$("mode-real")?.addEventListener("click", () => {
-  if (lastLink === "mock" && session.isOpen) $("disconnect").click();
-  refreshHomeMode();
-  if (!realHardwareOpen()) offerConnectPopup("Live uses the real HUENIT. Connect the arm.");
+$("mode-real")?.addEventListener("click", () => requestLiveMode());
+$("mode-pill")?.addEventListener("click", () => {
+  if (realHardwareOpen()) {
+    stayInMockUntilLive = true;
+    liveConnectRequested = false;
+    startMockMode();
+    return;
+  }
+  requestLiveMode();
+});
+$("live-switch-yes")?.addEventListener("click", () => {
+  closeLiveSwitch();
+  stayInMockUntilLive = false;
+  liveConnectRequested = true;
+  void preferRealArm();
+});
+$("live-switch-stay")?.addEventListener("click", () => {
+  stayInMockUntilLive = true;
+  liveConnectRequested = false;
+  closeLiveSwitch();
+});
+$("live-switch-sheet")?.addEventListener("click", (event) => {
+  if (event.target !== event.currentTarget) return;
+  stayInMockUntilLive = true;
+  liveConnectRequested = false;
+  closeLiveSwitch();
+});
+$("connect-sheet")?.addEventListener("click", (event) => {
+  if (event.target !== event.currentTarget) return;
+  closeConnectPopup();
 });
 $("link-chip")?.addEventListener("click", () => {
   if (realHardwareOpen()) openConnectPopup("The arm is connected.");
-  else if (lastLink === "mock" && session.isOpen) openConnectPopup("Mock is on for laser practice. Jog and AI Models need the real arm.");
+  else if (mockHardwareOpen()) openConnectPopup("Mock is on. Connect the real arm when you want Live.");
   else offerConnectPopup("Connect the arm.");
 });
 $("connect-sheet-close")?.addEventListener("click", () => closeConnectPopup());
@@ -2890,6 +3048,7 @@ function adoptVector(lines: Polyline[], width: number, height: number, name: str
 
 function setDesignImage(image: { data: Uint8ClampedArray; width: number; height: number }, name: string): void {
   focusStripJob = false;
+  powerLadderJob = false;
   if (!name.startsWith("qr:")) paperCutJob = false;
   if (addingAnother && layoutDoc.objects.length) {
     const traced = traceOutline(image.data, image.width, image.height, 150, 0);
@@ -2941,6 +3100,7 @@ function setDesignLines(lines: Polyline[], width: number, height: number, name: 
     focusStripJob = false;
     if (!name.startsWith("snowflake:") && name !== "paper-test-square") paperCutJob = false;
   }
+  if (name !== "power-ladder") powerLadderJob = false;
   designLines = { lines, width, height };
   designImage = null;
   gcodePreview = null;
@@ -2956,6 +3116,7 @@ function setDesignLines(lines: Polyline[], width: number, height: number, name: 
 
 async function readFile(file: File): Promise<void> {
   focusStripJob = false;
+  powerLadderJob = false;
   paperCutJob = false;
   const name = file.name;
   const meta = document.getElementById("file-meta");
@@ -3113,6 +3274,7 @@ function applyShapeDesign(): void {
 function openDesignEditor(kind: "text" | "shape" | "qr" | "snowflake"): void {
   designEditor = kind;
   focusStripJob = false;
+  powerLadderJob = false;
   if (kind !== "snowflake") paperCutJob = false;
   document.getElementById("paper-safety")?.classList.toggle("hidden", kind !== "snowflake");
   syncDesignEditors();
@@ -3851,9 +4013,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-jog]"))
     if (jogPointers.has(event.pointerId)) return;
     if (Date.now() < jogTapLockUntil || jogTapInFlight) return;
     const jogTab = !!button.closest("#tab-arm");
-    if (jogTab && !realHardwareOpen()) {
-      setJogStatus("Connect the arm first. Jog moves the real HUENIT.");
-      offerConnectPopup("Connect the arm first. Jog moves the real HUENIT.");
+    if (jogTab && !jogHardwareReady()) {
+      setJogStatus("Connect the arm, or switch to Mock, to jog.");
+      offerConnectPopup("Connect the arm, or switch to Mock, to jog.");
       return;
     }
     if (!jogTab && !session.isOpen) {
@@ -3942,9 +4104,9 @@ if (localStorage.getItem("huenit-jog-feel") === "normal") $<HTMLSelectElement>("
 
 $("home").addEventListener("click", () => {
   void (async () => {
-    if (!realHardwareOpen()) {
-      setJogStatus("Connect the arm first. Jog moves the real HUENIT.");
-      offerConnectPopup("Connect the arm first. Jog moves the real HUENIT.");
+    if (!jogHardwareReady()) {
+      setJogStatus("Connect the arm, or switch to Mock, to jog.");
+      offerConnectPopup("Connect the arm, or switch to Mock, to jog.");
       return;
     }
     try {
@@ -4058,48 +4220,56 @@ $("teach-clear").addEventListener("click", () => {
 });
 applyTaughtLimits();
 
-$("connect-camera-usb").addEventListener("click", () => {
-  void (async () => {
-    closeConnectPopup();
-    await refreshRealCameraUsb();
-    if (realCameraUsb || session.isOpen) {
-      await runCameraSetup(false);
+async function beginUsbCameraInstall(): Promise<void> {
+  startupConnectOpen = false;
+  closeConnectPopup();
+  if (plugBusy) return;
+  usbCameraInstallRequested = true;
+  openSetupAssistant("Plug the HUENIT camera into the phone, then allow USB.");
+  plugStatus("Plug the HUENIT camera into the phone and allow USB. Setup waits for the serial connection and a REPL reply before it installs anything.");
+  try {
+    try {
+      if (nativeLinkActive()) await requestNativeUsbAccess();
+      else if (webUsbSupported()) await requestCameraUsbDevice();
+      else if (!serialSupported()) {
+        plugStatus("USB camera needs the Android app or Chrome. Nothing was installed.");
+        return;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "USB permission was not granted.";
+      plugStatus(`${message} Plug the camera in and try USB camera again. Nothing was installed.`);
       return;
     }
-    if (!webUsbSupported() && !nativeLinkActive()) {
-      setLink("USB camera on a phone needs the Android app or Chrome.");
-      offerConnectPopup("Plug the camera into the phone only for setup, then put it back on the arm.");
+    await refreshRealCameraUsb();
+    if (!realCameraUsb && !serialSupported()) {
+      plugStatus("No camera serial port yet. Plug the HUENIT camera into the phone. The installer has not started.");
       return;
     }
     try {
-      await cameraLink?.close();
-      const link = new CameraUsbLink();
-      const label = await link.connect();
-      cameraLink = link;
-      setLink(label);
-      $("camera-status").textContent = `${label}. Waiting for a picture. ${CAMERA_START_SCRIPT}`;
-      const started = Date.now();
-      const timer = window.setInterval(() => {
-        const frame = cameraLink?.latestFrame();
-        if (frame) {
-          window.clearInterval(timer);
-          void showJpeg(frame);
-          $("camera-status").textContent = `Picture received from ${label}.`;
-        } else if (Date.now() - started > 6000) {
-          window.clearInterval(timer);
-          $("camera-status").textContent = `${label} is open, but no picture arrived. ${CAMERA_START_SCRIPT}`;
-        }
-      }, 200);
+      await connectCameraInstall(plugStatus, false, true);
     } catch (error) {
-      setLink(error instanceof Error ? error.message : "Could not open the camera USB port");
+      const message = error instanceof Error ? error.message : "The camera did not answer.";
+      plugStatus(`The camera serial connection or REPL did not answer. ${message} The installer did not start.`);
+      return;
     }
-  })();
+    if (!cameraInstallReplReady()) {
+      plugStatus("The camera serial port opened, but the REPL did not answer. The installer did not start.");
+      return;
+    }
+    await runCameraSetup(false);
+  } finally {
+    usbCameraInstallRequested = false;
+  }
+}
+
+$("connect-camera-usb").addEventListener("click", () => {
+  void beginUsbCameraInstall();
 });
 
 $("motors-off").addEventListener("click", () => {
-  if (!realHardwareOpen()) {
-    $("jog-status").textContent = "Connect the arm first. Jog moves the real HUENIT.";
-    offerConnectPopup("Connect the arm first. Jog moves the real HUENIT.");
+  if (!jogHardwareReady()) {
+    $("jog-status").textContent = "Connect the arm, or switch to Mock, to jog.";
+    offerConnectPopup("Connect the arm, or switch to Mock, to jog.");
     return;
   }
   void session.command(CMD_MOTORS_OFF, 5000).then(() => {
@@ -4109,9 +4279,9 @@ $("motors-off").addEventListener("click", () => {
   });
 });
 $("motors-on").addEventListener("click", () => {
-  if (!realHardwareOpen()) {
-    $("jog-status").textContent = "Connect the arm first. Jog moves the real HUENIT.";
-    offerConnectPopup("Connect the arm first. Jog moves the real HUENIT.");
+  if (!jogHardwareReady()) {
+    $("jog-status").textContent = "Connect the arm, or switch to Mock, to jog.";
+    offerConnectPopup("Connect the arm, or switch to Mock, to jog.");
     return;
   }
   void sendLines([CMD_MOTORS_ON, "M1008 A1", "G90"]).then(() => {
@@ -4150,7 +4320,7 @@ $("laser-guide").addEventListener("click", () => {
   })();
 });
 
-const MODAL_IDS = ["more-sheet", "setup-sheet", "interrupt-sheet", "burn-safety", "plug-sheet", "picker-sheet", "help-sheet", "disclaimer-sheet", "caution-sheet", "connect-sheet"];
+const MODAL_IDS = ["more-sheet", "setup-sheet", "interrupt-sheet", "burn-safety", "plug-sheet", "picker-sheet", "help-sheet", "disclaimer-sheet", "caution-sheet", "connect-sheet", "live-switch-sheet"];
 let modalLockY = 0;
 let modalLocked = false;
 
@@ -4191,11 +4361,17 @@ function syncModalLock(): void {
 }
 
 function closeSheets(): void {
+  const liveWasOpen = !document.getElementById("live-switch-sheet")?.classList.contains("hidden");
   $("more-sheet").classList.add("hidden");
   $("help-sheet").classList.add("hidden");
   $("setup-sheet").classList.add("hidden");
-  document.getElementById("connect-sheet")?.classList.add("hidden");
+  document.getElementById("live-switch-sheet")?.classList.add("hidden");
   document.getElementById("picker-sheet")?.classList.add("hidden");
+  if (liveWasOpen) {
+    livePromptOpen = false;
+    stayInMockUntilLive = true;
+    liveConnectRequested = false;
+  }
   $("more-toggle").setAttribute("aria-expanded", "false");
   stopSetupScan();
   syncModalLock();
@@ -4267,6 +4443,10 @@ function resetPageScroll(): void {
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
   document.querySelector("main")?.scrollTo(0, 0);
+  for (const id of ["laser-side", "jog-card", "laser-card"]) {
+    const pane = document.getElementById(id);
+    if (pane) pane.scrollTop = 0;
+  }
 }
 
 function renderNav(): void {
@@ -4372,14 +4552,12 @@ function showRoot(root: typeof navRoot): void {
     showTab("arm");
     renderPose();
     refreshHardwarePrompts();
-    if (!realHardwareOpen()) offerConnectPopup("Connect the arm first. Jog moves the real HUENIT.");
     return;
   }
   if (root === "ai") {
     showTab("ai");
     renderAiHome(activeAiProject?.id ?? "");
     refreshHardwarePrompts();
-    if (!realHardwareOpen()) offerConnectPopup("Connect the arm first. AI Models uses the real camera through the arm.");
     return;
   }
   if (root === "tools") {
@@ -4423,6 +4601,7 @@ function showTab(name: string, flow = ""): void {
     previewSceneLive = name === "preview";
     burnSceneLive = name === "run";
     if (name === "arm") renderPose();
+    refreshHardwarePrompts();
     resetPageScroll();
     tutorial?.dismissTip();
     markScreenEnter($(`tab-${name}`));
@@ -4447,6 +4626,7 @@ function showTab(name: string, flow = ""): void {
       void showCameraHeapLog();
     }
     tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
+    if (document.documentElement.dataset.landscape === "on" && window.innerWidth > window.innerHeight) resetPageScroll();
   });
 }
 
@@ -4590,10 +4770,10 @@ function refreshHomeMode(): void {
   if (mode) mode.textContent = mock ? "Mock mode" : real ? "Live arm connected" : "Not connected";
   if (note) {
     note.textContent = mock
-      ? "Mock is for laser practice. The pretend arm stays on this phone. Jog and AI Models still need the real HUENIT."
+      ? "Mock is for practice. The pretend arm stays on this phone. Jog moves the simulated arm."
       : real
         ? "The real arm is connected. The picture above is only a still. Watch the moving arm on the Burn tab."
-        : "Mock practices laser work on this phone. Live uses the real HUENIT.";
+        : "Mock practices on this phone. Live uses the real HUENIT.";
   }
   document.getElementById("mode-mock")?.classList.toggle("active", mock);
   document.getElementById("mode-real")?.classList.toggle("active", !mock);
@@ -6169,7 +6349,7 @@ function noteSetupDetail(text: string): void {
   const line = text.replace(/\s+/g, " ").trim();
   if (!line) return;
   setupDetailLines.push(line);
-  if (setupDetailLines.length > 80) setupDetailLines.shift();
+  if (setupDetailLines.length > 120) setupDetailLines.shift();
   const previous = log.textContent === "No setup details yet." ? "" : `${log.textContent}\n`;
   log.textContent = `${previous}${line}`.split("\n").slice(-40).join("\n");
 }
@@ -7004,6 +7184,20 @@ function generateDesign(): void {
     );
     return;
   }
+  if (powerLadderJob) {
+    setLaserDialect(currentDialect(), currentScale());
+    const place = placementFromInputs();
+    loadGcode(
+      powerLadderGcode(place, {
+        scale: currentScale(),
+        travelFeed: 3000,
+        z: num("work-z") || 0,
+        speedMmMin: POWER_LADDER_SPEED_MM_MIN,
+      }),
+      "power-ladder.gcode",
+    );
+    return;
+  }
   setLaserDialect(currentDialect(), currentScale());
   const blocked = placementOutside();
   if (blocked) {
@@ -7482,6 +7676,7 @@ function paintAiProject(): void {
     capture?.classList.add("hidden");
     return;
   }
+  paintCoinPanel(project.feature === "coin");
   if (project.feature === "teach") {
     const label = project.labels[aiTeachLabel] || project.labels[0] || "object";
     const have = aiTeachCounts.get(label) ?? 0;
@@ -7494,10 +7689,34 @@ function paintAiProject(): void {
   renderAiHome(project.id);
 }
 
+function openPowerLadder(): void {
+  const preset = findPreset("softwood", customPresets);
+  if (preset) applyPreset(preset);
+  $<HTMLInputElement>("feed").value = String(POWER_LADDER_SPEED_MM_MIN);
+  syncSliderLabels();
+  const size = powerLadderSize();
+  powerLadderJob = true;
+  setDesignLines(powerLadderPreviewLines(), size.widthMm, size.heightMm, "power-ladder");
+  writePlacement({
+    ...placementFromInputs(),
+    widthMm: size.widthMm,
+    heightMm: size.heightMm,
+  });
+  generateDesign();
+  showTab("place", "design");
+  $("design-card").classList.remove("hidden");
+  $("preview-card").classList.add("hidden");
+  $("file-meta").textContent = `Power test ladder. ${powerLadderLegend()}`;
+  prefillSimBurn("wood", 100, POWER_LADDER_SPEED_MM_MIN, true);
+}
+
 function openLaserProject(project: LaserProject): void {
   const preset = findPreset(project.presetId, customPresets);
   if (preset) applyPreset(preset);
-  if (project.design.kind === "text") {
+  if (project.design.kind === "ladder") {
+    openPowerLadder();
+    return;
+  } else if (project.design.kind === "text") {
     $<HTMLInputElement>("design-text").value = project.design.text;
     openDesignEditor("text");
   } else if (project.design.kind === "shape") {
@@ -7525,12 +7744,75 @@ function openAiProject(project: AiProject): void {
   paintAiProject();
 }
 
-async function ensureCameraLink(): Promise<void> {
-  if (!realHardwareOpen()) {
+async function ensureCameraLink(allowMock = false): Promise<void> {
+  if (!realHardwareOpen() && !(allowMock && mockHardwareOpen())) {
     offerConnectPopup("Connect the arm first. AI Models uses the real camera through the arm.");
     throw new Error("Connect the arm first. AI Models uses the real camera through the arm.");
   }
   await session.command(CAMERA_START_COMMAND, 4000);
+}
+
+let lastCoinTally: CoinTally | null = null;
+
+function paintCoinPanel(show: boolean): void {
+  const panel = document.getElementById("ai-coin-panel");
+  panel?.classList.toggle("hidden", !show);
+  if (!show) return;
+  const select = document.getElementById("ai-coin-teach-kind") as HTMLSelectElement | null;
+  if (!select) return;
+  const currency = currencyForLanguage(currentLang());
+  select.innerHTML = coinsForCurrency(currency).map((kind) => `<option value="${kind.id}">${kind.label}</option>`).join("");
+}
+
+async function runCoinSorter(): Promise<void> {
+  await ensureCameraLink(true);
+  const currency = currencyForLanguage(currentLang());
+  let homography = null;
+  try {
+    const findLines: string[] = [];
+    const stopFind = session.onLine((line) => findLines.push(line));
+    try {
+      const reply = await session.command(CAMERA_FIND_COMMAND, 8000);
+      findLines.push(...reply.lines);
+    } finally {
+      stopFind();
+    }
+    const found = findLines.map(parseCamFound).find((item) => item);
+    homography = found ? matFromCamFind(found)?.homography ?? null : null;
+  } catch {
+    homography = null;
+  }
+  const lines: string[] = [];
+  const stop = session.onLine((line) => { lines.push(line); });
+  try {
+    const reply = await session.command(cameraCoinCommand(currency), 8000);
+    lines.push(...reply.lines);
+    const started = Date.now();
+    while (Date.now() - started < 1800) {
+      if (parseCamCoins(lines).length || lines.some((line) => /\bCAMERR\b/i.test(line))) break;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  } finally {
+    stop();
+  }
+  const error = lines.find((line) => /\bCAMERR\b/i.test(line));
+  if (error) throw new Error("The camera could not finish the coin check.");
+  const coins = parseCamCoins(lines);
+  const header = lines.map(parseCamCoinHeader).find((item) => item);
+  if (header && !homography) {
+    for (const coin of coins) {
+      if (!(coin.diameterMm > 0) && header.mmPerPx > 0) coin.diameterMm = coin.diameterPx * header.mmPerPx;
+    }
+  }
+  const tally = sortCoins(coins, currency, homography);
+  lastCoinTally = tally;
+  paintCoinPanel(true);
+  const canvas = document.getElementById("ai-coin-map") as HTMLCanvasElement | null;
+  if (canvas) drawCoinMap(canvas, tally);
+  const text = coinTallyText(tally, currentLang());
+  $("ai-coin-tally").textContent = text;
+  $("ai-result").textContent = text;
+  document.getElementById("ai-coin-panel")?.scrollIntoView({ block: "nearest" });
 }
 
 async function askCameraAi(command: string): Promise<string[]> {
@@ -7567,6 +7849,10 @@ async function runAiProject(): Promise<void> {
     const lines = await askCameraAi(cameraColorCommand(project.color || ""));
     const hit = lines.map(parseCameraAiLine).find((item) => item?.kind === "color");
     $("ai-result").textContent = hit ? friendlyAiResult(hit) : "The camera did not return a color.";
+    return;
+  }
+  if (project.feature === "coin") {
+    await runCoinSorter();
     return;
   }
   if (project.feature === "face") {
@@ -7649,6 +7935,33 @@ $("ai-project-grid")?.addEventListener("click", (event) => {
 $("ai-run")?.addEventListener("click", () => {
   void runAiProject().catch((error: unknown) => {
     $("ai-result").textContent = error instanceof Error ? error.message : "The camera check stopped.";
+  });
+});
+$("ai-coin-point")?.addEventListener("click", () => {
+  void (async () => {
+    if (!lastCoinTally?.coins.length) throw new Error("Run Coin sorter first.");
+    if (!jogHardwareReady()) {
+      offerConnectPopup("Connect the arm first. Point to each needs the arm.");
+      throw new Error("Connect the arm first. Point to each needs the arm.");
+    }
+    const poseZ = 30;
+    const pose = layoutPose();
+    const placed = lastCoinTally.coins.map((coin) => coin.matMm ? { ...coin, matMm: matMmToArm(pose, coin.matMm) } : coin);
+    await sendLines(coinPointMoves(placed, poseZ));
+    $("ai-result").textContent = "Pointed to each coin with the laser off.";
+  })().catch((error: unknown) => {
+    $("ai-result").textContent = error instanceof Error ? error.message : "Point to each stopped.";
+  });
+});
+$("ai-coin-teach")?.addEventListener("click", () => {
+  void (async () => {
+    const select = document.getElementById("ai-coin-teach-kind") as HTMLSelectElement | null;
+    const label = select?.value || "coin";
+    await ensureCameraLink(true);
+    await session.command(cameraCoinTeachCommand(label), 6000);
+    $("ai-result").textContent = `Saved a ${label.replace(/-/g, " ")} example. Teach can refine the next count.`;
+  })().catch((error: unknown) => {
+    $("ai-result").textContent = error instanceof Error ? error.message : "Could not save that coin example.";
   });
 });
 $("ai-capture")?.addEventListener("click", () => {
@@ -8872,7 +9185,7 @@ function fitDetectedWorkpiece(): boolean {
   const size = designSize();
   const margin = Math.max(3, num("margin") || 3);
   const fitted = fitDesignToShape(oriented, size.width, size.height, margin, "centroid");
-  const trueSizeJob = focusStripJob || snowFill;
+  const trueSizeJob = focusStripJob || powerLadderJob || snowFill;
   if (trueSizeJob) {
     const scale = fitted && size.width > 0 ? fitted.widthMm / size.width : 0;
     if (fitted && scale >= 0.98) {
@@ -8895,7 +9208,9 @@ function fitDetectedWorkpiece(): boolean {
     applySurfaceZ(center);
     $("work-measure").textContent = focusStripJob
       ? "Focus strip kept at 1 inch squares on the mat."
-      : "Sheet fill kept at full size on the mat.";
+      : powerLadderJob
+        ? "Power test ladder kept at 1 inch lines on the mat."
+        : "Sheet fill kept at full size on the mat.";
     return true;
   }
   if (!fitted) {
@@ -9416,7 +9731,17 @@ async function applyCamShape(result: CamShapeResult): Promise<boolean> {
   rectifiedCache = null;
   mapLayerKey = "";
   if (lastLink === "mock" && !viewImage) showRgba(renderPhotoMat());
-  writePlacement(fitted);
+  const trueSizeJob = focusStripJob || powerLadderJob || snowFill;
+  if (trueSizeJob) {
+    const scale = size.width > 0 ? fitted.widthMm / size.width : 0;
+    if (scale < 0.98) workpieceArmOutline = [];
+    writePlacement({ ...fitted, widthMm: size.width, heightMm: size.height });
+    if (powerLadderJob) $("work-measure").textContent = "Power test ladder kept at 1 inch lines on the mat.";
+    else if (focusStripJob) $("work-measure").textContent = "Focus strip kept at 1 inch squares on the mat.";
+    else $("work-measure").textContent = "Sheet fill kept at full size on the mat.";
+  } else {
+    writePlacement(fitted);
+  }
   rememberPlacementDefault(true);
   applySurfaceZ(center);
   paintShapeConfidence(result);
@@ -10608,7 +10933,10 @@ function wireHelp(): void {
     $("help-sheet-close").focus();
   });
   $("help-sheet-close").addEventListener("click", () => closeSheets());
-  $("sheet-backdrop").addEventListener("click", () => closeSheets());
+  $("sheet-backdrop").addEventListener("click", () => {
+    closeSheets();
+    if (!document.getElementById("connect-sheet")?.classList.contains("hidden")) closeConnectPopup();
+  });
   $("connect-next").addEventListener("click", () => {
     showTab("place", "design");
     $("design-card").classList.remove("hidden");
@@ -11152,7 +11480,7 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
   return {
     steps: [
       { id: "status", target: "#link-chip", title: t("tour.statusTitle"), body: t("tour.statusBody"), prepare: () => showLaserHome() },
-      { id: "connect", target: "#mode-switch", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showLaserHome() },
+      { id: "connect", target: "#mode-pill", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showLaserHome() },
       { id: "laser", target: "[data-root='laser']", title: "Laser", body: "**Laser holds Design, Preview, and Burn.** Open a Laser project from Learn when you want the settings filled in.", prepare: () => showLaserHome() },
       { id: "jog", target: "[data-root='jog']", title: t("tour.jogTitle"), body: t("tour.jogBody"), prepare: () => showRoot("jog") },
       { id: "design", target: "#design-card", title: t("tour.designTitle"), body: t("tour.designBody"), prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
@@ -11166,7 +11494,7 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
       { id: "help", target: "[data-root='help']", title: t("tour.helpTitle"), body: t("tour.helpBody"), prepare: () => showRoot("help") },
     ],
     tips: {
-      connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody"), target: "#mode-switch" },
+      connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody"), target: "#mode-pill" },
       design: { id: "design", title: t("tour.designTitle"), body: t("tour.designBody"), target: "#design-card" },
       preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody"), target: "#place-guide" },
       arm: { id: "arm", title: t("tour.jogTitle"), body: t("tour.jogBody"), target: ".jog-pad" },
@@ -11180,8 +11508,8 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
 
 function mockTutorialSteps(): ConstructorParameters<typeof Tutorial>[0] {
   return [
-    { id: "mock-mode", target: "#mode-switch", title: "Practice in Mock", body: "**Mock stays on this phone.** The real HUENIT does not move. *Tap Live when you want the machine.*", prepare: () => { showLaserHome(); startMockMode(); } },
-    { id: "mock-jog", target: "#mode-switch", title: "Mock stays on Laser", body: "**Mock practices laser work.** Jog and AI Models wait for the real arm.", prepare: () => showLaserHome() },
+    { id: "mock-mode", target: "#mode-pill", title: "Practice in Mock", body: "**Mock stays on this phone.** The real HUENIT does not move. *Tap Live when you want the machine.*", prepare: () => { showLaserHome(); startMockMode(); } },
+    { id: "mock-jog", target: "#mode-pill", title: "Jog in Mock", body: "**Mock can jog the simulated arm.** AI Models still waits for the real camera through the arm.", prepare: () => showRoot("jog") },
     { id: "mock-design", target: "#design-card", title: "Choose a design", body: "**Pick Hello, a shape, or a photo.** This is what you will place.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
     { id: "mock-camera", target: "#place-guide", title: "Place it on the mat", body: "**Leave the camera on the arm.** Connect the phone to the arm with USB or Bluetooth, then Auto-position. *Review the confidence, then fine-tune.*", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
     { id: "mock-burn", target: "#burn-sim, #run", title: "Watch the burn", body: "**The arm picture follows the job.** Mock simulates the move.", prepare: () => showTab("run", "burn") },
@@ -11217,7 +11545,7 @@ function finishTutorialOnHome(): void {
   const settle = () => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     const card = document.querySelector<HTMLElement>("#home-hero");
-    const mode = document.getElementById("mode-switch");
+    const mode = document.getElementById("mode-pill");
     const cardBox = card?.getBoundingClientRect();
     const modeBox = mode?.getBoundingClientRect();
     const cardInView = !!cardBox && cardBox.top < window.innerHeight - 80 && cardBox.bottom > 80;
@@ -11297,7 +11625,9 @@ function wireBrand(): void {
         void fetch("/samples/star.svg")
           .then((response) => response.text())
           .then((text) => readFile(new File([text], "star.svg", { type: "image/svg+xml" })));
+        return;
       }
+      if (sample === "ladder") openPowerLadder();
     });
   }
 }
@@ -11495,13 +11825,13 @@ function showCameraSetupResult(launchedWithoutReply: boolean, reason = ""): void
   showCameraButtonHelp(false);
   $("plug-result").classList.remove("hidden");
   $("plug-result-heard").textContent = `Last heard: ${cameraTraceLastHeard()}`;
-  const installFailed = /Install update failed|boot write failed|ENOENT|phone backup/i.test(reason);
+  const installFailed = /Install update failed|boot write failed|ENOENT|phone backup|Command:/i.test(reason);
   const technicalTry = installFailed
     ? `${reason} Retry or Share report.`
     : launchedWithoutReply
       ? "The camera script was started, but no reply arrived. Retry, share the report, or finish anyway."
       : "No script reply arrived. Keep the camera on the phone USB, then Retry or Share report.";
-  $("plug-result-try").textContent = advancedIsOn()
+  $("plug-result-try").textContent = installFailed || advancedIsOn()
     ? technicalTry
     : "That step did not finish. Retry, or share the report.";
   $("plug-result-finish").classList.toggle("hidden", !launchedWithoutReply);
@@ -11593,9 +11923,37 @@ async function checkCameraReplyInBackground(): Promise<void> {
   }
 }
 
-async function finishCameraFrame(_mock: boolean): Promise<void> {
+async function captureSetupBootOutput(mock: boolean): Promise<void> {
+  const heard: string[] = [];
+  if (session.isOpen) {
+    const stop = session.onLine((line) => heard.push(line));
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, mock ? 40 : 1800));
+    } finally {
+      stop();
+    }
+  }
+  try {
+    const usb = await captureCameraBootOutput(mock, mock ? 40 : 2200);
+    if (usb) heard.push(usb);
+  } catch (error) {
+    heard.push(error instanceof Error ? error.message : "Camera USB boot output was not captured.");
+  }
+  try {
+    const crash = await readCameraCrashLog(mock ? 200 : 1500);
+    if (crash) heard.push(crash);
+  } catch {
+    // The crash log is extra. Boot text is the setup report's main camera record.
+  }
+  const boot = heard.map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).join(" | ");
+  noteSetupDetail(`Camera boot output: ${boot || "no boot bytes"}`);
+  noteCameraTrace("launch", `boot output ${boot || "none"}`);
+}
+
+async function finishCameraFrame(mock: boolean): Promise<void> {
   showCameraButtonHelp(false);
   showCameraUpdateWarning(false);
+  await captureSetupBootOutput(mock);
   plugStatus("Installed, launch sent.");
 }
 
@@ -11791,7 +12149,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   try {
     setPlugStep("open", "active");
     stopCameraPhoneHeartbeat();
-    if (!mock && !realCameraUsb && session.isOpen) {
+    if (!mock && !realCameraUsb && session.isOpen && !usbCameraInstallRequested) {
       await runArmCameraSetup();
       await finishCameraFrame(false);
       setPlugStep("done", "done");
@@ -11803,8 +12161,13 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       return;
     }
     let running: { version: number | null; baud: number; line: string } | null = null;
-    let replReady = mock;
+    let replReady = mock || cameraInstallReplReady();
     let stockHome = false;
+    if (!mock && usbCameraInstallRequested && !cameraInstallReplReady()) {
+      plugStatus("The camera serial connection or REPL did not answer. The installer did not start.");
+      setPlugStep("open", "fail");
+      return;
+    }
     if (!mock) {
       const first = await runCameraFirstStep({
         probe: async () => {
@@ -11900,21 +12263,35 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         }, 3);
         if (!result.version) throw new Error("The camera did not report the new version.");
       } catch (error) {
-        setPlugStep("verify", "fail");
+        setPlugStep("install", "fail");
         const reason = error instanceof Error ? error.message : "install failed";
-        plugStatus(cameraConnectFailure("Install update", reason));
-        await connectCameraInstall(plugStatus, mock, !mock);
-        if (await cameraBootStillStarts(plugStatus, mock)) {
-          plugStatus(`${cameraConnectFailure("Install update", reason)} The camera boot.py was left unchanged.`);
-        } else {
+        const report = cameraConnectFailure("Install update", reason);
+        plugStatus(report);
+        const rebootMiss = /did not answer "raw REPL"|soft reboot|KeyboardInterrupt/i.test(reason);
+        if (!cameraInstallWroteFiles() && rebootMiss) {
+          plugStatus(`${report} No camera file was written. The camera was left to return to the stock screen.`);
+        } else if (cameraInstallWroteFiles()) {
           try {
             await restoreCameraBridge(plugStatus, mock);
+            plugStatus(`${report} Stock camera software was restored so the screen does not stay white.`);
           } catch (restoreError) {
             const restoreReason = restoreError instanceof Error ? restoreError.message : "restore failed";
-            plugStatus(`${cameraConnectFailure("Install update", reason)} Restore stopped. ${restoreReason}`);
+            plugStatus(`${report} Restore stopped. ${restoreReason}`);
+          }
+        } else {
+          await connectCameraInstall(plugStatus, mock, !mock);
+          if (await cameraBootStillStarts(plugStatus, mock)) {
+            plugStatus(`${report} The camera boot.py was left unchanged.`);
+          } else {
+            try {
+              await restoreCameraBridge(plugStatus, mock);
+            } catch (restoreError) {
+              const restoreReason = restoreError instanceof Error ? restoreError.message : "restore failed";
+              plugStatus(`${report} Restore stopped. ${restoreReason}`);
+            }
           }
         }
-        throw new Error(cameraConnectFailure("Install update", reason));
+        throw new Error(report);
       }
       noteCameraTrace("launch", "launch path: delayed boot start after install");
       cameraLaunchAttempted = true;
@@ -12012,6 +12389,11 @@ async function runCameraSetup(mock: boolean): Promise<void> {
       showPlugButton("plug-restore", true);
     }
     logBle(`setup camera failed: ${message}`);
+    try {
+      await captureSetupBootOutput(mock);
+    } catch {
+      noteSetupDetail("Camera boot output: capture failed");
+    }
     const failed = plugSteps.find((step) => step.state === "fail");
     void rememberDiagRun("failed", failed?.label || "Camera setup");
   } finally {
@@ -12120,12 +12502,25 @@ async function handleUsbAttach(device: UsbIdentity & { id?: string; permitted?: 
     const permitted = await permitNativeUsb(device.id);
     device = { ...device, ...permitted, permitted: true };
   }
-  if (usbRole(device) === "camera") await runCameraSetup(false);
-  else await preferRealArm();
+  if (usbRole(device) === "camera") {
+    if (plugBusy) return;
+    plugStatus("Camera USB is plugged in. Allow USB, then setup waits for the REPL before installing.");
+    await beginUsbCameraInstall();
+    return;
+  }
+  if (mockHardwareOpen() && !liveConnectRequested) {
+    offerLiveSwitch();
+    return;
+  }
+  await preferRealArm();
 }
 
 async function preferRealArm(): Promise<void> {
   if (session.isOpen && lastLink === "usb") return;
+  if (session.isOpen && lastLink === "mock" && !liveConnectRequested) {
+    offerLiveSwitch();
+    return;
+  }
   if (session.isOpen && lastLink === "mock") {
     $("disconnect").click();
     await new Promise((resolve) => setTimeout(resolve, 200));

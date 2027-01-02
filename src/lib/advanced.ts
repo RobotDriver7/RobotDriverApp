@@ -25,6 +25,7 @@ export function advancedIsOn(root: HTMLElement = document.documentElement): bool
 export function friendlyUserStatus(text: string, advanced = false): string {
   const line = text.replace(/\s+/g, " ").trim();
   if (advanced || !line) return line;
+  if (/Command:|Install update failed|did not answer "raw REPL"/i.test(line)) return line;
   if (/ENOENT|Traceback|boot\.py|\/flash|\/sd\b|baud|REPL|VID|PID|0x[0-9a-f]+/i.test(line) && /fail|error|stopped|could not|did not/i.test(line)) {
     return "That step did not finish. Try again, or share the report.";
   }

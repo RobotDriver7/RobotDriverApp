@@ -14,7 +14,6 @@ for k in (1, 2, 3):
 OPEN += [25 + p for p in OPEN]
 SHUT = [10, 11, 12, 13, 14, 35, 36, 37, 38, 39]
 
-
 def draw(c, shut, rec, dot, scale=1):
     for i in range(50):
         led.setColor(i, 0, 0, 0)
@@ -25,11 +24,19 @@ def draw(c, shut, rec, dot, scale=1):
         led.setColor(37, int(160 * scale), 0, 0)
     led.show()
 
+u = None
+try:
+    fm.register(6, fm.fpioa.UART1_TX, force=True)
+    fm.register(7, fm.fpioa.UART1_RX, force=True)
+    u = UART(UART.UART1, 115200, 8, 1, 0, timeout=20, read_buf_len=2048)
+    led.init()
+except Exception as e:
+    try:
+        import menu
+        menu.show_error(e, "uart")
+    except Exception:
+        pass
 
-fm.register(6, fm.fpioa.UART1_TX, force=True)
-fm.register(7, fm.fpioa.UART1_RX, force=True)
-u = UART(UART.UART1, 115200, 8, 1, 0, timeout=20, read_buf_len=2048)
-led.init()
 try:
     import gc
     gc.collect()
@@ -50,7 +57,11 @@ except Exception as e:
             f.close()
         except Exception:
             pass
-
+    try:
+        import menu
+        menu.show_error(e, "menu")
+    except Exception:
+        pass
 
 usb_ports = []
 reply_port = None
@@ -69,15 +80,12 @@ try:
     usb_ports.append(UART(UART.UART2, 115200, 8, 0, 0, timeout=20, read_buf_len=2048))
 except Exception:
     pass
-usb = usb_ports[0] if usb_ports else None
-
-
 def send(text):
     if reply_port:
         reply_port.write((text + "\n").encode())
         return
-    u.write(("M118 P0 " + text + "\n").encode())
-
+    if u:
+        u.write(("M118 P0 " + text + "\n").encode())
 
 def send_wait(text):
     if reply_port:
@@ -99,9 +107,7 @@ def send_wait(text):
                 return True
     return False
 
-
 SENSOR_OK = False
-
 
 def ensure_sensor():
     global SENSOR_OK
@@ -110,19 +116,9 @@ def ensure_sensor():
         if menu and menu.state.get("sensor"):
             SENSOR_OK = True
             return
-        sensor.reset()
-        sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(sensor.QVGA)
-        try:
-            sensor.set_windowing((320, 240))
-        except Exception:
-            pass
-        sensor.run(1)
-        sensor.set_vflip(1)
-        sensor.set_hmirror(1)
+        import rd_lcd
+        rd_lcd.sensor_on()
         SENSOR_OK = True
-        for _ in range(8):
-            sensor.snapshot()
         try:
             import rd_heap
             rd_heap.log("sensor")
@@ -135,12 +131,10 @@ def ensure_sensor():
         except Exception:
             pass
 
-
 def _save_jpeg(img, quality):
     img.compress(quality=quality)
     img.save("/flash/rd.jpg")
     img = None
-
 
 def _jpeg_size():
     f = open("/flash/rd.jpg", "rb")
@@ -148,7 +142,6 @@ def _jpeg_size():
     n = f.tell()
     f.close()
     return n
-
 
 def snap(q, half):
     import sensor, ubinascii
@@ -204,8 +197,6 @@ def snap(q, half):
     except Exception:
         pass
 
-
-
 def find_work():
     import gc
     gc.collect()
@@ -217,44 +208,35 @@ def find_work():
     import rd_find
     return rd_find.find_work()
 
-
 def load_lab():
     import rd_find
     return rd_find.load_lab()
-
 
 def save_reg(ox, oy, ang, scale):
     import rd_find
     return rd_find.save_reg(ox, oy, ang, scale)
 
-
 def load_reg():
     import rd_find
     return rd_find.load_reg()
-
 
 def sample_lab():
     import rd_find
     return rd_find.sample_lab()
 
-
 def calibrate_lab():
     import rd_find
     return rd_find.calibrate_lab()
 
-
 JOB = {"chunks": [], "params": None, "design": None, "stop": False, "laser": False, "last": 0}
-
 
 def _laser_off():
     import rd_job
     return rd_job._laser_off()
 
-
 def assemble_job(expected):
     import rd_job
     return rd_job.assemble_job(expected)
-
 
 def run_job():
     import gc
@@ -266,9 +248,6 @@ def run_job():
         pass
     import rd_job
     return rd_job.run_job()
-
-
-
 
 load_lab()
 col = COLORS["green"]
@@ -296,10 +275,8 @@ try:
 except Exception:
     pass
 
-
 def ai_owns(text):
-    return text[:7] == "CAMFACE" or text[:8] in ("CAMCOLOR", "CAMCLASS")
-
+    return text[:7] in ("CAMFACE", "CAMCOIN") or text[:8] in ("CAMCOLOR", "CAMCLASS")
 
 def crash_text():
     try:
@@ -310,13 +287,11 @@ def crash_text():
     except Exception:
         return ""
 
-
 def pong_line(token):
     note = crash_text()
     if note:
         return "CAMPONG " + token + " v%d ERR %s" % (BRIDGE_VERSION, note[:70])
     return "CAMPONG " + token + " v%d" % BRIDGE_VERSION
-
 
 def want_repl(raw):
     if not raw:
@@ -325,7 +300,6 @@ def want_repl(raw):
         if b == 3:
             return True
     return False
-
 
 try:
     import os
@@ -362,7 +336,7 @@ while True:
                     phone_seen_ms = time.ticks_ms()
                     if menu:
                         menu.note_activity()
-                    if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT") or usb_text.startswith("CAMPING") or usb_text.startswith("CAM"):
+                    if usb_text.startswith("CAM"):
                         banner_on = False
                     if usb_text.startswith("CAMREPL") or usb_text.startswith("CAMEXIT"):
                         send("CAMACK repl")

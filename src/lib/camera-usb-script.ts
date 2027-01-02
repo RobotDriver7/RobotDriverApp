@@ -36,6 +36,25 @@ async function waitFor(lines: string[], test: (line: string) => boolean, timeout
   return null;
 }
 
+/** Listen for the camera boot text after launch. Does not write camera files. */
+export async function captureCameraBootOutput(preferMock: boolean, waitMs = 2200): Promise<string> {
+  if (preferMock) return "RDCAM BOOT\nRDCAM READY mock";
+  stopCameraPhoneHeartbeat();
+  if (cameraInstallConnected()) await disconnectCameraInstall(false);
+  const opened = await openCameraDiagPort(CAMERA_REPL_BAUD, false);
+  let text = "";
+  try {
+    await opened.port.start((chunk) => {
+      text += new TextDecoder().decode(chunk);
+      if (text.length > 4000) text = text.slice(-3000);
+    }, () => undefined);
+    await sleep(waitMs);
+    return text.replace(/\s+/g, " ").trim();
+  } finally {
+    await opened.port.close();
+  }
+}
+
 /** Read the camera crash log over the phone USB cable. */
 export async function readCameraCrashLog(timeoutMs = 1500): Promise<string> {
   return withUsbScript(async (write, lines) => {

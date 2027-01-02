@@ -31,11 +31,17 @@ class FakeImage:
 
 
 class FakeLcd(types.ModuleType):
-    def init(self):
+    def init(self, freq=None):
         return None
 
     def rotation(self, value):
         self.rot = value
+
+    def clear(self, color=None):
+        return None
+
+    def draw_string(self, *args, **kwargs):
+        return None
 
     def display(self, img):
         self.last = img
@@ -95,6 +101,9 @@ class FakeSensor(types.ModuleType):
         return None
 
     def set_windowing(self, value):
+        return None
+
+    def skip_frames(self, time=0):
         return None
 
     def snapshot(self):

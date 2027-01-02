@@ -63,13 +63,8 @@ def _lcd():
     if state["lcd"]:
         return True
     try:
-        import lcd
-        lcd.init()
-        try:
-            # rotation 2 showed the picture upside down. rotation 0 is upright.
-            lcd.rotation(0)
-        except Exception:
-            pass
+        import rd_lcd
+        rd_lcd.lcd_on()
         state["lcd"] = True
         return True
     except Exception:
@@ -562,20 +557,10 @@ def _sensor():
     if state.get("sensor"):
         return True
     try:
-        import sensor
-        sensor.reset()
-        sensor.set_pixformat(sensor.RGB565)
-        sensor.set_framesize(sensor.QVGA)
-        try:
-            sensor.set_windowing((320, 240))
-        except Exception:
-            pass
-        sensor.run(1)
-        sensor.set_vflip(1)
-        sensor.set_hmirror(1)
+        import rd_lcd
+        rd_lcd.sensor_on()
         state["sensor"] = True
-        state["lcd"] = False
-        _lcd()
+        state["lcd"] = True
         return True
     except Exception:
         return False

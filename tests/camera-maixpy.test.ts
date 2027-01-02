@@ -54,6 +54,8 @@ describe("MaixPy camera scripts", () => {
     expect(stages).toMatch(/stages ok/);
     const loop = execFileSync("python3", ["tests/maixpy_loop_mock.py"], { encoding: "utf8" });
     expect(loop).toMatch(/loop heap flat/);
+    const guard = execFileSync("python3", ["tests/maixpy_main_guard_mock.py"], { encoding: "utf8" });
+    expect(guard).toMatch(/main guard ok/);
     const link = execFileSync("python3", ["tests/maixpy_link_mock.py"], { encoding: "utf8" });
     expect(link).toMatch(/arm link ok/);
     expect(bridge).toMatch(/read_chunk/);
@@ -62,7 +64,10 @@ describe("MaixPy camera scripts", () => {
     expect(bridge).toMatch(/CAMREPL/);
     expect(bridge).toMatch(/ERR/);
     expect(bridge).toMatch(/rd_heap/);
-    expect(bridge).toMatch(/set_framesize\(sensor\.QVGA\)/);
+    const lcd = readFileSync(new URL("../public/camera/rd_lcd.py", import.meta.url), "utf8");
+    expect(lcd).toMatch(/set_framesize\(sensor\.QVGA\)/);
+    expect(lcd).toMatch(/sensor\.reset\(\)/);
+    expect(lcd).not.toMatch(/dual_buff/);
   });
 
   it("logs GC heap and system heap without changing freq.conf", () => {

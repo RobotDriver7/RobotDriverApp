@@ -33,6 +33,7 @@ describe("advanced mode", () => {
     expect(friendlyUserStatus("Installed, launch sent.")).toBe("Camera updated");
     expect(friendlyUserStatus("Opening the camera serial port at 1500000 baud")).toBe("Connecting to camera…");
     expect(friendlyUserStatus("The boot write failed. OSError: [Errno 2] ENOENT /flash/boot.py")).toMatch(/did not finish/);
+    expect(friendlyUserStatus('Camera did not answer "raw REPL". Command: Ctrl-B, Ctrl-C, Ctrl-A, wait "raw REPL".')).toMatch(/Command:/);
     expect(friendlyUserStatus("Installed, launch sent.", true)).toBe("Installed, launch sent.");
     expect(friendlyDiagLine("02:36:06Z · App 1.34 · Camera v23 · failed · Step Install update")).toBe("Setup did not finish");
     const report = fullTechnicalReport({
