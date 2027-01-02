@@ -1,17 +1,9 @@
 {
-  "rewrites": [
+  "redirects": [
     {
       "source": "/download/RobotDriver.apk",
-      "destination": "/__cursor/assets/RobotDriver.apk"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/download/RobotDriver.apk",
-      "headers": [
-        { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
-        { "key": "Content-Disposition", "value": "attachment; filename=\"RobotDriver.apk\"" }
-      ]
+      "destination": "https://github.com/RobotDriver7/RobotDriverApp/raw/downloads/RobotDriver.apk",
+      "permanent": false
     }
   ]
 }
