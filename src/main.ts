@@ -372,7 +372,7 @@ import {
   probeCameraRepl,
   type CameraReportData,
 } from "./lib/camera-report";
-import { renderAiHome, renderLearnHome, renderToolsHome } from "./lib/tools-ui";
+import { durationChip, durationLabel, renderAiHome, renderLearnHome, renderToolsHome, toolIcon } from "./lib/tools-ui";
 import { mountSimTools, openSimBurn, prefillSimBurn, syncSimTools } from "./lib/sim-tools-ui";
 import { aiProject, laserProject, type AiProject, type LaserProject } from "./lib/learn-projects";
 import {
@@ -1340,13 +1340,13 @@ function wireChrome(): void {
   const saved = localStorage.getItem("huenit-theme");
   const theme = saved === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = theme;
-  $("theme-toggle").textContent = theme === "dark" ? "Use light theme" : "Use dark theme";
+  $("theme-toggle-label").textContent = theme === "dark" ? "Use light theme" : "Use dark theme";
   scene?.applyTheme(theme === "dark");
   $("theme-toggle").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
     localStorage.setItem("huenit-theme", next);
-    $("theme-toggle").textContent = next === "dark" ? "Use light theme" : "Use dark theme";
+    $("theme-toggle-label").textContent = next === "dark" ? "Use light theme" : "Use dark theme";
     scene?.applyTheme(next === "dark");
     updateAppState();
   });
@@ -6605,7 +6605,7 @@ function applyPreset(preset: MaterialPreset): void {
   $<HTMLInputElement>("focus-distance").value = String(preset.focusDistanceMm ?? 0);
   $<HTMLInputElement>("pointer-threshold").value = String(preset.laserThresholdS ?? 1);
   $<HTMLInputElement>("pointer-s").value = String(preset.pointerS ?? preset.laserThresholdS ?? 1);
-  $("preset-note").textContent = `${preset.builtin ? "Starting point. " : "Saved preset. "}${preset.notes}`;
+  $("preset-note").textContent = `${preset.builtin ? "Starting point. " : "Saved preset. "}${preset.notes}${preset.safety ? ` ${preset.safety}` : ""}`;
   renderMaterialCards();
   syncSliderLabels();
   scene?.setEnvelopeZ(num("work-z") || 0);
@@ -6638,9 +6638,9 @@ function renderMaterialCards(): void {
     const preset = clampPreset(raw);
     const card = document.createElement("button");
     card.type = "button";
-    card.className = "material-card rd-tile";
+    card.className = "material-card rd-tile tool-card";
     card.classList.toggle("active", preset.id === selectedPresetId);
-    card.innerHTML = `<span class="material-swatch" style="background:${preset.swatch || "#c8b48a"}"></span><span><strong>${preset.name}</strong><p>${preset.goodFor || preset.notes}</p><p>${preset.powerPercent}% · ${preset.speedMmMin} mm/min · ${preset.passes} pass${preset.passes === 1 ? "" : "es"}</p><p>${preset.tips || ""}</p><p>${preset.safety || ""}</p></span>`;
+    card.innerHTML = `<span class="material-swatch" style="background:${preset.swatch || "#c8b48a"}"></span><strong>${preset.name}</strong><span class="note">${preset.goodFor || preset.notes}</span><span class="tool-chip">${preset.powerPercent}%</span>`;
     card.addEventListener("click", () => {
       $<HTMLSelectElement>("preset").value = preset.id;
       applyPreset(preset);
@@ -7818,8 +7818,9 @@ function paintTeachProjects(): void {
   for (const project of TEACH_PROJECTS) {
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "rd-tile tool-card";
     button.dataset.project = project.id;
-    button.innerHTML = `<strong>${project.title}</strong><br><span>${project.blurb}</span>`;
+    button.innerHTML = `${toolIcon("teach")}<strong>${project.title}</strong><span class="note">${project.blurb}</span>${durationChip(durationLabel(project.builtin ? 3 : 8))}`;
     button.addEventListener("click", () => openTeachProject(project));
     host.append(button);
   }

@@ -1,4 +1,4 @@
-const PRESS_SELECTOR = ".rd-tile, .rd-hero, .tools-recent button, .sample-gallery button, .diag-report-list button, .style-card, .material-card";
+const PRESS_SELECTOR = ".rd-tile, .rd-hero, .tools-recent button, .sample-gallery button, .diag-report-list button, .style-card, .material-card, a.rd-tile, .help-actions button, .saved-work button, .import-actions button, .connect-choices button, .teach-projects button, .source-tiles .rd-tile";
 
 function reducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;

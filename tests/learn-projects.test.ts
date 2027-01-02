@@ -21,6 +21,12 @@ describe("learn projects and camera AI", () => {
       expect(preset, project.id).toBeTruthy();
       expect(preset!.powerPercent).toBeGreaterThan(0);
       expect(project.simMaterial).toBeTruthy();
+      expect(project.icon).toBeTruthy();
+      expect(project.minutes).toBeGreaterThan(0);
+    }
+    for (const project of AI_PROJECTS) {
+      expect(project.icon).toBeTruthy();
+      expect(project.minutes).toBeGreaterThan(0);
     }
     const features = new Set(AI_PROJECTS.map((project) => project.feature));
     expect(features).toEqual(new Set(["shape", "color", "face", "teach"]));

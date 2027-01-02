@@ -20,11 +20,21 @@ describe("shared tile and hero cards", () => {
     expect(html).toMatch(/tools-hero[^"]*rd-hero|rd-hero[^"]*tools-hero/);
     expect(html).toMatch(/id="help-card"/);
     expect(tools).toMatch(/rd-tile tool-card/);
-    expect(tools).toMatch(/rd-tile tools-project/);
+    expect(tools).toMatch(/rd-tile tool-card tools-project/);
+    expect(html).toMatch(/id="learn-laser-projects"[^>]*rd-tile-grid|class="[^"]*rd-tile-grid[^"]*"[^>]*id="learn-laser-projects"/);
+    expect(html).toMatch(/id="learn-ai-projects"/);
+    expect(html).toMatch(/id="learn-tours"/);
+    expect(html).toMatch(/id="sample-gallery"/);
+    expect(html).toMatch(/id="help-actions"|class="help-actions rd-tile-grid"/);
+    expect(html).toMatch(/id="theme-toggle"/);
     expect(html).toMatch(/class="jog-pad/);
     expect(html).not.toMatch(/jog-pad[^"]*rd-tile|rd-tile[^"]*jog-pad/);
     expect(html).not.toMatch(/id="console"[^>]*rd-tile|class="code[^"]*rd-tile/);
     expect(html).toMatch(/id="nav-shimmer"/);
+    expect(css).toMatch(/aspect-ratio:\s*1\s*\/\s*1/);
+    expect(css).toMatch(/tool-chip-clock/);
+    expect(tools).toMatch(/3-4 min|durationLabel|durationChip/);
+    expect(tools).toMatch(/tool-chip-clock/);
   });
 
   it("replaces the lingering tap highlight with a press animation and instant navigation", () => {

@@ -123,8 +123,10 @@
           </div>
         </div>
         <button class="tools-hero rd-hero" id="laser-projects-link" type="button">
+          <span class="tools-kicker">Learn</span>
           <strong>Laser projects</strong>
           <span class="note">Open a 2.5 W project in Learn. Each one fills the design on Laser.</span>
+          <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>4-5 min</span></span>
         </button>
         <div class="card rd-hero" id="design-card">
           <div class="title-row">
@@ -135,23 +137,64 @@
             <h2 data-i18n="splash.ready">Ready to make something?</h2>
             <p class="note" data-i18n="gallery.lead">Start with a sample, or load a photo, text, shape, or QR code.</p>
             <div class="sample-gallery rd-tile-grid" id="sample-gallery">
-              <button type="button" class="rd-tile" data-sample="hello" data-i18n="gallery.hello">Hello</button>
-              <button type="button" class="rd-tile" data-sample="square" data-i18n="gallery.square">Square</button>
-              <button type="button" class="rd-tile" data-sample="star" data-i18n="gallery.star">Star</button>
+              <button type="button" class="rd-tile tool-card" data-sample="hello">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 34V14h10M12 24h8M28 34V18h8"/></svg>
+                <strong data-i18n="gallery.hello">Hello</strong>
+                <span class="note">Start with a short word.</span>
+                <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>1-2 min</span></span>
+              </button>
+              <button type="button" class="rd-tile tool-card" data-sample="square">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="12" y="12" width="24" height="24" rx="3" fill="none" stroke="#e2c56a" stroke-width="1.8"/></svg>
+                <strong data-i18n="gallery.square">Square</strong>
+                <span class="note">Start with a simple shape.</span>
+                <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>1-2 min</span></span>
+              </button>
+              <button type="button" class="rd-tile tool-card" data-sample="star">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M24 8l4.4 10.2 11 .8-8.4 7.2 2.6 10.8L24 31.6 14.4 37l2.6-10.8-8.4-7.2 11-.8z"/></svg>
+                <strong data-i18n="gallery.star">Star</strong>
+                <span class="note">Load the sample star drawing.</span>
+                <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>1-2 min</span></span>
+              </button>
             </div>
           </div>
-          <div class="source-row">
-            <label class="filebtn">Photo <input id="photo-camera" type="file" accept="image/*" /></label>
-            <label class="filebtn" id="photo-gallery-label">Gallery <input id="photo-gallery" type="file" accept="image/*" /></label>
-            <label class="filebtn">File <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.dxf,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" /></label>
-          </div>
-          <div class="row">
-            <button id="make-text" type="button">Text</button>
-            <button id="make-shape" type="button">Shape</button>
-            <button id="make-qr" type="button">QR</button>
-            <button id="make-snowflake" type="button">
-              <svg class="flake-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.2 7l15.6 10M4.2 17 19.8 7"/><path d="M12 6.2 10.2 4.6M12 6.2l1.8-1.6M12 17.8l-1.8 1.6M12 17.8l1.8 1.6M7.1 8.6 4.8 8.2M7.1 8.6 6.2 6.4M16.9 15.4l2.3.4M16.9 15.4l.9 2.2M7.1 15.4 4.8 15.8M7.1 15.4l-.9 2.2M16.9 8.6l2.3-.4M16.9 8.6l.9-2.2"/></svg>
-              <span data-i18n="design.snowflake">Snowflake</span>
+          <div class="source-tiles rd-tile-grid">
+            <label class="filebtn rd-tile tool-card">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="5" fill="none" stroke="#e2c56a" stroke-width="1.8"/><circle cx="18" cy="21" r="3" fill="#e2c56a"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M12 32l8-8 6 6 4-4 6 6"/></svg>
+              <strong>Photo</strong>
+              <span class="note">Take a picture of the drawing.</span>
+              <input id="photo-camera" type="file" accept="image/*" />
+            </label>
+            <label class="filebtn rd-tile tool-card" id="photo-gallery-label">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="14" width="28" height="20" rx="4" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M14 30l6-6 4 4 4-5 6 7"/></svg>
+              <strong>Gallery</strong>
+              <span class="note">Choose a photo already on the phone.</span>
+              <input id="photo-gallery" type="file" accept="image/*" />
+            </label>
+            <label class="filebtn rd-tile tool-card">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M14 10h14l8 8v20H14z"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M28 10v8h8"/></svg>
+              <strong>File</strong>
+              <span class="note">Open an image, SVG, or DXF.</span>
+              <input id="design-file" type="file" accept=".png,.jpg,.jpeg,.svg,.dxf,.gcode,.nc,.txt,image/png,image/jpeg,image/svg+xml" />
+            </label>
+            <button id="make-text" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" d="M12 34V14h10M12 24h8M28 34V18h8"/></svg>
+              <strong>Text</strong>
+              <span class="note">Type letters to engrave.</span>
+            </button>
+            <button id="make-shape" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="12" width="18" height="18" rx="3" fill="none" stroke="#e2c56a" stroke-width="1.8"/><circle cx="32" cy="30" r="8" fill="none" stroke="#e2c56a" stroke-width="1.8"/></svg>
+              <strong>Shape</strong>
+              <span class="note">Rectangle, circle, or triangle.</span>
+            </button>
+            <button id="make-qr" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="10" width="12" height="12" rx="2" fill="none" stroke="#e2c56a" stroke-width="1.8"/><rect x="26" y="10" width="12" height="12" rx="2" fill="none" stroke="#e2c56a" stroke-width="1.8"/><rect x="10" y="26" width="12" height="12" rx="2" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M28 28h8v8h-8z"/></svg>
+              <strong>QR</strong>
+              <span class="note">Turn words or a link into a code.</span>
+            </button>
+            <button id="make-snowflake" class="rd-tile tool-card" type="button">
+              <svg class="flake-icon" viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" stroke-linecap="round" d="M24 6v36M9 15l30 18M9 33l30-18"/></svg>
+              <strong data-i18n="design.snowflake">Snowflake</strong>
+              <span class="note">A six-fold paper cut.</span>
             </button>
           </div>
           <div id="snowflake-editor" class="design-editor hidden">
@@ -185,12 +228,12 @@
           <div id="text-editor" class="design-editor hidden">
             <label>Text <input id="design-text" type="text" value="" placeholder="Type the text to engrave" autocomplete="off" /></label>
             <div class="style-cards" id="text-style-cards" role="group" aria-label="Text style">
-              <button type="button" class="style-card active" data-value="outline">
+              <button type="button" class="style-card rd-tile tool-card active" data-value="outline">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.outlineLine">Outline line</strong>
                 <span>Best for logos and clean edges.</span>
               </button>
-              <button type="button" class="style-card" data-value="filled">
+              <button type="button" class="style-card rd-tile tool-card" data-value="filled">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.filled">Filled</strong>
                 <span>Solid letters for a darker mark.</span>
@@ -230,12 +273,12 @@
               <input id="shape-size" type="range" min="10" max="80" value="40" />
             </label>
             <div class="style-cards" id="shape-style-cards" role="group" aria-label="Shape style">
-              <button type="button" class="style-card active" data-value="outline">
+              <button type="button" class="style-card rd-tile tool-card active" data-value="outline">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.outlineLine">Outline line</strong>
                 <span>Best for logos and clean edges.</span>
               </button>
-              <button type="button" class="style-card" data-value="filled">
+              <button type="button" class="style-card rd-tile tool-card" data-value="filled">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.filled">Filled</strong>
                 <span>Solid fill for stamps and bold shapes.</span>
@@ -258,27 +301,27 @@
               <button class="help-btn" type="button" data-help="On this 2.5 W laser, Line drawing suits logos, text outlines, and leather or wood marks. Sketch suits pencil drawings. Solid suits stamps and high-contrast art. Soft shading suits photos on pale wood at a slower speed. Shaded dots can show photo tone, but only with fine detail and a slow speed. Start with Line drawing or Solid for most pictures." data-i18n-help="style.help" aria-label="Which photo style to use">?</button>
             </div>
             <div class="style-cards" id="photo-style-cards" data-seg="raster-mode" role="group" aria-label="Photo style">
-              <button type="button" class="style-card" data-value="sketch">
+              <button type="button" class="style-card rd-tile tool-card" data-value="sketch">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.sketch">Sketch</strong>
                 <span data-i18n="style.sketchTip">Pencil-like edges for drawings and faces.</span>
               </button>
-              <button type="button" class="style-card active" data-value="outline">
+              <button type="button" class="style-card rd-tile tool-card active" data-value="outline">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.line">Line drawing</strong>
                 <span data-i18n="style.lineTip">Best for logos and clean edges.</span>
               </button>
-              <button type="button" class="style-card" data-value="threshold">
+              <button type="button" class="style-card rd-tile tool-card" data-value="threshold">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.solid">Solid</strong>
                 <span data-i18n="style.solidTip">Black and white fill for stamps and bold shapes.</span>
               </button>
-              <button type="button" class="style-card" data-value="grayscale">
+              <button type="button" class="style-card rd-tile tool-card" data-value="grayscale">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.soft">Soft shading</strong>
                 <span data-i18n="style.softTip">Power changes with tone. Best on pale wood.</span>
               </button>
-              <button type="button" class="style-card" data-value="dither">
+              <button type="button" class="style-card rd-tile tool-card" data-value="dither">
                 <canvas width="96" height="64" aria-hidden="true"></canvas>
                 <strong data-i18n="style.dots">Shaded dots</strong>
                 <span data-i18n="style.dotsTip">Dots need fine detail and a slow speed.</span>
@@ -644,28 +687,48 @@
             <span class="tools-kicker">Try this next</span>
             <strong id="tools-hero-title">Snowflake maker</strong>
             <span id="tools-hero-blurb" class="note">A six-fold paper cut from one seed.</span>
-            <span id="tools-hero-chip" class="tool-chip">Easy · 3 min</span>
+            <span id="tools-hero-chip" class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>3-4 min</span></span>
           </button>
           <h3 class="tools-heading">Recently used</h3>
-          <div class="tools-recent" id="tools-recent">
+          <div class="tools-recent rd-tile-grid" id="tools-recent">
             <p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>
           </div>
           <h3 class="tools-heading">Saved work</h3>
           <p class="note">Export one file at a time. The share sheet can save it to the phone, USB storage, or another app.</p>
-          <div class="row saved-work" id="saved-work">
-            <button id="work-export-project" type="button">Export project</button>
-            <button id="work-export-presets" type="button">Export presets</button>
-            <button id="work-export-focus" type="button">Export focus results</button>
-            <button id="work-export-dataset" class="advanced-only" type="button">Export dataset</button>
-            <button id="work-export-model" class="advanced-only" type="button">Export model</button>
+          <div class="saved-work rd-tile-grid" id="saved-work">
+            <button id="work-export-project" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M14 28v8h20v-8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 30V12M17 18l7-7 7 7"/></svg>
+              <strong>Export project</strong>
+              <span class="note">Save the current design and settings.</span>
+            </button>
+            <button id="work-export-presets" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="12" width="28" height="24" rx="4" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M16 22h16M16 28h10"/></svg>
+              <strong>Export presets</strong>
+              <span class="note">Save material power and speed.</span>
+            </button>
+            <button id="work-export-focus" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="6" height="28" rx="2" fill="#8fd4a8"/><rect x="17" y="10" width="6" height="28" rx="2" fill="#e2c56a"/><rect x="26" y="10" width="6" height="28" rx="2" fill="#e7a39c"/><rect x="35" y="10" width="6" height="28" rx="2" fill="#f4f1ea"/></svg>
+              <strong>Export focus results</strong>
+              <span class="note">Save the last focus strip.</span>
+            </button>
+            <button id="work-export-dataset" class="rd-tile tool-card advanced-only" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="12" width="28" height="22" rx="4" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M16 28l6-8 5 5 5-7"/></svg>
+              <strong>Export dataset</strong>
+              <span class="note">Save labeled Teach pictures.</span>
+            </button>
+            <button id="work-export-model" class="rd-tile tool-card advanced-only" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M10 30l14-8 14 8-14 8z"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M10 30v-8l14-8 14 8v8"/></svg>
+              <strong>Export model</strong>
+              <span class="note">Save the trained Teach model.</span>
+            </button>
           </div>
           <div class="import-card" id="import-card">
             <h3>Import file</h3>
-            <div class="import-actions" role="group" aria-label="Import a file">
-              <button type="button" data-import="image"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M5 16l4-4 3 3 2-2 5 5"/></svg><span>Image/Photo</span></button>
-              <button type="button" data-import="vector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V7l7-3 7 3v12l-7 3z"/><path d="M12 4v18"/></svg><span>SVG/DXF</span></button>
-              <button type="button" class="advanced-only" data-import="gcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7l5 5v11H7z"/><path d="M14 4v5h5"/><path d="M9 13h6M9 16h4"/></svg><span>G-code</span></button>
-              <button type="button" data-import="project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h6l2 2h8v9H4z"/><path d="M4 8V6h5l2 2"/></svg><span>Saved project</span></button>
+            <div class="import-actions rd-tile-grid" role="group" aria-label="Import a file">
+              <button type="button" class="rd-tile tool-card" data-import="image"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="5" fill="none" stroke="#e2c56a" stroke-width="1.8"/><circle cx="18" cy="21" r="3" fill="#e2c56a"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M12 32l8-8 6 6 4-4 6 6"/></svg><strong>Image/Photo</strong><span class="note">Open a picture.</span></button>
+              <button type="button" class="rd-tile tool-card" data-import="vector"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M10 34V14l14-6 14 6v20l-14 6z"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 8v32"/></svg><strong>SVG/DXF</strong><span class="note">Open a drawing file.</span></button>
+              <button type="button" class="rd-tile tool-card advanced-only" data-import="gcode"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M14 8h14l10 10v22H14z"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M28 8v10h10"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M18 26h12M18 32h8"/></svg><strong>G-code</strong><span class="note">Open a toolpath file.</span></button>
+              <button type="button" class="rd-tile tool-card" data-import="project"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M8 16h12l4 4h16v18H8z"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M8 16V12h10l4 4"/></svg><strong>Saved project</strong><span class="note">Open a RobotDriver file.</span></button>
             </div>
             <label class="import-drop" id="import-drop">
               <strong>Drop a file here, or tap to choose</strong>
@@ -1568,8 +1631,10 @@
           <p class="note">Shape, color, face, and teach run on the HUENIT camera. The camera stays on the arm.</p>
           <p id="ai-connect-prompt" class="note connect-prompt">Connect the arm first. AI Models uses the real camera through the arm.</p>
           <button class="tools-hero rd-hero" id="ai-projects-link" type="button">
+            <span class="tools-kicker">Learn</span>
             <strong>AI projects</strong>
             <span class="note">Open an AI Models project in Learn.</span>
+            <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>2-3 min</span></span>
           </button>
           <p id="ai-status" class="note" role="status">Choose a project, then run it on the camera.</p>
           <div class="row">
@@ -1588,24 +1653,40 @@
             <button class="help-btn" id="learn-tour-replay" type="button" aria-label="Replay the Learn tour">?</button>
           </div>
           <p class="note">Laser projects and AI Models projects. Each one opens with its settings filled in.</p>
-          <div class="row">
-            <button id="show-tutorial" class="primary" type="button" data-i18n="help.tutorial">Show tutorial</button>
-            <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
-            <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
+          <div class="rd-tile-grid" id="learn-tutorial-actions">
+            <button id="show-tutorial" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="12" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 16v8l6 3"/></svg>
+              <strong data-i18n="help.tutorial">Show tutorial</strong>
+              <span class="note">Walk through connect, design, place, and burn.</span>
+              <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>3-4 min</span></span>
+            </button>
+            <button id="replay-mock-tutorial" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="18" width="32" height="18" rx="3" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 8v10"/></svg>
+              <strong>Replay mock tutorial</strong>
+              <span class="note">Practice a pretend job on this phone.</span>
+              <span class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>3-4 min</span></span>
+            </button>
+            <button id="reset-tutorial" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M16 18a10 10 0 1 1-1 12"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M16 12v8h8"/></svg>
+              <strong data-i18n="help.resetTutorial">Reset tutorial</strong>
+              <span class="note">Show the first-run tips again.</span>
+            </button>
           </div>
           <button class="tools-hero rd-hero" id="learn-hero" type="button">
+            <span class="tools-kicker">Try this next</span>
             <strong id="learn-hero-title">Softwood name tag</strong>
             <span id="learn-hero-blurb" class="note">HELLO on softwood at the 2.5 W starting point.</span>
+            <span id="learn-hero-chip" class="tool-chip"><svg class="tool-chip-clock" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>4-5 min</span></span>
           </button>
           <h3 class="tools-heading" id="learn-laser-heading">Laser</h3>
-          <div class="tools-projects" id="learn-laser-projects"></div>
+          <div class="tools-grid rd-tile-grid" id="learn-laser-projects"></div>
           <h3 class="tools-heading" id="learn-ai-heading">AI Models</h3>
-          <div class="tools-projects" id="learn-ai-projects"></div>
-          <div class="tools-projects hidden" id="tools-projects"></div>
+          <div class="tools-grid rd-tile-grid" id="learn-ai-projects"></div>
+          <div class="tools-grid rd-tile-grid hidden" id="tools-projects"></div>
           <h3 class="tools-heading">Camera setup</h3>
-          <div class="tools-grid" id="learn-howtos"></div>
+          <div class="tools-grid rd-tile-grid" id="learn-howtos"></div>
           <h3 class="tools-heading">Mini-tours</h3>
-          <div class="tools-projects" id="learn-tours"></div>
+          <div class="tools-grid rd-tile-grid" id="learn-tours"></div>
         </div>
       </section>
 
@@ -1642,22 +1723,46 @@
         <div class="card">
           <h2>Diagnostics</h2>
           <p class="note">Recent runs and a report you can share.</p>
-          <button id="open-diagnostics" class="primary" type="button">Open diagnostics</button>
+          <div class="help-actions rd-tile-grid">
+            <button id="open-diagnostics" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="12" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 16v8l6 3"/></svg>
+              <strong>Open diagnostics</strong>
+              <span class="note">Test the link and copy a report.</span>
+            </button>
+          </div>
         </div>
         <div class="card">
           <h2>Settings</h2>
-          <button id="theme-toggle" type="button">Use light theme</button>
+          <div class="help-actions rd-tile-grid">
+            <button id="theme-toggle" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="8" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 8v4M24 36v4M8 24h4M36 24h4"/></svg>
+              <strong id="theme-toggle-label">Use light theme</strong>
+              <span class="note">Switch the screens between dark and light.</span>
+            </button>
+            <button id="diag-email-report" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="14" width="32" height="20" rx="3" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M10 16l14 12 14-12"/></svg>
+              <strong>Email report</strong>
+              <span class="note">Send the diagnostics log from this phone.</span>
+            </button>
+            <button id="review-disclaimer" class="rd-tile tool-card" type="button">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="12" fill="none" stroke="#e2c56a" stroke-width="1.8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M20 20a4 4 0 1 1 5.2 3.8c-1.4.6-2.2 1.6-2.2 3.2"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 33h.01"/></svg>
+              <strong>Review the disclaimer</strong>
+              <span class="note">Read the laser and use notes again.</span>
+            </button>
+            <a class="filebtn rd-tile tool-card" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/raw/downloads/RobotDriver.apk" download="RobotDriver.apk" rel="noopener">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 10v20M16 24l8 8 8-8"/><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M12 36h24"/></svg>
+              <strong data-i18n="help.android">Android app</strong>
+              <span class="note">Download the signed release build.</span>
+            </a>
+          </div>
           <label class="check">
             <input id="allow-landscape" type="checkbox" />
             <span data-i18n="help.landscape">Allow landscape</span>
           </label>
           <p class="note" data-i18n="help.landscapeNote">Off keeps the phone in portrait. Turn this on to use landscape layouts.</p>
           <label>Report email <input id="diag-email" type="email" maxlength="80" autocomplete="off" placeholder="you@example.com" /></label>
-          <button id="diag-email-report" type="button">Email report</button>
           <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. The log stays on this device unless you share it.</p>
-          <button id="review-disclaimer" type="button">Review the disclaimer</button>
           <p class="note">Tutorials and guided projects are on the Learn tab.</p>
-          <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/raw/downloads/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Release build with Bluetooth and USB. If you installed an older RobotDriver, uninstall it once first. The signing key changed, so this build will not install over the old one.</p>
           <label>Language
             <div class="seg" id="lang-seg" role="group" aria-label="Language">
@@ -1676,7 +1781,7 @@
         </div>
         <div class="card" id="about-card">
           <h2 data-i18n="help.about">About & credits</h2>
-          <p class="note" id="about-version">Version 1.36</p>
+          <p class="note" id="about-version">Version 1.37</p>
           <p class="note" data-i18n="about.disclaimer">RobotDriver is unofficial. It is not affiliated with HUENIT.</p>
           <details id="design-guide">
             <summary>Design</summary>
@@ -1725,14 +1830,16 @@
 
     <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
     <div id="more-sheet" class="more-sheet hidden" role="dialog" aria-label="Tools">
-      <button type="button" data-tab="preview">3D path</button>
-      <button type="button" data-tab="jobs">Jobs</button>
-      <button type="button" data-tab="arm">Jog</button>
-      <button type="button" data-tab="diagnostics">Diagnostics</button>
-      <button type="button" data-tab="settings">Settings</button>
-      <button type="button" class="advanced-only" data-tab="manual">Commands and reference</button>
-      <button type="button" data-tab="tools">Mat and laser tools</button>
-      <button type="button" id="setup-open-more">Move setup to another device</button>
+      <div class="more-sheet-grid rd-tile-grid">
+        <button type="button" class="rd-tile tool-card" data-tab="preview"><strong>3D path</strong><span class="note">Watch the planned arm path.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="jobs"><strong>Jobs</strong><span class="note">Open a saved job.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="arm"><strong>Jog</strong><span class="note">Move the real arm.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="diagnostics"><strong>Diagnostics</strong><span class="note">Test the link and copy a report.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="settings"><strong>Settings</strong><span class="note">Theme, language, and downloads.</span></button>
+        <button type="button" class="rd-tile tool-card advanced-only" data-tab="manual"><strong>Commands and reference</strong><span class="note">Send a manual command.</span></button>
+        <button type="button" class="rd-tile tool-card" data-tab="tools"><strong>Mat and laser tools</strong><span class="note">Open the Tools tab.</span></button>
+        <button type="button" class="rd-tile tool-card" id="setup-open-more"><strong>Move setup to another device</strong><span class="note">Carry calibration to another phone.</span></button>
+      </div>
     </div>
     <button id="more-toggle" class="hidden" type="button" aria-expanded="false" aria-controls="more-sheet">Tools</button>
 
@@ -1899,10 +2006,22 @@
           <button class="help-btn" type="button" data-help="**Connect the arm.** Hold the arm button 3 seconds until the blue light blinks, then Bluetooth, or plug in USB. *The camera stays on the arm. Camera access goes through the arm. USB camera is only for setup.*" aria-label="How to connect">?</button>
         </div>
         <p id="connect-sheet-note" class="note">RobotDriver looks for a connected arm and finishes the handshake on its own.</p>
-        <div class="connect-choices">
-          <button id="bluetooth" class="primary" type="button">Bluetooth</button>
-          <button id="connect-usb-arm" type="button">USB arm</button>
-          <button id="connect-camera-usb" type="button">USB camera</button>
+        <div class="connect-choices rd-tile-grid">
+          <button id="bluetooth" class="rd-tile tool-card" type="button">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M18 16l12 8-12 8V16zM18 24h12"/></svg>
+            <strong>Bluetooth</strong>
+            <span class="note">Connect the arm wirelessly.</span>
+          </button>
+          <button id="connect-usb-arm" class="rd-tile tool-card" type="button">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#e2c56a" stroke-width="1.8" d="M24 10v20"/><circle cx="24" cy="34" r="3" fill="none" stroke="#e2c56a" stroke-width="1.8"/></svg>
+            <strong>USB arm</strong>
+            <span class="note">Plug the phone into the arm.</span>
+          </button>
+          <button id="connect-camera-usb" class="rd-tile tool-card" type="button">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="12" width="32" height="24" rx="6" fill="none" stroke="#e2c56a" stroke-width="1.8"/><circle cx="24" cy="24" r="6" fill="none" stroke="#e2c56a" stroke-width="1.8"/></svg>
+            <strong>USB camera</strong>
+            <span class="note">Setup only. The camera stays on the arm for placement.</span>
+          </button>
         </div>
         <button id="allow-ble" class="primary hidden" type="button" data-i18n="connect.allowBle">Allow Bluetooth</button>
         <p id="link-status" class="note" role="status">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth.</p>
