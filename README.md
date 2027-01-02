@@ -1,10 +1,10 @@
 # RobotDriver Android download
 
-Version 1.33 (versionCode 33).
+Version 1.34 (versionCode 34).
 
-SHA-256: `63f26376894ba5697e56c225da5d28fea287140521414e62cf8e2187fab6cf98`
+SHA-256: `51557af6f7ad407dde3c534d1e536acf346dfcf60ce188980470b0b77af722be`
 
-Size: 4991804 bytes.
+Size: 4949072 bytes.
 
 The signing key is the current RobotDriver key. Anyone still on a build signed with the older key has to uninstall that app once, then install this APK.
 
