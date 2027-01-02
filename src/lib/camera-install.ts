@@ -490,7 +490,7 @@ export async function backupCameraMain(onStatus: (text: string) => void, preferM
   return backupDiscoveredFiles(active.repl, onStatus);
 }
 
-const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py"];
 
 async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boolean> {
   for (const name of CAMERA_HASH_FILES) {
@@ -617,6 +617,7 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const heap = relocateCameraSource(await loadCameraText("/camera/rd_heap.py"), root);
   const uart = relocateCameraSource(await loadCameraText("/camera/rd_uart.py"), root);
   const link = relocateCameraSource(await loadCameraText("/camera/rd_link.py"), root);
+  const file = relocateCameraSource(await loadCameraText("/camera/rd_file.py"), root);
   const main = relocateCameraSource(await loadCameraText("/camera/main.py"), root);
   await writeCameraFile(active.repl, cameraFilePath(root, "bridge.py"), bridge, true, (done, total) => {
     onStatus(`Writing camera software, part ${done} of ${total}…`);
@@ -635,6 +636,10 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera link check, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, cameraFilePath(root, "rd_link.py"), link);
+  await writeCameraFile(active.repl, cameraFilePath(root, "rd_file.py"), file, true, (done, total) => {
+    onStatus(`Writing the camera file relay, part ${done} of ${total}…`);
+  });
+  await verifyCameraFile(active.repl, cameraFilePath(root, "rd_file.py"), file);
   onStatus("Writing the screen…");
   await writeCameraFile(active.repl, cameraFilePath(root, "menu.py"), menu, true, (done, total) => {
     onStatus(`Writing the camera screen, part ${done} of ${total}…`);
@@ -811,7 +816,7 @@ export async function checkCameraBridgeVersion(onStatus: (text: string) => void,
 
 export async function downloadBridgeZip(): Promise<void> {
   const files = await Promise.all(
-    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
+    ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_boot_append.py", "main.py", "boot.py", "stock-main.py", "README.md"].map(async (name) => ({
       name,
       text: await loadCameraText(`/camera/${name}`),
     })),
@@ -878,6 +883,24 @@ export async function startCameraSoftware(onStatus: (text: string) => void, pref
   }
   await disconnectCameraInstall(false);
   await sleep(preferMock ? 20 : 1500);
+}
+
+/** Files for an arm-relay update. boot.py keeps the saved stock text and the delayed launcher. */
+export async function cameraArmInstallPayload(): Promise<Array<{ name: string; text: string }>> {
+  const original = readOriginalStockBackup();
+  if (!original?.bootText.trim()) {
+    throw new Error("Save the original camera backup on this phone before an arm update.");
+  }
+  const root = original.root || rememberedCameraRoot() || "/flash";
+  const names = ["rd_file.py", "bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "main.py"];
+  const files: Array<{ name: string; text: string }> = [];
+  for (const name of names) {
+    files.push({ name, text: relocateCameraSource(await loadCameraText(`/camera/${name}`), root) });
+  }
+  const append = await loadCameraText("/camera/rd_boot_append.py");
+  files.push({ name: "boot.py", text: cameraBootWithAutoLaunch(original.bootText, append) });
+  files.push({ name: "rd_version", text: `${CAMERA_BRIDGE_VERSION}\n` });
+  return files;
 }
 
 export async function writeCameraModelFile(text: string, onStatus: (text: string) => void, preferMock = false): Promise<void> {

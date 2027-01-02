@@ -75,14 +75,20 @@ export function clipSpotAwayFromCard(spot: SpotBox, card: SpotBox, gap = 8): Spo
   return next;
 }
 
+export function selectorParts(selector: string): string[] {
+  return selector.split(",").map((part) => part.trim()).filter(Boolean);
+}
+
 function visibleTarget(selector: string): HTMLElement | null {
-  for (const node of document.querySelectorAll<HTMLElement>(selector)) {
-    const style = getComputedStyle(node);
-    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
-    if (node.closest(".hidden")) continue;
-    const rect = node.getBoundingClientRect();
-    if (rect.width < 4 || rect.height < 4) continue;
-    return node;
+  for (const part of selectorParts(selector)) {
+    for (const node of document.querySelectorAll<HTMLElement>(part)) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+      if (node.closest(".hidden")) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) continue;
+      return node;
+    }
   }
   return null;
 }
@@ -202,7 +208,7 @@ export class Tutorial {
     });
     this.releaseBackground();
     const target = visibleTarget(step.target);
-    target?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+    target?.scrollIntoView({ block: target.getBoundingClientRect().height > window.innerHeight * 0.45 ? "start" : "center", inline: "nearest", behavior: "auto" });
     this.place();
     this.lockBackground();
     this.refreshSpot();
@@ -355,8 +361,16 @@ export class Tutorial {
       this.dockCard(card, boxOf(target), other);
       this.reserve(card);
       this.scrollClear(target, card);
+      this.scrollIntoFreeBand(target, card);
       rect = target.getBoundingClientRect();
       spot = this.spotlight(rect, card) ?? this.fallbackSpot(rect);
+    }
+    if (!spot) {
+      this.dockCard(card, boxOf(target), "top");
+      this.reserve(card);
+      this.scrollIntoFreeBand(target, card);
+      rect = target.getBoundingClientRect();
+      spot = this.visibleSlice(rect, card);
     }
     if (!spot) {
       this.hideSpot();
@@ -451,10 +465,15 @@ export class Tutorial {
     const topLimit = card.dataset.dock === "top" ? cardBox.bottom + 12 : 12;
     const bottomLimit = card.dataset.dock === "bottom" ? cardBox.top - 12 : window.innerHeight - 100;
     const rect = target.getBoundingClientRect();
-    if (rect.top < topLimit) window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
+    if (target.id === "place-guide") {
+      window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
+      const placed = target.getBoundingClientRect();
+      if (placed.bottom > bottomLimit) window.scrollBy({ top: placed.bottom - bottomLimit, behavior: "auto" });
+    } else if (rect.height > bottomLimit - topLimit) window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
+    else if (rect.top < topLimit) window.scrollBy({ top: rect.top - topLimit, behavior: "auto" });
     else if (rect.bottom > bottomLimit) window.scrollBy({ top: rect.bottom - bottomLimit, behavior: "auto" });
     const again = target.getBoundingClientRect();
-    if (again.bottom > bottomLimit && again.top > topLimit) {
+    if (again.height <= bottomLimit - topLimit && again.bottom > bottomLimit && again.top > topLimit) {
       window.scrollBy({ top: again.bottom - bottomLimit, behavior: "auto" });
     }
   }
@@ -531,6 +550,21 @@ export class Tutorial {
     target.style.transform = dx || dy ? `translate(${dx}px, ${dy}px) scale(1.18)` : "";
   }
 
+  /** Highlight the on-screen slice of a tall target instead of dropping the box. */
+  private visibleSlice(rect: DOMRect, card: HTMLElement): SpotBox | null {
+    const cardBox = boxOf(card);
+    const top = Math.max(12, rect.top - 6, card.dataset.dock === "top" ? cardBox.bottom + 8 : 12);
+    const bottom = Math.min(window.innerHeight - 88, rect.bottom, card.dataset.dock === "bottom" ? cardBox.top - 8 : window.innerHeight - 88);
+    const spot: SpotBox = {
+      left: Math.max(12, rect.left - 6),
+      top,
+      right: Math.min(window.innerWidth - 12, rect.right + 6),
+      bottom,
+    };
+    if (spot.bottom - spot.top < 24 || spot.right - spot.left < 24) return null;
+    return spot;
+  }
+
   private spotlight(rect: DOMRect, card: HTMLElement): SpotBox | null {
     const pad = 8;
     const margin = 12;
@@ -543,7 +577,7 @@ export class Tutorial {
     spot.left = Math.max(margin, spot.left);
     spot.top = Math.max(margin, spot.top);
     spot.right = Math.min(window.innerWidth - margin, spot.right);
-    spot.bottom = Math.min(window.innerHeight - margin, spot.bottom);
+    spot.bottom = Math.min(window.innerHeight - margin, rect.bottom, spot.bottom);
     const clipped = clipSpotAwayFromCard(spot, boxOf(card), 8);
     if (!clipped) return null;
     if (clipped.right - clipped.left < 12 || clipped.bottom - clipped.top < 12) return null;

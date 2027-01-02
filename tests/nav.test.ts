@@ -6,12 +6,15 @@ import { HOME_SAFE_POSE } from "../src/lib/protocol";
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 describe("jog and navigation shell", () => {
-  it("uses Home, Jog, Tools, Diagnostics, and Help as the root tabs", () => {
+  it("uses Home, Jog, Tools, Learn, and Help as the root tabs", () => {
     expect(html).toMatch(/data-root="home"/);
     expect(html).toMatch(/data-root="jog"/);
     expect(html).toMatch(/data-root="tools"/);
-    expect(html).toMatch(/data-root="diagnostics"/);
+    expect(html).toMatch(/data-root="learn"/);
     expect(html).toMatch(/data-root="help"/);
+    expect(html).not.toMatch(/data-root="diagnostics"/);
+    expect(html).toMatch(/id="open-diagnostics"/);
+    expect(html).toMatch(/id="tab-learn"/);
     expect(html).not.toMatch(/>Arm</);
     expect(html).toMatch(/id="nav-back"/);
     expect(html).toMatch(/id="nav-crumb"/);

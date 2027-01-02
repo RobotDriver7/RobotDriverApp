@@ -11,10 +11,12 @@ describe("manual camera launch fallback", () => {
     expect(CAMERA_MANUAL_PROMPT).toBe("1 Standby. 2 Wait ~10s for HUENIT. 3 Hold unlabeled button ~2s. Keep USB plugged in.");
     expect(manualLaunchStatus(1000, 20_000)).toMatch(/HUENIT loading/);
     expect(manualLaunchStatus(12_000, 20_000)).toMatch(/115200/);
+    expect(manualLaunchStatus(12_000, 20_000, 1_500_000)).toMatch(/1500000/);
     expect(html).toContain('id="plug-manual-retry"');
     expect(html).toContain('id="plug-manual-cancel"');
     expect(main).toMatch(/waitForManualCameraLaunch/);
     expect(main).toMatch(/finishCameraFrame\(false\)/);
+    expect(main).toMatch(/trySoftwareCameraLaunch/);
   });
 
   it("continues when the manual Standby and button hold bring the script back", async () => {
@@ -24,8 +26,9 @@ describe("manual camera launch fallback", () => {
     const waiting = waitForManualCameraLaunch({
       open: async () => {
         await sim.start(() => undefined);
-        return { port: sim, close: () => sim.close() };
+        return { port: sim, close: async () => undefined };
       },
+      sliceMs: 200,
       timeoutMs: 1500,
       onTick: (text) => ticks.push(text),
     });
@@ -38,5 +41,31 @@ describe("manual camera launch fallback", () => {
     expect(hit.baud).toBe(115200);
     expect(ticks.length).toBeGreaterThan(0);
     expect(sim.cameraWrites.join("")).not.toMatch(/[\x01\x02\x03]/);
+  });
+
+  it("hears the launched script at 1500000 after reopening the port", async () => {
+    let opens = 0;
+    const hit = await waitForManualCameraLaunch({
+      timeoutMs: 2500,
+      sliceMs: 80,
+      open: async (baud) => {
+        opens += 1;
+        let onChunk: ((chunk: Uint8Array) => void) | null = null;
+        return {
+          port: {
+            start: async (listener) => {
+              onChunk = listener;
+              if (baud === 1_500_000) listener(new TextEncoder().encode("RDCAM READY v22\n"));
+            },
+            write: async () => undefined,
+            close: async () => undefined,
+          },
+          close: async () => undefined,
+        };
+      },
+    });
+    expect(hit.baud).toBe(1_500_000);
+    expect(hit.line).toMatch(/RDCAM READY v22/);
+    expect(opens).toBeGreaterThan(1);
   });
 });

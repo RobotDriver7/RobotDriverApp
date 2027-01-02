@@ -4,9 +4,8 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 21
+BRIDGE_VERSION = 22
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
-# LAB thresholds for the green PVC mat. Tune on the real camera if the mat is a different green.
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
 WHITE_LAB = (70, 100, -25, 25, -25, 25)
 OPEN = []
@@ -53,8 +52,6 @@ except Exception as e:
             pass
 
 
-# Phone USB-C is the camera REPL serial. The arm UART is pins 6/7.
-# The camera is on the phone or on the arm, never both. Replies go back on the port that asked.
 usb_ports = []
 reply_port = None
 try:
@@ -88,7 +85,7 @@ def send_wait(text):
         reply_port.write((text + "\n").encode())
         time.sleep_ms(8)
         return True
-    # one line at a time: Marlin answers "ok" on THIS port when it has taken the line (keeps its small RX buffer from overflowing)
+    # Marlin ok on this port keeps the RX buffer from overflowing.
     u.write(("M118 P0 " + text + "\n").encode())
     t = time.ticks_ms()
     got = bytearray(64)
@@ -115,9 +112,7 @@ def ensure_sensor():
         if menu and menu.state.get("sensor"):
             SENSOR_OK = True
             return
-        # Same capture setup as the working control-center stream script:
-        # RGB565, QVGA, 320x240 window, then flip. Frames stay in the system heap.
-        # MaixPy 0.5.0 sensor.reset() takes only freq. It has no dual_buff option.
+        # RGB565 QVGA. MaixPy sensor.reset() takes only freq.
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
         sensor.set_framesize(sensor.QVGA)
@@ -145,8 +140,7 @@ def ensure_sensor():
 
 
 def _save_jpeg(img, quality):
-    # compress() is in place. save() writes the JPEG to flash so Python never
-    # copies the whole picture into one GC bytes object.
+    # save() writes the JPEG to flash.
     img.compress(quality=quality)
     img.save("/flash/rd.jpg")
     img = None
@@ -376,6 +370,13 @@ while True:
                     elif usb_text.startswith("CAMPING"):
                         token = usb_text[7:].strip() or "1"
                         send(pong_line(token))
+                    elif usb_text.startswith("CAMFILE Z"):
+                        send("CAMFILE OK Z")
+                        import machine
+                        machine.reset()
+                    elif usb_text.startswith("CAMFILE"):
+                        import rd_file
+                        send(rd_file.handle(usb_text))
                     elif usb_text.startswith("CAMLOG"):
                         text = ""
                         for path in ("/flash/rd_crash.txt", "/flash/rd_boot.log"):
@@ -527,6 +528,13 @@ while True:
             elif s.startswith("CAMREPL") or s.startswith("CAMEXIT"):
                 send("CAMACK repl")
                 exit_to_repl = True
+            elif s.startswith("CAMFILE Z"):
+                send("CAMFILE OK Z")
+                import machine
+                machine.reset()
+            elif s.startswith("CAMFILE"):
+                import rd_file
+                send(rd_file.handle(s))
             elif s.startswith("CAMPING"):
                 token = s[7:].strip() or "1"
                 send(pong_line(token))
@@ -588,8 +596,7 @@ while True:
                 menu.show_error(e, "bridge loop")
             except Exception:
                 pass
-        # Stay on the USB link after the error screen. CAMPING, CAMLOG,
-        # CAMSNAP, and CAMREPL still have to be read.
+        # Keep reading CAMPING, CAMLOG, CAMSNAP, and CAMREPL after an error.
         try:
             for index, port in enumerate(usb_ports):
                 usb_d = rd_uart.read_chunk(port, usb_rings[index].scratch)

@@ -54,19 +54,37 @@ export function renderToolsHome(root: HTMLElement = document.getElementById("too
       ? recent.map((card) => `<button type="button" data-tool-open="${card.id}">${card.title}</button>`).join("")
       : `<p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>`;
   }
-  const projects = root.querySelector("#tools-projects");
+  const sections = root.querySelector("#tools-sections");
+  if (sections) {
+    const names = ["Create", "Dial in", "Camera", "Machine", "More"] as const;
+    const learnOnly = new Set(["teach", "camera", "report", "assistant"]);
+    sections.innerHTML = names.map((section) => {
+      const cards = TOOL_CARDS.filter((card) => card.section === section && !learnOnly.has(card.id));
+      if (!cards.length) return "";
+      return `<h3 class="tools-heading">${section}</h3><div class="tools-grid">${cards.map(cardButton).join("")}</div>`;
+    }).join("");
+  }
+}
+
+const LEARN_HOWTO_IDS = ["teach", "camera", "report", "assistant"] as const;
+
+export function renderLearnHome(): void {
+  const projects = document.getElementById("tools-projects");
   if (projects) {
     projects.innerHTML = GUIDED_PROJECTS.map((project) => `<button class="tools-project" type="button" data-project="${project.id}">
       <strong>${project.title}</strong>
       <span class="note">${project.blurb}</span>
     </button>`).join("");
   }
-  const sections = root.querySelector("#tools-sections");
-  if (sections) {
-    const names = ["Create", "Dial in", "Camera", "Machine", "More"] as const;
-    sections.innerHTML = names.map((section) => {
-      const cards = TOOL_CARDS.filter((card) => card.section === section);
-      return `<h3 class="tools-heading">${section}</h3><div class="tools-grid">${cards.map(cardButton).join("")}</div>`;
-    }).join("");
+  const howtos = document.getElementById("learn-howtos");
+  if (howtos) {
+    howtos.innerHTML = LEARN_HOWTO_IDS.map((id) => toolById(id)).filter((card): card is ToolCard => !!card).map(cardButton).join("");
+  }
+  const tours = document.getElementById("learn-tours");
+  if (tours) {
+    tours.innerHTML = TOOL_CARDS.map((card) => `<button class="tools-project" type="button" data-learn-tour="${card.id}">
+      <strong>${card.title}</strong>
+      <span class="note">Replay the ${card.title} mini-tour.</span>
+    </button>`).join("");
   }
 }

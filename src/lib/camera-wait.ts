@@ -25,11 +25,16 @@ const HEARD = /\b(RDCAM READY|CAMPONG|CAMREADY|CAMALIVE)\b/i;
 /** True when a line is the startup banner or a script reply. An echoed CAMPING is not a reply. */
 export function cameraScriptHeard(text: string): CameraScriptHit | null {
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = raw.trim().replace(/^M118\s+(?:P\d+\s+)?/i, "").replace(/^echo:\s*/i, "");
     if (!line || /^CAMPING\b/i.test(line) || !HEARD.test(line)) continue;
     if (/\bCAMPONG\b/i.test(line) && !/\bv\d+\b/i.test(line)) continue;
     const version = line.match(/\bv(\d+)\b/i)?.[1];
     return { version: version ? Number(version) : null, line, baud: 0 };
+  }
+  const flat = text.replace(/\s+/g, " ");
+  const loose = flat.match(/\b(RDCAM READY|CAMREADY|CAMALIVE|CAMPONG)\b[^A-Za-z]{0,24}(?:v(\d+))?/i);
+  if (loose && !/^CAMPING\b/i.test(flat.trim()) && (!/^CAMPONG\b/i.test(loose[1] || "") || loose[2])) {
+    return { version: loose[2] ? Number(loose[2]) : null, line: loose[0].trim(), baud: 0 };
   }
   return null;
 }

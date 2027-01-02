@@ -7,6 +7,7 @@ const en = {
   "nav.home": "Home",
   "nav.jog": "Jog",
   "nav.tools": "Tools",
+  "nav.learn": "Learn",
   "nav.diagnostics": "Diagnostics",
   "nav.help": "Help",
   "connect.title": "Connect",
@@ -96,7 +97,7 @@ const en = {
   "tour.designTitle": "Choose a design",
   "tour.designBody": "**Pick a photo, text, shape, or QR.** Style cards show each look.",
   "tour.previewTitle": "Place it on the mat",
-  "tour.previewBody": "**Drag the design.** Pinch to turn and resize. Reset puts it back.",
+  "tour.previewBody": "**Leave the camera on the arm.** Connect with USB or Bluetooth, then Auto-position. Review the confidence before you fine-tune.",
   "tour.confirmTitle": "Confirm or tweak",
   "tour.confirmBody": "**Confirm** when the placement looks right.",
   "tour.frameTitle": "Trace the outline",
@@ -106,7 +107,7 @@ const en = {
   "tour.diagTitle": "Diagnostics",
   "tour.diagBody": "Diagnostics holds the link test, hardware checks, and the Bluetooth log.",
   "tour.helpTitle": "Help",
-  "tour.helpBody": "Help has the short guide, settings, the mock tutorial, the disclaimer, and credits.",
+  "tour.helpBody": "Help has the short guide, settings, diagnostics, the disclaimer, and credits.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -116,6 +117,7 @@ const fr: Record<MessageKey, string> = {
   "nav.home": "Accueil",
   "nav.jog": "Jog",
   "nav.tools": "Outils",
+  "nav.learn": "Apprendre",
   "nav.diagnostics": "Diagnostics",
   "nav.help": "Aide",
   "connect.title": "Connexion",
@@ -223,6 +225,7 @@ const de: Record<MessageKey, string> = {
   "nav.home": "Start",
   "nav.jog": "Jog",
   "nav.tools": "Werkzeuge",
+  "nav.learn": "Lernen",
   "nav.diagnostics": "Diagnose",
   "nav.help": "Hilfe",
   "connect.title": "Verbinden",

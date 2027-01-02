@@ -82,7 +82,8 @@ import { MAT_HEIGHT_MM, MAT_INCH_MM, MAT_WIDTH_MM, renderPhotoMat, type RgbaImag
 import { STOCK_CAMERA_UNAVAILABLE, chooseCameraPath } from "./lib/stock-camera";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./lib/camera-buttons";
 import { chooseCameraSource, mockCameraAllowed } from "./lib/camera-source";
-import { countdownAndSnapCameraUsb, pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { pingCameraUsbScript, readCameraCrashLog, snapCameraUsbScript } from "./lib/camera-usb-script";
+import { ARM_CAMERA_INSTALL_BLOCKED, cameraRelaySupportsFiles, installCameraFilesThroughArm } from "./lib/camera-arm-file";
 import { bluetoothPreviewAllowed, receiveArmCameraImage } from "./lib/camera-ble-snap";
 import { startCameraPhoneHeartbeat, stopCameraPhoneHeartbeat } from "./lib/camera-phone-link";
 import { runCameraFirstStep } from "./lib/camera-first-step";
@@ -131,6 +132,7 @@ import {
   connectCameraInstall,
   downloadBridgeZip,
   installCameraBridge,
+  cameraArmInstallPayload,
   healCameraBootLauncher,
   restoreCameraBridge,
   cameraInstallSupported,
@@ -363,7 +365,7 @@ import {
   probeCameraRepl,
   type CameraReportData,
 } from "./lib/camera-report";
-import { renderToolsHome } from "./lib/tools-ui";
+import { renderLearnHome, renderToolsHome } from "./lib/tools-ui";
 import { mountSimTools, openSimBurn, syncSimTools } from "./lib/sim-tools-ui";
 import {
   GUIDED_PROJECTS,
@@ -545,7 +547,7 @@ let currentPose: Pose = { x: 0, y: 180, z: 0 };
 let lastConfirmedPose: Pose | null = { x: 0, y: 180, z: 0 };
 let poseEstimated = false;
 let poseUncertain = true;
-let navRoot: "home" | "jog" | "tools" | "diagnostics" | "help" = "home";
+let navRoot: "home" | "jog" | "tools" | "learn" | "diagnostics" | "help" = "home";
 let homeStep = "connect";
 let toolsPage = "";
 let laser = emptyLaser();
@@ -3868,6 +3870,46 @@ $("laser-guide").addEventListener("click", () => {
   })();
 });
 
+const MODAL_IDS = ["more-sheet", "setup-sheet", "interrupt-sheet", "burn-safety", "plug-sheet", "picker-sheet", "help-sheet", "disclaimer-sheet", "caution-sheet"];
+let modalLockY = 0;
+let modalLocked = false;
+
+function anyModalOpen(): boolean {
+  if (MODAL_IDS.some((id) => {
+    const node = document.getElementById(id);
+    return !!node && !node.classList.contains("hidden");
+  })) return true;
+  return $<HTMLDialogElement>("confirm").open;
+}
+
+function syncModalLock(): void {
+  const open = anyModalOpen();
+  $("sheet-backdrop").classList.toggle("hidden", !open || !$("tour").classList.contains("hidden"));
+  if (open && !modalLocked) {
+    modalLockY = window.scrollY;
+    document.documentElement.classList.add("modal-lock");
+    document.body.classList.add("modal-lock");
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${modalLockY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    modalLocked = true;
+    return;
+  }
+  if (!open && modalLocked) {
+    document.documentElement.classList.remove("modal-lock");
+    document.body.classList.remove("modal-lock");
+    document.body.style.position = "";
+    document.body.style.top = "";
+    document.body.style.left = "";
+    document.body.style.right = "";
+    document.body.style.width = "";
+    modalLocked = false;
+    window.scrollTo(0, modalLockY);
+  }
+}
+
 function closeSheets(): void {
   $("more-sheet").classList.add("hidden");
   $("help-sheet").classList.add("hidden");
@@ -3875,12 +3917,21 @@ function closeSheets(): void {
   document.getElementById("picker-sheet")?.classList.add("hidden");
   $("more-toggle").setAttribute("aria-expanded", "false");
   stopSetupScan();
-  if (!$("interrupt-sheet").classList.contains("hidden") || !$("disclaimer-sheet").classList.contains("hidden") || !$("caution-sheet").classList.contains("hidden")) {
-    $("sheet-backdrop").classList.remove("hidden");
-    return;
-  }
-  $("sheet-backdrop").classList.add("hidden");
+  syncModalLock();
 }
+
+const modalObserver = new MutationObserver(() => syncModalLock());
+for (const id of MODAL_IDS) {
+  const node = document.getElementById(id);
+  if (node) modalObserver.observe(node, { attributes: true, attributeFilter: ["class"] });
+}
+$("confirm").addEventListener("close", () => syncModalLock());
+const confirmDialog = $<HTMLDialogElement>("confirm");
+const showModal = confirmDialog.showModal.bind(confirmDialog);
+confirmDialog.showModal = () => {
+  showModal();
+  syncModalLock();
+};
 
 function reloadCalibration(): void {
   reference = loadJson<ReferenceMark>(calKey("reference"));
@@ -3923,10 +3974,17 @@ const TOOL_LABELS: Record<string, string> = {
 
 function rootForTab(name: string): typeof navRoot {
   if (name === "arm") return "jog";
-  if (name === "diagnostics" || name === "checks") return "diagnostics";
-  if (name === "help" || name === "settings") return "help";
+  if (name === "diagnostics" || name === "checks" || name === "help" || name === "settings") return "help";
+  if (name === "learn") return "learn";
   if (name === "tools" || name === "jobs" || name === "preview" || name === "manual") return "tools";
   return "home";
+}
+
+function resetPageScroll(): void {
+  window.scrollTo(0, 0);
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  document.querySelector("main")?.scrollTo(0, 0);
 }
 
 function renderNav(): void {
@@ -3941,10 +3999,14 @@ function renderNav(): void {
   } else if (navRoot === "tools") {
     crumbs.push({ label: "Tools", go: () => showToolsPage("") });
     if (toolsPage) crumbs.push({ label: TOOL_LABELS[toolsPage] || toolsPage, go: () => showToolsPage(toolsPage) });
-  } else if (navRoot === "diagnostics") {
-    crumbs.push({ label: "Diagnostics", go: () => showRoot("diagnostics") });
+  } else if (navRoot === "learn") {
+    crumbs.push({ label: "Learn", go: () => showRoot("learn") });
+    if (toolsPage) crumbs.push({ label: TOOL_LABELS[toolsPage] || toolsPage, go: () => showToolsPage(toolsPage) });
   } else {
     crumbs.push({ label: "Help", go: () => showRoot("help") });
+    if (document.getElementById("tab-diagnostics") && !document.getElementById("tab-diagnostics")!.classList.contains("hidden")) {
+      crumbs.push({ label: "Diagnostics", go: () => showRoot("diagnostics") });
+    }
   }
   const crumb = $("nav-crumb");
   crumb.replaceChildren();
@@ -3960,7 +4022,8 @@ function renderNav(): void {
     button.addEventListener("click", item.go);
     crumb.append(button);
   });
-  const sub = (navRoot === "home" && homeStep !== "connect") || (navRoot === "tools" && !!toolsPage);
+  const diagnosticsOpen = !!document.getElementById("tab-diagnostics") && !document.getElementById("tab-diagnostics")!.classList.contains("hidden");
+  const sub = (navRoot === "home" && homeStep !== "connect") || ((navRoot === "tools" || navRoot === "learn") && !!toolsPage) || diagnosticsOpen;
   $("nav-back").classList.toggle("hidden", !sub);
   $("home-flow").classList.toggle("hidden", navRoot !== "home");
   for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
@@ -3973,7 +4036,7 @@ function renderNav(): void {
 
 function showToolsPage(page: string): void {
   toolsPage = page;
-  navRoot = "tools";
+  if (navRoot !== "learn") navRoot = "tools";
   if (page === "jobs") {
     showTab("jobs");
     return;
@@ -3994,7 +4057,7 @@ function showToolsPage(page: string): void {
   }
   closeSheets();
   renderNav();
-  if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
+  resetPageScroll();
   tutorial?.dismissTip();
   if (!page) renderToolsHome();
   syncSimTools(page);
@@ -4016,6 +4079,12 @@ function showRoot(root: typeof navRoot): void {
   }
   if (root === "tools") {
     showToolsPage("");
+    return;
+  }
+  if (root === "learn") {
+    toolsPage = "";
+    showTab("learn");
+    renderLearnHome();
     return;
   }
   if (root === "diagnostics") {
@@ -4066,7 +4135,7 @@ function showTab(name: string, flow = ""): void {
   if (name !== "tools") syncSimTools("");
   if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
   if (name === "arm") renderPose();
-  if (!document.body.classList.contains("tour-open")) window.scrollTo({ top: 0, behavior: "smooth" });
+  resetPageScroll();
   tutorial?.dismissTip();
   tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
 }
@@ -4140,6 +4209,14 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-tools]"
 }
 
 $("nav-back").addEventListener("click", () => {
+  if (navRoot === "learn" && toolsPage) {
+    showRoot("learn");
+    return;
+  }
+  if (navRoot === "help" && !$("tab-diagnostics").classList.contains("hidden")) {
+    showRoot("help");
+    return;
+  }
   if (navRoot === "tools" && toolsPage) {
     showToolsPage("");
     return;
@@ -6433,11 +6510,81 @@ $("work-export-model")?.addEventListener("click", () => {
     $("work-status").textContent = shareCanceled(error) ? "Share canceled." : error instanceof Error ? error.message : "Export failed.";
   });
 });
+const IMPORT_ACCEPT: Record<string, string> = {
+  image: ".png,.jpg,.jpeg,image/png,image/jpeg",
+  vector: ".svg,.dxf,image/svg+xml",
+  gcode: ".gcode,.nc,.txt,text/plain",
+  project: ".robotdriver,.robotdriver-model,.json,.zip,application/json,application/zip",
+};
+
+function importKind(file: File): "image" | "vector" | "gcode" | "project" | "" {
+  const name = file.name.toLowerCase();
+  if (/\.(png|jpe?g)$/.test(name) || file.type.startsWith("image/") && !name.endsWith(".svg")) return "image";
+  if (/\.(svg|dxf)$/.test(name)) return "vector";
+  if (/\.(gcode|nc|txt)$/.test(name)) return "gcode";
+  if (/\.(robotdriver|robotdriver-model|json|zip)$/.test(name)) return "project";
+  return "";
+}
+
+function showImportPreview(file: File, detail: string): void {
+  const box = $("import-preview");
+  const image = $<HTMLImageElement>("import-preview-image");
+  box.classList.remove("hidden");
+  $("import-preview-name").textContent = file.name;
+  $("import-preview-detail").textContent = detail;
+  if (file.type.startsWith("image/") || /\.(png|jpe?g|svg)$/i.test(file.name)) {
+    image.hidden = false;
+    image.src = URL.createObjectURL(file);
+    image.alt = file.name;
+  } else {
+    image.hidden = true;
+    image.removeAttribute("src");
+  }
+}
+
+async function importChosenFile(file: File): Promise<void> {
+  const kind = importKind(file);
+  if (!kind) throw new Error("That file type is not accepted. Use PNG, JPG, SVG, DXF, G-code, or a saved project.");
+  if (kind === "project") {
+    await importSavedWork(file);
+    showImportPreview(file, $("work-status").textContent || "Saved project imported.");
+    return;
+  }
+  await readFile(file);
+  const meta = $("file-meta").textContent || "File loaded.";
+  showImportPreview(file, meta);
+}
+
+$("import-card")?.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-import]");
+  if (!button?.dataset.import) return;
+  const input = $<HTMLInputElement>("work-import");
+  input.accept = IMPORT_ACCEPT[button.dataset.import] || input.accept;
+  input.click();
+});
 $("work-import")?.addEventListener("change", (event) => {
-  const file = (event.target as HTMLInputElement).files?.[0];
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
   if (!file) return;
-  void importSavedWork(file).catch((error: unknown) => {
+  void importChosenFile(file).catch((error: unknown) => {
     $("work-status").textContent = error instanceof Error ? error.message : "Import failed.";
+    showImportPreview(file, $("work-status").textContent || "Import failed.");
+  });
+});
+$("import-drop")?.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  $("import-drop").classList.add("drag");
+});
+$("import-drop")?.addEventListener("dragleave", () => $("import-drop").classList.remove("drag"));
+$("import-drop")?.addEventListener("drop", (event) => {
+  event.preventDefault();
+  $("import-drop").classList.remove("drag");
+  const file = event.dataTransfer?.files?.[0];
+  if (!file) return;
+  void importChosenFile(file).catch((error: unknown) => {
+    $("work-status").textContent = error instanceof Error ? error.message : "Import failed.";
+    showImportPreview(file, $("work-status").textContent || "Import failed.");
   });
 });
 
@@ -6966,9 +7113,38 @@ $("tools-tour-replay")?.addEventListener("click", () => {
   tutorial?.startMiniTour([
     { id: "tools-1", target: "#tools-hero", title: "Try this next", body: "**This card suggests a tool** you have not opened yet.", prepare: () => showToolsPage("") },
     { id: "tools-2", target: "#tools-sections", title: "Pick a card", body: "**Each card says what the tool does** and about how long it takes.", prepare: () => showToolsPage("") },
-    { id: "tools-3", target: "#tools-projects", title: "Guided projects", body: "A project walks through several tools, one step at a time.", prepare: () => showToolsPage("") },
+    { id: "tools-3", target: "#import-card", title: "Import a file", body: "**Choose Image, SVG, G-code, or a saved project.** The preview shows what was opened.", prepare: () => showToolsPage("") },
   ]);
 });
+$("learn-index")?.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-open], [data-project], [data-learn-tour]");
+  if (!button) return;
+  if (button.dataset.learnTour) {
+    openTool(button.dataset.learnTour, true);
+    return;
+  }
+  if (button.dataset.project) {
+    const project = GUIDED_PROJECTS.find((item) => item.id === button.dataset.project);
+    if (!project) return;
+    rememberTool(project.tools[0]!);
+    for (const tool of project.tools) markToolTourSeen(tool);
+    cancelToolTour();
+    tutorial?.startMiniTour(tourStepsFrom(guidedTourDefs(project.tools)));
+    return;
+  }
+  if (button.dataset.toolOpen) {
+    navRoot = "learn";
+    openTool(button.dataset.toolOpen);
+  }
+});
+$("learn-tour-replay")?.addEventListener("click", () => {
+  tutorial?.startMiniTour([
+    { id: "learn-1", target: "#replay-mock-tutorial", title: "Practice first", body: "**Replay the mock tutorial** to walk through a pretend job.", prepare: () => showRoot("learn") },
+    { id: "learn-2", target: "#tools-projects", title: "Guided projects", body: "**A project walks through several tools**, one step at a time.", prepare: () => showRoot("learn") },
+    { id: "learn-3", target: "#learn-howtos", title: "Camera and Teach", body: "**These how-tos cover the camera installer and Teach.**", prepare: () => showRoot("learn") },
+  ]);
+});
+$("open-diagnostics")?.addEventListener("click", () => showRoot("diagnostics"));
 document.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-tour]");
   if (button?.dataset.toolTour) maybeToolTour(button.dataset.toolTour, true);
@@ -10453,20 +10629,20 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
       { id: "connect", target: "#connect, #bluetooth, #mock", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showTab("connect") },
       { id: "jog", target: "[data-root='jog']", title: t("tour.jogTitle"), body: t("tour.jogBody"), prepare: () => showRoot("jog") },
       { id: "design", target: "#design-card", title: t("tour.designTitle"), body: t("tour.designBody"), prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
-      { id: "preview", target: "#preview-stage", title: t("tour.previewTitle"), body: t("tour.previewBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+      { id: "preview", target: "#place-guide", title: t("tour.previewTitle"), body: t("tour.previewBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
       { id: "confirm", target: "#confirm-place", title: t("tour.confirmTitle"), body: t("tour.confirmBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
       { id: "frame", target: "#frame", title: t("tour.frameTitle"), body: t("tour.frameBody"), prepare: () => showToolsPage("placement") },
       { id: "burn", target: "#run", title: t("tour.burnTitle"), body: t("tour.burnBody"), prepare: () => showTab("run", "burn") },
-      { id: "diagnostics", target: "[data-root='diagnostics']", title: t("tour.diagTitle"), body: t("tour.diagBody"), prepare: () => showRoot("diagnostics") },
+      { id: "diagnostics", target: "#open-diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody"), prepare: () => showRoot("help") },
       { id: "help", target: "[data-root='help']", title: t("tour.helpTitle"), body: t("tour.helpBody"), prepare: () => showRoot("help") },
     ],
     tips: {
       connect: { id: "connect", title: t("tour.connectTitle"), body: t("tour.connectBody"), target: "#connect, #bluetooth, #mock" },
       design: { id: "design", title: t("tour.designTitle"), body: t("tour.designBody"), target: "#design-card" },
-      preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody"), target: "#preview-stage, #preview-card" },
+      preview: { id: "preview", title: t("tour.previewTitle"), body: t("tour.previewBody"), target: "#place-guide" },
       arm: { id: "arm", title: t("tour.jogTitle"), body: t("tour.jogBody"), target: ".jog-pad" },
       run: { id: "run", title: t("tour.burnTitle"), body: t("tour.burnBody"), target: "#run" },
-      diagnostics: { id: "diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody"), target: "#test-connection-diag" },
+      diagnostics: { id: "diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody"), target: "#open-diagnostics" },
       help: { id: "help", title: t("tour.helpTitle"), body: t("tour.helpBody"), target: "#help-card" },
       tools: { id: "tools", title: "Tools", body: "Materials, camera, and setup live here.", target: "#tools-index, #tab-tools .card:not(.hidden)" },
     },
@@ -10475,10 +10651,10 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
 
 function mockTutorialSteps(): ConstructorParameters<typeof Tutorial>[0] {
   return [
-    { id: "mock-mode", target: "#mode-mock, #home-hero", title: "Practice in Mock", body: "**Mock stays on this phone.** The real HUENIT does not move. *Tap Real when you want the machine.*", prepare: () => { showTab("connect"); startMockMode(); } },
+    { id: "mock-mode", target: "#mode-switch", title: "Practice in Mock", body: "**Mock stays on this phone.** The real HUENIT does not move. *Tap Real when you want the machine.*", prepare: () => { showTab("connect"); startMockMode(); } },
     { id: "mock-jog", target: ".jog-pad", title: "Move the pretend arm", body: "**Tap a direction.** Only the practice arm moves.", prepare: () => showRoot("jog") },
     { id: "mock-design", target: "#design-card", title: "Choose a design", body: "**Pick Hello, a shape, or a photo.** This is what you will place.", prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
-    { id: "mock-camera", target: "#place-controls, #preview-card", title: "Place it on the mat", body: "**Drag with one finger.** Pinch to turn and resize. *The phone camera is not used.*", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
+    { id: "mock-camera", target: "#place-guide", title: "Place it on the mat", body: "**Leave the camera on the arm.** Connect the phone to the arm with USB or Bluetooth, then Auto-position. *Review the confidence, then fine-tune.*", prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
     { id: "mock-burn", target: "#burn-sim, #run", title: "Watch the burn", body: "**The arm picture follows the job.** Mock simulates the move.", prepare: () => showTab("run", "burn") },
     { id: "mock-sim", target: "#sim-burn-stage", title: "Try Sim Burn", body: "**Watch the design burn on this phone.** Change power and speed to see a darker or lighter mark. *No laser and no arm.*", prepare: () => { openTool("sim-burn", false); openSimBurn(true); } },
     { id: "mock-make3d", target: "#make3d-stage", title: "Make 3D", body: "**Turn the same design into a printable STL.** Raised, engraved, lithophane, cookie cutter, stamp, or keychain.", prepare: () => { openTool("make3d", false); } },
@@ -10788,8 +10964,12 @@ async function runManualCameraFallback(): Promise<boolean> {
     manualLaunchRetry = false;
     try {
       const heard = await waitForManualCameraLaunch({
-        open: () => openCameraWaitPort(115200),
+        open: (baud) => openCameraWaitPort(baud),
         onTick: (text) => plugStatus(text),
+        onLog: (text) => {
+          noteSetupDetail(text);
+          logBle(`setup: ${text}`);
+        },
         cancelled: () => manualLaunchCancel || manualLaunchRetry,
       });
       logBle(`setup: manual launch heard ${heard.line}`);
@@ -10818,52 +10998,117 @@ async function runManualCameraFallback(): Promise<boolean> {
 }
 
 async function finishCameraFrame(mock: boolean): Promise<void> {
-  setPlugStep("frame", "active");
   showCameraButtonHelp(false);
-  let bytes: Uint8Array | null = null;
-  if (!mock) {
+  if (mock) {
+    plugStatus("Camera script is ready.");
+    return;
+  }
+  plugStatus("Checking that the camera script answered.");
+  const hit = await probeRunningCameraScript({
+    open: openCameraWaitPort,
+    timeoutMs: 12_000,
+    sliceMs: 800,
+    onLog: (text) => {
+      noteSetupDetail(text);
+      logBle(`setup: ${text}`);
+    },
+  });
+  if (!hit) throw new Error("The camera script did not answer.");
+  if (hit.version && cameraNeedsUpdate(hit.version)) {
+    throw new Error(`The camera script answered version ${hit.version}. Install the update.`);
+  }
+  logBle(`setup: camera script answered ${hit.line} at ${hit.baud}`);
+  plugStatus(`Camera script answered ${hit.line}.`);
+}
+
+async function trySoftwareCameraLaunch(): Promise<boolean> {
+  plugStatus("Starting the camera script over USB. The unlabeled button is not required yet.");
+  logBle("setup: software launch from the camera REPL");
+  try {
+    await connectCameraInstall(plugStatus, false, true);
+    await relaunchCameraScript(plugStatus, false);
+    const hit = await probeRunningCameraScript({
+      open: openCameraWaitPort,
+      timeoutMs: 12_000,
+      sliceMs: 800,
+      onLog: (text) => noteSetupDetail(text),
+    });
+    if (hit) {
+      logBle(`setup: software launch heard ${hit.line}`);
+      return true;
+    }
+  } catch (error) {
+    logBle(`setup: software launch failed: ${error instanceof Error ? error.message : "no reply"}`);
+  }
+  return false;
+}
+
+function armCameraRelay() {
+  return {
+    command: (line: string, timeoutMs: number) => session.command(line, timeoutMs),
+    onLine: (listener: (line: string) => void) => session.onLine(listener),
+  };
+}
+
+async function pingCameraThroughArm(): Promise<{ version: number | null; line: string } | null> {
+  const lines: string[] = [];
+  const stop = session.onLine((line) => lines.push(line));
+  try {
+    const result = await session.command(CAMERA_PING_COMMAND, 4000);
+    lines.push(...result.lines);
     const started = Date.now();
-    const timeoutMs = 90_000;
-    let last = "The camera did not answer.";
-    while (Date.now() - started < timeoutMs) {
-      try {
-        setPlugStep("countdown", "active");
-        bytes = await countdownAndSnapCameraUsb((left) => {
-          plugStatus(`Countdown ${left}`);
-          logBle(`setup: countdown ${left}`);
-        });
-        setPlugStep("countdown", "done");
-        break;
-      } catch (error) {
-        last = error instanceof Error ? error.message : last;
-        logBle(`setup: picture retry: ${last}`);
-        bytes = null;
-        if (Date.now() - started >= timeoutMs) break;
-        try {
-          await connectCameraInstall(() => undefined, false, true);
-          await startCameraSoftware(() => undefined, false);
-          await waitForScriptOrRelaunch(() => undefined);
-        } catch (relaunchError) {
-          logBle(`setup: silent relaunch: ${relaunchError instanceof Error ? relaunchError.message : "failed"}`);
-        }
+    while (Date.now() - started < 2500) {
+      const hit = lines.map((line) => line.trim()).find((line) => /\b(CAMPONG|CAMREADY|CAMALIVE|RDCAM READY)\b/i.test(line));
+      if (hit) {
+        const version = hit.match(/\bv(\d+)\b/i)?.[1];
+        return { version: version ? Number(version) : null, line: hit };
       }
+      await new Promise((resolve) => window.setTimeout(resolve, 40));
     }
-    if (!bytes) {
-      showCameraButtonHelp(true);
-      throw new Error("The camera did not answer.");
-    }
-  } else {
-    bytes = await captureCameraTestPicture(plugStatus, true);
+  } catch (error) {
+    logBle(`setup: arm camera ping: ${error instanceof Error ? error.message : "no reply"}`);
+  } finally {
+    stop();
   }
-  if (!bytes) {
-    showCameraButtonHelp(true);
-    throw new Error(cameraConnectFailure("Take a test picture", "The picture bytes did not arrive."));
+  return null;
+}
+
+/** Camera stays on the arm. Phone stays on the arm. USB camera install is the fallback. */
+async function runArmCameraSetup(): Promise<void> {
+  setPlugStep("open", "active");
+  plugStatus("Camera is on the arm. Checking the arm relay.");
+  const ping = await pingCameraThroughArm();
+  if (!ping) throw new Error(ARM_CAMERA_INSTALL_BLOCKED);
+  setPlugStep("open", "done");
+  setPlugStep("repl", "done");
+  setPlugStep("version", "active");
+  if (ping.version) lastDiagCameraVersion = `v${ping.version}`;
+  setPlugStep("version", "done");
+  if (ping.version && !cameraNeedsUpdate(ping.version)) {
+    plugStatus(`Camera script answered ${ping.line}.`);
+    return;
   }
-  const image = $("plug-frame") as HTMLImageElement;
-  image.src = URL.createObjectURL(new Blob([jpegBuffer(bytes)], { type: "image/jpeg" }));
-  image.classList.remove("hidden");
-  setPlugStep("frame", "done");
-  logBle(`setup: test frame ${bytes.length} bytes`);
+  const relay = armCameraRelay();
+  if (!(await cameraRelaySupportsFiles(relay))) {
+    throw new Error(`${ARM_CAMERA_INSTALL_BLOCKED} The running camera script answered, but it cannot write files from the arm UART.`);
+  }
+  if (!cameraBackupReady()) {
+    throw new Error("Save the original camera backup on this phone before an arm update. Plug the camera into the phone once if that backup is missing.");
+  }
+  setPlugStep("backup", "done");
+  setPlugStep("install", "active");
+  const files = await cameraArmInstallPayload();
+  await installCameraFilesThroughArm(relay, files, plugStatus);
+  setPlugStep("install", "done");
+  setPlugStep("verify", "active");
+  await relay.command("M118 P0 CAMFILE Z", 4000);
+  await new Promise((resolve) => window.setTimeout(resolve, 14000));
+  const again = await pingCameraThroughArm();
+  if (!again?.version || cameraNeedsUpdate(again.version)) {
+    throw new Error("The arm update finished, but the camera script did not report the new version.");
+  }
+  setPlugStep("verify", "done");
+  plugStatus(`Camera script answered ${again.line}.`);
 }
 
 async function runCameraSetup(mock: boolean): Promise<void> {
@@ -10887,6 +11132,16 @@ async function runCameraSetup(mock: boolean): Promise<void> {
   try {
     setPlugStep("open", "active");
     stopCameraPhoneHeartbeat();
+    if (!mock && !realCameraUsb && session.isOpen) {
+      await runArmCameraSetup();
+      await finishCameraFrame(false);
+      setPlugStep("done", "done");
+      plugStatus("Camera is ready.");
+      startCameraPhoneHeartbeat();
+      offerCalibrationIfBothReady();
+      void rememberDiagRun("ready", "");
+      return;
+    }
     let running: { version: number | null; baud: number; line: string } | null = null;
     let replReady = mock;
     let stockHome = false;
@@ -11022,6 +11277,15 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     manualLaunchCancel = false;
     manualLaunchRetry = false;
     if (!mock && /manual launch|did not start after reset|HUENIT home is still|did not answer|probe timeout|No banner/i.test(message)) {
+      if (await trySoftwareCameraLaunch()) {
+        await finishCameraFrame(false);
+        setPlugStep("done", "done");
+        plugStatus("Camera is ready.");
+        showCameraButtonHelp(false);
+        offerCalibrationIfBothReady();
+        void rememberDiagRun("ready", "");
+        return;
+      }
       const manual = await runManualCameraFallback();
       if (manual) {
         await finishCameraFrame(false);
@@ -11053,6 +11317,15 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         plugStatus("Camera is ready to install. Continuing.");
         plugBusy = false;
         await runCameraSetup(false);
+        return;
+      }
+      if (await trySoftwareCameraLaunch()) {
+        await finishCameraFrame(false);
+        setPlugStep("done", "done");
+        plugStatus("Camera is ready.");
+        showCameraButtonHelp(false);
+        offerCalibrationIfBothReady();
+        void rememberDiagRun("ready", "");
         return;
       }
       const manual = await runManualCameraFallback();

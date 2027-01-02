@@ -43,7 +43,7 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 21/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 22/);
     expect(bridge).toMatch(/CAMSHAPE/);
     expect(bridge).toMatch(/CAMTPL/);
     expect(bridge).toMatch(/RDCAM READY/);

@@ -54,13 +54,13 @@ describe("camera install reboot", () => {
 
   it("does not reinstall a power-cycled camera that is on stock home with current files", async () => {
     const sim = new CameraSerialSim("stock-home");
-    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py"];
     for (const name of names) {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "21\n");
+    sim.files.set("/flash/rd_version", "22\n");
     const result = await runSimulatedCameraSetup(sim, "auto");
     expect(result.reinstalled).toBe(false);
     expect(result.pictureBytes).toBeGreaterThan(100);
@@ -69,25 +69,25 @@ describe("camera install reboot", () => {
   it("relaunches from the REPL when reset leaves the launcher unfired", async () => {
     const sim = new CameraSerialSim("stock-home");
     sim.launcherBroken = true;
-    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py"];
     for (const name of names) {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
     sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "21\n");
+    sim.files.set("/flash/rd_version", "22\n");
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock/i);
     expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
   }, 60000);
 
   it("replays the fix-26 hang: sys.exit boot leaves stock running and Ctrl-C does not stop it", async () => {
     const sim = new CameraSerialSim("stock-home");
-    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py"];
+    const names = ["bridge.py", "menu.py", "main.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py"];
     for (const name of names) {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
     sim.files.set("/flash/boot.py", "# RobotDriver camera boot\n# MaixPy runs boot.py, then main.py\nimport sys\nsys.exit()\n# stock viewPage loop\n");
-    sim.files.set("/flash/rd_version", "21\n");
+    sim.files.set("/flash/rd_version", "22\n");
     sim.launcherBroken = true;
     await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock|ENOENT|backup/i);
   }, 60000);

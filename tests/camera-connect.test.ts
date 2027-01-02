@@ -23,9 +23,9 @@ describe("camera connect flow", () => {
     );
   });
 
-  it("counts down on the phone and the camera before the test picture", () => {
-    expect(main).toMatch(/countdownAndSnapCameraUsb/);
-    expect(main).toMatch(/Countdown/);
+  it("finishes setup when the camera script answers", () => {
+    expect(main).toMatch(/Camera script answered/);
+    expect(main).toMatch(/trySoftwareCameraLaunch/);
     expect(bridge).toMatch(/CAMCOUNT/);
     expect(bridge).toMatch(/show_countdown/);
     expect(bridge).toMatch(/rd_crash\.txt/);

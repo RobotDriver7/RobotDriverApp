@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { boxesOverlap, clipSpotAwayFromCard, dockSide } from "../src/lib/tutorial";
+import { readFileSync } from "node:fs";
+import { boxesOverlap, clipSpotAwayFromCard, dockSide, selectorParts } from "../src/lib/tutorial";
+
+const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 describe("tutorial card docking", () => {
   it("docks the card on the side away from the highlight", () => {
@@ -15,6 +19,17 @@ describe("tutorial card docking", () => {
     expect(clipped).not.toBeNull();
     expect(clipped!.top).toBeGreaterThanOrEqual(card.bottom);
     expect(boxesOverlap(clipped!, card, 0)).toBe(false);
+  });
+
+  it("keeps the placement tutorial on the controls above the mat canvas", () => {
+    expect(selectorParts("#place-guide, #preview-card")).toEqual(["#place-guide", "#preview-card"]);
+    expect(html).toMatch(/id="place-guide"/);
+    expect(html.indexOf('id="place-guide"')).toBeLessThan(html.indexOf('id="preview-stage"'));
+    expect(html.indexOf('id="show-map"')).toBeLessThan(html.indexOf('id="preview-stage"'));
+    expect(main).toMatch(/target: "#place-guide"/);
+    expect(main).toMatch(/Leave the camera on the arm/);
+    expect(main).not.toMatch(/The phone camera is not used/);
+    expect(main).toMatch(/resetPageScroll/);
   });
 
   it("drops a highlight that would be fully covered", () => {

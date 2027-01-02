@@ -29,7 +29,12 @@ describe("tools home and teach", () => {
     expect(html).toMatch(/id="tools-hero"/);
     expect(html).toMatch(/Try this next/);
     expect(html).toMatch(/Recently used/);
+    expect(html).toMatch(/id="tab-learn"/);
     expect(html).toMatch(/Guided projects/);
+    expect(html).toMatch(/id="import-card"/);
+    expect(html).toMatch(/Image\/Photo/);
+    expect(html).toMatch(/SVG\/DXF/);
+    expect(html).toMatch(/Saved project/);
     expect(html).toMatch(/id="teach-card"/);
     expect(html).toMatch(/Teach \(AI\)|id="teach-train"/);
     expect(html).not.toMatch(/teach-share-optin/);

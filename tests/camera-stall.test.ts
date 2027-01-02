@@ -55,7 +55,7 @@ describe("camera script wait stall", () => {
     expect(install).toMatch(/disconnectCameraInstall\(false\)/);
     expect(install).toMatch(/machine\.reset/);
     expect(install).toMatch(/relaunchCameraScript/);
-    expect(main).toMatch(/picture retry/);
+    expect(main).toMatch(/Camera script answered/);
     expect(main).not.toMatch(/Waiting for the camera script/);
   });
 

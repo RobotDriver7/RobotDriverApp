@@ -481,6 +481,7 @@
         </div>
 
         <div class="card hidden" id="preview-card">
+          <div id="place-guide">
           <div class="title-row">
             <h2>Placement</h2>
             <button class="help-btn" type="button" data-help="**Auto-position** keeps the camera on the arm. Connect the phone to the arm with USB or Bluetooth. The camera matches the design shape and sends a small result. Review the confidence, fine-tune, then trace and burn. *Live view is optional and turns on only when that arm link is fast enough.*" aria-label="About placement">?</button>
@@ -550,11 +551,12 @@
             </div>
           </div>
           <div class="guide">
-            <p class="guide-lead">Review the placement. <strong>Drag with one finger</strong> to fine-tune. <em>Pinch to turn and resize.</em></p>
+            <p class="guide-lead">Review the placement. Auto-position uses the camera on the arm. Fine-tune only if the confidence is low.</p>
           </div>
           <div class="row preview-toggle" role="group" aria-label="Placement picture">
             <button id="show-map" class="primary" type="button" aria-pressed="true">Mat map</button>
             <button id="show-photo" type="button" aria-pressed="false">Camera photo</button>
+          </div>
           </div>
           <div class="stage map-mode" id="preview-stage">
             <img id="tour-preview-art" class="tour-preview-art" src="/tour-preview-arm-3d.jpg" alt="Gray robot arm idling above a partly engraved workpiece on the green grid mat" />
@@ -712,17 +714,35 @@
           <div class="tools-recent" id="tools-recent">
             <p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>
           </div>
-          <h3 class="tools-heading">Guided projects</h3>
-          <div class="tools-projects" id="tools-projects"></div>
           <h3 class="tools-heading">Saved work</h3>
-          <p class="note">Export one file at a time. The share sheet can save it to the phone, USB storage, or another app. Import reads that same file back.</p>
+          <p class="note">Export one file at a time. The share sheet can save it to the phone, USB storage, or another app.</p>
           <div class="row saved-work" id="saved-work">
             <button id="work-export-project" type="button">Export project</button>
             <button id="work-export-presets" type="button">Export presets</button>
             <button id="work-export-focus" type="button">Export focus results</button>
             <button id="work-export-dataset" type="button">Export dataset</button>
             <button id="work-export-model" type="button">Export model</button>
-            <label class="filebtn">Import file <input id="work-import" type="file" accept=".robotdriver,.robotdriver-model,.json,.zip,application/json,application/zip" /></label>
+          </div>
+          <div class="import-card" id="import-card">
+            <h3>Import file</h3>
+            <div class="import-actions" role="group" aria-label="Import a file">
+              <button type="button" data-import="image"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M5 16l4-4 3 3 2-2 5 5"/></svg><span>Image/Photo</span></button>
+              <button type="button" data-import="vector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V7l7-3 7 3v12l-7 3z"/><path d="M12 4v18"/></svg><span>SVG/DXF</span></button>
+              <button type="button" data-import="gcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7l5 5v11H7z"/><path d="M14 4v5h5"/><path d="M9 13h6M9 16h4"/></svg><span>G-code</span></button>
+              <button type="button" data-import="project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h6l2 2h8v9H4z"/><path d="M4 8V6h5l2 2"/></svg><span>Saved project</span></button>
+            </div>
+            <label class="import-drop" id="import-drop">
+              <strong>Drop a file here, or tap to choose</strong>
+              <span>PNG, JPG, SVG, DXF, G-code, NC, or a RobotDriver project</span>
+              <input id="work-import" type="file" accept=".png,.jpg,.jpeg,.svg,.dxf,.gcode,.nc,.txt,.robotdriver,.robotdriver-model,.json,.zip,image/png,image/jpeg,image/svg+xml,application/json,application/zip" />
+            </label>
+            <div id="import-preview" class="import-preview hidden" role="status">
+              <img id="import-preview-image" alt="" hidden />
+              <div>
+                <strong id="import-preview-name"></strong>
+                <p id="import-preview-detail" class="note"></p>
+              </div>
+            </div>
           </div>
           <p id="work-status" class="note" role="status">Saved work stays on this device until you export a file.</p>
           <div id="tools-sections"></div>
@@ -839,7 +859,7 @@
             <button class="help-btn" type="button" data-tool-tour="camera" aria-label="Replay the Camera installer tutorial">?</button>
           </div>
           <div class="guide">
-            <p class="guide-lead"><strong>Install the camera software once, then put the camera back on the arm.</strong> Placement keeps the camera on the arm.</p>
+            <p class="guide-lead"><strong>Keep the camera on the arm when the installed script can take the update.</strong> A first install still needs the camera USB cable, because the arm cannot open the camera REPL.</p>
             <details class="why">
               <summary>Why?</summary>
               <div class="why-body"><div><p>The phone cannot watch camera progress over Bluetooth with no replies, so watch the frame trace on the arm.</p></div></div>
@@ -851,7 +871,7 @@
                 <strong>Unplug the camera</strong>
                 <button class="help-btn" type="button" data-help="The camera normally sits on the arm’s top USB-C port. Use a data cable, not a charge-only cable." aria-label="About unplugging the camera">?</button>
               </div>
-              <p class="note">Unplug the camera and plug it into this phone.</p>
+              <p class="note">Leave the camera on the arm if setup can update it there. Otherwise plug the camera into this phone.</p>
             </li>
             <li>
               <div class="title-row">
@@ -1595,6 +1615,27 @@
         </div>
       </section>
 
+      <section id="tab-learn" class="tab hidden">
+        <div class="card" id="learn-index">
+          <div class="title-row">
+            <h2>Learn</h2>
+            <button class="help-btn" id="learn-tour-replay" type="button" aria-label="Replay the Learn tour">?</button>
+          </div>
+          <p class="note">Guided projects, tutorials, and camera how-tos. Tools stay on the Tools tab.</p>
+          <div class="row">
+            <button id="show-tutorial" class="primary" type="button" data-i18n="help.tutorial">Show tutorial</button>
+            <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
+            <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
+          </div>
+          <h3 class="tools-heading">Guided projects</h3>
+          <div class="tools-projects" id="tools-projects"></div>
+          <h3 class="tools-heading">Camera and Teach</h3>
+          <div class="tools-grid" id="learn-howtos"></div>
+          <h3 class="tools-heading">Mini-tours</h3>
+          <div class="tools-projects" id="learn-tours"></div>
+        </div>
+      </section>
+
       <section id="tab-help" class="tab hidden">
         <div class="card" id="help-card">
           <h2>Help</h2>
@@ -1620,6 +1661,11 @@
           </div>
         </div>
         <div class="card">
+          <h2>Diagnostics</h2>
+          <p class="note">Link test, hardware checks, and the Bluetooth log.</p>
+          <button id="open-diagnostics" class="primary" type="button">Open diagnostics</button>
+        </div>
+        <div class="card">
           <h2>Settings</h2>
           <button id="theme-toggle" type="button">Use light theme</button>
           <label class="check">
@@ -1630,10 +1676,8 @@
           <label>Report email <input id="diag-email" type="email" maxlength="80" autocomplete="off" placeholder="you@example.com" /></label>
           <button id="diag-email-report" type="button">Email report</button>
           <p id="diag-share-status" class="note">Email report sends the diagnostics log from this phone. The log stays on this device unless you share it.</p>
-          <button id="show-tutorial" type="button" data-i18n="help.tutorial">Show tutorial</button>
-          <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
           <button id="review-disclaimer" type="button">Review the disclaimer</button>
-          <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
+          <p class="note">Tutorials and guided projects are on the Learn tab.</p>
           <a class="filebtn" id="android-download" href="https://github.com/RobotDriver7/RobotDriverApp/raw/downloads/RobotDriver.apk" download="RobotDriver.apk" rel="noopener" data-i18n="help.android">Android app</a>
           <p class="note" data-i18n="help.androidNote">Release build with Bluetooth and USB. If you installed an older RobotDriver, uninstall it once first. The signing key changed, so this build will not install over the old one.</p>
           <label>Language
@@ -1690,7 +1734,7 @@
       <button type="button" data-root="home" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg><span data-i18n="nav.home">Home</span></button>
       <button type="button" data-root="jog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M12 4l-2.5 2.5M12 4l2.5 2.5M12 20l-2.5-2.5M12 20l2.5-2.5M4 12l2.5-2.5M4 12l2.5 2.5M20 12l-2.5-2.5M20 12l-2.5 2.5"/></svg><span data-i18n="nav.jog">Jog</span></button>
       <button type="button" data-root="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5a3.5 3.5 0 0 0-4.7 4.7L5 16v3h3l4.8-4.8a3.5 3.5 0 0 0 4.7-4.7L15 12l-3-3z"/></svg><span data-i18n="nav.tools">Tools</span></button>
-      <button type="button" data-root="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l2-6 3 10 2-4h6"/></svg><span data-i18n="nav.diagnostics">Diagnostics</span></button>
+      <button type="button" data-root="learn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5c2.2-1 4.4-1 7 0v12c-2.6-1-4.8-1-7 0z"/><path d="M19 6.5c-2.2-1-4.4-1-7 0v12c2.6-1 4.8-1 7 0z"/></svg><span data-i18n="nav.learn">Learn</span></button>
       <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg><span data-i18n="nav.help">Help</span></button>
     </nav>
 

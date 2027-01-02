@@ -32,8 +32,6 @@ export function cameraSetupSteps(needsUpdate: boolean): SetupStep[] {
     );
   }
   steps.push(
-    { id: "countdown", label: "Countdown", state: "wait" },
-    { id: "frame", label: "Take a test picture", state: "wait" },
     { id: "done", label: "Camera is ready", state: "wait" },
   );
   return steps;

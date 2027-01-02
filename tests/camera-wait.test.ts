@@ -61,7 +61,7 @@ describe("camera script wait", () => {
     expect(main).toMatch(/runningCameraStatus/);
     expect(main).not.toMatch(/Wait for the camera script/);
     expect(main).not.toMatch(/Waiting for the camera script/);
-    expect(main).toMatch(/The camera did not answer/);
+    expect(main).toMatch(/The camera script did not answer/);
     expect(main).not.toMatch(/try \$\{attempt\} of \$\{attempts\}/);
     const retry = main.slice(main.indexOf('$("plug-retry")'));
     expect(retry).toMatch(/finishCameraFrame/);

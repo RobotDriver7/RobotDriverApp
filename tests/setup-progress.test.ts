@@ -36,9 +36,9 @@ describe("camera setup progress", () => {
     steps = markStep(steps, "open", "done");
     steps = markStep(steps, "repl", "done");
     steps = markStep(steps, "version", "done");
-    steps = markStep(steps, "countdown", "active");
+    steps = markStep(steps, "install", "active");
     note({ done: 2, total: 10 });
-    steps = markStep(steps, "countdown", "fail");
+    steps = markStep(steps, "install", "fail");
     steps = cameraSetupSteps(true);
     steps = markStep(steps, "open", "active");
     note({ done: 1, total: 4 });
@@ -51,7 +51,7 @@ describe("camera setup progress", () => {
     for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]!);
     expect(main).toMatch(/holdSetupProgress/);
     expect(main).toMatch(/retry \$\{attempt\}/);
-    expect(setupProgress(markStep(cameraSetupSteps(true), "countdown", "active"), { done: 5, total: 10 }).percent)
+    expect(setupProgress(markStep(cameraSetupSteps(true), "install", "active"), { done: 5, total: 10 }).percent)
       .toBeGreaterThan(setupProgress(markStep(cameraSetupSteps(true), "open", "active")).percent);
   });
 
@@ -61,7 +61,7 @@ describe("camera setup progress", () => {
     expect(html).toMatch(/id="setup-chip"/);
     expect(html).toMatch(/id="plug-progress"/);
     expect(html).toMatch(/id="setup-detail-log"/);
-    expect(html).toMatch(/Unplug the camera and plug it into this phone\./);
+    expect(html).toMatch(/Leave the camera on the arm if setup can update it there/);
     expect(html).not.toMatch(/1\. Unplug the camera/);
     expect(main).toMatch(/closeSetupAssistant/);
     expect(main).toMatch(/if \(!plugBusy\)/);

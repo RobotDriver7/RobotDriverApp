@@ -45,15 +45,41 @@ export async function readCameraCrashLog(timeoutMs = 1500): Promise<string> {
   });
 }
 
+const SCRIPT_REPLY = /\b(CAMPONG|CAMREADY|CAMALIVE|RDCAM READY)\b/i;
+
 /** Ask the running camera script over the phone USB cable. The arm is not used. */
-export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string; screenError: string }> {
-  return withUsbScript(async (write, lines) => {
-    await write("CAMPING 1");
-    const line = await waitFor(lines, (item) => /\bCAMPONG\b/i.test(item) || /\bCAMREADY\b/i.test(item) || /\bCAMALIVE\b/i.test(item), timeoutMs);
-    const version = line?.match(/\bv(\d+)\b/i)?.[1];
-    const screenError = line?.match(/\bERR\b\s*(.*)$/i)?.[1]?.trim() || "";
-    return { running: !!line, version: version ? Number(version) : null, line: line || "", screenError };
-  });
+export async function pingCameraUsbScript(timeoutMs = 2500): Promise<{ running: boolean; version: number | null; line: string; screenError: string; baud: number }> {
+  let last = { running: false, version: null as number | null, line: "", screenError: "", baud: 115200 };
+  for (const baud of [115200, 1_500_000]) {
+    stopCameraPhoneHeartbeat();
+    if (cameraInstallConnected()) await disconnectCameraInstall(false);
+    const opened = await openCameraDiagPort(baud, false);
+    const lines: string[] = [];
+    let pending = "";
+    try {
+      await opened.port.start((chunk) => {
+        pending += new TextDecoder().decode(chunk);
+        const parts = pending.split(/\r?\n/);
+        pending = parts.pop() ?? "";
+        for (const line of parts) if (line.trim()) lines.push(line.trim());
+        if (pending.trim()) lines.push(pending.trim());
+      }, () => undefined);
+      const heard = lines.find((item) => SCRIPT_REPLY.test(item));
+      if (!heard) {
+        await opened.port.write(new TextEncoder().encode("CAMPING 1\n"));
+      }
+      const line = heard || await waitFor(lines, (item) => SCRIPT_REPLY.test(item) && !/^CAMPING\b/i.test(item), timeoutMs);
+      if (line && SCRIPT_REPLY.test(line) && !/^CAMPING\b/i.test(line)) {
+        const version = line.match(/\bv(\d+)\b/i)?.[1];
+        const screenError = line.match(/\bERR\b\s*(.*)$/i)?.[1]?.trim() || "";
+        return { running: true, version: version ? Number(version) : null, line, screenError, baud };
+      }
+      last = { running: false, version: null, line: "", screenError: "", baud };
+    } finally {
+      await opened.port.close();
+    }
+  }
+  return last;
 }
 
 /** Show the same 3-second countdown on the camera, then take the picture. */
