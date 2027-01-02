@@ -17,6 +17,7 @@ ALLOW = (
     "rd_link.py",
     "rd_find.py",
     "rd_job.py",
+    "rd_ai.py",
     "rd_file.py",
     "rd_version",
 )

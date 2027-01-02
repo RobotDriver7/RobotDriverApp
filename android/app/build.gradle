@@ -30,8 +30,8 @@ android {
     defaultConfig {
         applicationId "bot.grok.robotdriver"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 34
-        versionName "1.34"
+        versionCode 35
+        versionName "1.35"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { boxesOverlap, clipSpotAwayFromCard, dockSide, selectorParts } from "../src/lib/tutorial";
+import { boxesOverlap, clipSpotAwayFromCard, clipSpotBefore, dockSide, selectorParts } from "../src/lib/tutorial";
 
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -30,6 +30,21 @@ describe("tutorial card docking", () => {
     expect(main).toMatch(/Leave the camera on the arm/);
     expect(main).not.toMatch(/The phone camera is not used/);
     expect(main).toMatch(/resetPageScroll/);
+    const clipped = clipSpotBefore({ top: 295, bottom: 757, left: 16, right: 374 }, 747);
+    expect(clipped).not.toBeNull();
+    expect(clipped!.bottom).toBeLessThanOrEqual(745);
+    expect(clipped!.bottom).toBeGreaterThan(739);
+  });
+
+  it("rings the tutorial card on every step with the same highlight", () => {
+    const tutorial = readFileSync(new URL("../src/lib/tutorial.ts", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(html).toMatch(/id="tour-spot-card"/);
+    expect(tutorial).toMatch(/drawCardSpot/);
+    expect(tutorial).toMatch(/tour-spot-card/);
+    expect(css).toMatch(/tour-spot-glow/);
+    expect(css).toMatch(/\.tour-spot-card/);
+    expect(tutorial).toMatch(/preview-stage/);
   });
 
   it("drops a highlight that would be fully covered", () => {

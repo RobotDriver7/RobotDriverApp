@@ -10,7 +10,7 @@ import {
   relocateCameraSource,
 } from "../src/lib/camera-repl";
 import { MockCameraPort } from "../src/lib/mock-camera";
-import { RawRepl, enterRaw, execRaw, readCameraFile, verifyCameraFile, writeCameraFile } from "../src/lib/camera-repl";
+import { RawRepl, enterRaw, execRaw, readCameraFile, removeCameraFile, renameCameraFile, verifyCameraFile, writeCameraFile } from "../src/lib/camera-repl";
 import { zipStore } from "../src/lib/zip-store";
 import { cameraJobStopLines } from "../src/lib/camera-job";
 
@@ -43,7 +43,7 @@ describe("camera bridge installer", () => {
     expect(bridge).toMatch(/CAMJOB/);
     expect(bridge).toMatch(/CAMREG/);
     expect(bridge).toMatch(/CAMPONG/);
-    expect(bridge).toMatch(/BRIDGE_VERSION = 25/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 26/);
     expect(bridge).toMatch(/CAMSHAPE/);
     expect(bridge).toMatch(/CAMTPL/);
     expect(bridge).toMatch(/RDCAM READY/);
@@ -94,6 +94,28 @@ describe("camera bridge installer", () => {
     expect(backup).toContain("sd main");
     expect(await readCameraFile(repl, "/sd/boot.py", true)).toContain("mock boot");
     expect(await readCameraFile(repl, "/sd/notes.txt", true)).toContain("keep");
+  }, 40000);
+
+  it("lists before each file op, creates a missing directory, and ignores a missing rename or remove", async () => {
+    const port = new MockCameraPort("print('stock main')\n");
+    const repl = new RawRepl(port);
+    await port.start((chunk) => repl.feed(chunk));
+    await enterRaw(repl, { fast: true });
+    await writeCameraFile(repl, "/flash/rdbox/note.txt", "kept\n", true);
+    expect(port.files.get("/flash/rdbox/note.txt")).toBe("kept\n");
+    await removeCameraFile(repl, "/flash/boot.py.rdnew", true);
+    await renameCameraFile(repl, "/flash/boot.py.bak", "/flash/boot.py", true);
+    expect(port.files.get("/flash/boot.py")).toContain("mock boot");
+    expect(await readCameraFile(repl, "/flash/rdbox/note.txt", true)).toBe("kept\n");
+  }, 40000);
+
+  it("names the failing camera path when a write returns ENOENT", async () => {
+    const port = new MockCameraPort("print('stock main')\n");
+    port.rejectWriteNames = ["boot.py"];
+    const repl = new RawRepl(port);
+    await port.start((chunk) => repl.feed(chunk));
+    await enterRaw(repl, { fast: true });
+    await expect(writeCameraFile(repl, "/flash/boot.py", "repl = 1\n", true)).rejects.toThrow(/\/flash\/boot\.py/);
   }, 40000);
 
   it("builds a zip and keeps stop commands aimed at the arm", async () => {

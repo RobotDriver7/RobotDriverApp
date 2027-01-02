@@ -64,6 +64,13 @@ export function boxesOverlap(a: SpotBox, b: SpotBox, gap = 0): boolean {
   return a.bottom + gap > b.top && a.top - gap < b.bottom && a.right + gap > b.left && a.left - gap < b.right;
 }
 
+/** Keep the highlight, including its ring, from covering the next element. */
+export function clipSpotBefore(spot: SpotBox, edge: number, stroke = 2): SpotBox | null {
+  const next = { ...spot, bottom: Math.min(spot.bottom, edge - stroke) };
+  if (next.bottom - next.top < 12 || next.right - next.left < 12) return null;
+  return next;
+}
+
 export function clipSpotAwayFromCard(spot: SpotBox, card: SpotBox, gap = 8): SpotBox | null {
   if (!boxesOverlap(spot, card, gap)) return spot;
   const next = { ...spot };
@@ -96,6 +103,28 @@ function visibleTarget(selector: string): HTMLElement | null {
 function boxOf(el: HTMLElement): SpotBox {
   const rect = el.getBoundingClientRect();
   return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+}
+
+function shownBox(node: HTMLElement): boolean {
+  if (node.closest(".hidden, #tour, #tip-card")) return false;
+  const style = getComputedStyle(node);
+  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+  const rect = node.getBoundingClientRect();
+  return rect.width >= 4 && rect.height >= 4;
+}
+
+/** Next visible block after the target, such as the mat under the placement buttons. */
+export function nextVisibleAfter(target: HTMLElement): HTMLElement | null {
+  let node: HTMLElement | null = target;
+  while (node && node !== document.body) {
+    let sibling = node.nextElementSibling;
+    while (sibling) {
+      if (sibling instanceof HTMLElement && shownBox(sibling)) return sibling;
+      sibling = sibling.nextElementSibling;
+    }
+    node = node.parentElement;
+  }
+  return null;
 }
 
 export class Tutorial {
@@ -272,10 +301,14 @@ export class Tutorial {
     const step = this.steps[this.index];
     if (!step) return;
     const target = visibleTarget(step.target);
-    if (!target) return;
+    if (!target) {
+      this.drawCardSpot();
+      return;
+    }
     const spot = this.highlightFor(target, $("tour-card"));
     if (!spot) {
       this.hideSpot();
+      this.drawCardSpot();
       return;
     }
     this.drawSpot(spot);
@@ -298,6 +331,10 @@ export class Tutorial {
       this.refreshSpot();
     };
     requestAnimationFrame(() => requestAnimationFrame(settle));
+    window.setTimeout(() => {
+      if (gen !== this.placeGen || this.mode !== "tour") return;
+      this.refreshSpot();
+    }, 220);
   }
 
   private queuePlace(relayout = false): void {
@@ -347,6 +384,7 @@ export class Tutorial {
       this.hideSpot();
       this.dockCard(card, null);
       this.reserve(null);
+      this.drawCardSpot();
       return;
     }
     this.dockCard(card, null, "top");
@@ -356,11 +394,13 @@ export class Tutorial {
     let rect = target.getBoundingClientRect();
     if (rect.width < 4 || rect.height < 4) {
       this.hideSpot();
+      this.drawCardSpot();
       return;
     }
     let spot = this.highlightFor(target, card);
     if (!spot) {
       this.hideSpot();
+      this.drawCardSpot();
       return;
     }
     this.drawSpot(spot);
@@ -578,8 +618,15 @@ export class Tutorial {
   private highlightFor(target: HTMLElement, card: HTMLElement): SpotBox | null {
     const rect = target.getBoundingClientRect();
     const onScreen = this.spotlight(rect, card, target.closest(".flow") !== null || getComputedStyle(target).position === "fixed");
-    if (onScreen) return onScreen;
-    return this.visibleSlice(rect, card) ?? this.fallbackSpot(rect);
+    const spot = onScreen ?? this.visibleSlice(rect, card) ?? this.fallbackSpot(rect);
+    if (!spot) return null;
+    const stage = target.id === "place-guide" ? document.getElementById("preview-stage") : null;
+    const stageEdge = stage && shownBox(stage) ? stage.getBoundingClientRect().top : null;
+    const next = nextVisibleAfter(target);
+    if (stageEdge == null && !next) return spot;
+    const edge = stageEdge ?? next!.getBoundingClientRect().top;
+    if (stageEdge == null && edge <= rect.bottom - 1) return spot;
+    return clipSpotBefore(spot, edge);
   }
 
   private spotlight(rect: DOMRect, card: HTMLElement, keepFull = false): SpotBox | null {
@@ -606,28 +653,57 @@ export class Tutorial {
     return clipped;
   }
 
-  private drawSpot(spot: SpotBox): void {
-    const node = $("tour-spot");
-    const dim = $("tour-dim");
+  private paintSpot(node: HTMLElement, spot: SpotBox): void {
+    node.classList.remove("off");
+    node.style.opacity = "1";
+    node.style.left = `${spot.left}px`;
+    node.style.top = `${spot.top}px`;
+    node.style.width = `${spot.right - spot.left}px`;
+    node.style.height = `${spot.bottom - spot.top}px`;
+  }
+
+  private hole(spot: SpotBox): string {
     const x = spot.left;
     const y = spot.top;
     const w = spot.right - spot.left;
     const h = spot.bottom - spot.top;
-    node.classList.remove("off");
-    node.style.opacity = "1";
-    node.style.left = `${x}px`;
-    node.style.top = `${y}px`;
-    node.style.width = `${w}px`;
-    node.style.height = `${h}px`;
-    dim.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x}px ${y}px, ${x}px ${y + h}px, ${x + w}px ${y + h}px, ${x + w}px ${y}px, ${x}px ${y}px)`;
+    return `${x}px ${y}px, ${x}px ${y + h}px, ${x + w}px ${y + h}px, ${x + w}px ${y}px, ${x}px ${y}px`;
+  }
+
+  private cardSpot(): SpotBox {
+    const rect = $("tour-card").getBoundingClientRect();
+    const pad = 6;
+    return {
+      left: Math.max(4, rect.left - pad),
+      top: Math.max(4, rect.top - pad),
+      right: Math.min(window.innerWidth - 4, rect.right + pad),
+      bottom: Math.min(window.innerHeight - 4, rect.bottom + pad),
+    };
+  }
+
+  private drawCardSpot(): void {
+    const card = $("tour-card");
+    card.classList.add("tour-card-hot");
+    this.paintSpot($("tour-spot-card"), this.cardSpot());
+  }
+
+  private drawSpot(spot: SpotBox): void {
+    this.paintSpot($("tour-spot"), spot);
+    this.drawCardSpot();
+    const card = this.cardSpot();
+    $("tour-dim").style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${this.hole(spot)}, ${this.hole(card)})`;
   }
 
   private hideSpot(): void {
-    const node = $("tour-spot");
-    node.classList.add("off");
-    node.style.opacity = "0";
-    node.style.width = "0";
-    node.style.height = "0";
+    for (const id of ["tour-spot", "tour-spot-card"]) {
+      const node = document.getElementById(id);
+      if (!node) continue;
+      node.classList.add("off");
+      node.style.opacity = "0";
+      node.style.width = "0";
+      node.style.height = "0";
+    }
+    $("tour-card").classList.remove("tour-card-hot");
     $("tour-dim").style.clipPath = "";
   }
 

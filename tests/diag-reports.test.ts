@@ -36,11 +36,16 @@ describe("diagnostics reports", () => {
     expect(formatDiagReport(reports[6]!)).toContain("detail 8");
   });
 
-  it("puts Copy at the top right of the report window", () => {
+  it("copies one diagnostics entry when that entry is tapped", () => {
     const head = html.slice(html.indexOf("diag-report-head"), html.indexOf("diag-report-list"));
-    expect(head.indexOf("Diagnostics")).toBeLessThan(head.indexOf('id="diag-report-copy"'));
-    expect(html).toContain('id="diag-report-copy"');
+    expect(head).toContain("Diagnostics");
+    expect(html).not.toContain('id="diag-report-copy"');
+    expect(html).toContain("Tap a run to copy that line.");
+    expect(html).toContain('id="diag-copy-toast"');
     expect(html).toContain("Full detail");
+    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    expect(main).toContain("copyDiagEntry(line)");
+    expect(main).not.toContain("formatDiagReport(currentDiagReport)");
   });
 
   it("stores reports in the public Documents folder that survives uninstall", () => {

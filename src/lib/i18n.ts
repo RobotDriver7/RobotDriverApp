@@ -4,10 +4,13 @@ const LANG_KEY = "huenit-lang";
 
 const en = {
   "app.name": "RobotDriver",
-  "nav.home": "Home",
+  "nav.home": "Laser",
+  "nav.laser": "Laser",
   "nav.jog": "Jog",
+  "nav.ai": "AI Models",
   "nav.tools": "Tools",
   "nav.learn": "Learn",
+  "nav.connect": "Connect",
   "nav.diagnostics": "Diagnostics",
   "nav.help": "Help",
   "connect.title": "Connect",
@@ -114,10 +117,13 @@ export type MessageKey = keyof typeof en;
 
 const fr: Record<MessageKey, string> = {
   "app.name": "RobotDriver",
-  "nav.home": "Accueil",
+  "nav.home": "Laser",
+  "nav.laser": "Laser",
   "nav.jog": "Jog",
+  "nav.ai": "Modèles IA",
   "nav.tools": "Outils",
   "nav.learn": "Apprendre",
+  "nav.connect": "Connexion",
   "nav.diagnostics": "Diagnostics",
   "nav.help": "Aide",
   "connect.title": "Connexion",
@@ -222,10 +228,13 @@ const fr: Record<MessageKey, string> = {
 
 const de: Record<MessageKey, string> = {
   "app.name": "RobotDriver",
-  "nav.home": "Start",
+  "nav.home": "Laser",
+  "nav.laser": "Laser",
   "nav.jog": "Jog",
+  "nav.ai": "KI-Modelle",
   "nav.tools": "Werkzeuge",
   "nav.learn": "Lernen",
+  "nav.connect": "Verbinden",
   "nav.diagnostics": "Diagnose",
   "nav.help": "Hilfe",
   "connect.title": "Verbinden",

@@ -82,7 +82,7 @@ describe("camera original backup", () => {
       writeMain: null,
       writeBoot: "# stock boot\n",
       removeMain: true,
-      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "main.py.bak", "rd_boot.log"],
+      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "main.py.bak", "rd_boot.log"],
     });
   });
 
@@ -116,7 +116,7 @@ describe("camera source and buttons", () => {
 
   it("refuses a silent mock fallback while a real camera is connected", () => {
     expect(html).not.toMatch(/id="camera-mock"(?![^>]*hidden)/);
-    expect(html).toMatch(/id="plug-mock-camera" class="hidden"/);
+    expect(html).toMatch(/id="plug-mock-camera" class="hidden(?: advanced-only)?"/);
     const source = readFileSync(new URL("../src/lib/camera-source.ts", import.meta.url), "utf8");
     expect(source).toMatch(/mockCameraAllowed/);
     const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");

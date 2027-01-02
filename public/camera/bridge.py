@@ -4,7 +4,7 @@ from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 25
+BRIDGE_VERSION = 26
 COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
 WHITE_LAB = (70, 100, -25, 25, -25, 25)
@@ -80,12 +80,10 @@ def send(text):
 
 
 def send_wait(text):
-    # USB replies do not wait for the arm. Arm replies wait for Marlin ok.
     if reply_port:
         reply_port.write((text + "\n").encode())
         time.sleep_ms(8)
         return True
-    # Marlin ok on this port keeps the RX buffer from overflowing.
     u.write(("M118 P0 " + text + "\n").encode())
     t = time.ticks_ms()
     got = bytearray(64)
@@ -112,7 +110,6 @@ def ensure_sensor():
         if menu and menu.state.get("sensor"):
             SENSOR_OK = True
             return
-        # RGB565 QVGA. MaixPy sensor.reset() takes only freq.
         sensor.reset()
         sensor.set_pixformat(sensor.RGB565)
         sensor.set_framesize(sensor.QVGA)
@@ -125,7 +122,7 @@ def ensure_sensor():
         sensor.set_hmirror(1)
         SENSOR_OK = True
         for _ in range(8):
-            sensor.snapshot()                       # let exposure settle
+            sensor.snapshot()
         try:
             import rd_heap
             rd_heap.log("sensor")
@@ -140,7 +137,6 @@ def ensure_sensor():
 
 
 def _save_jpeg(img, quality):
-    # save() writes the JPEG to flash.
     img.compress(quality=quality)
     img.save("/flash/rd.jpg")
     img = None
@@ -301,6 +297,10 @@ except Exception:
     pass
 
 
+def ai_owns(text):
+    return text[:7] == "CAMFACE" or text[:8] in ("CAMCOLOR", "CAMCLASS")
+
+
 def crash_text():
     try:
         f = open("/flash/rd_crash.txt")
@@ -396,6 +396,9 @@ while True:
                         except Exception:
                             pass
                         send("CAMACK count")
+                    elif ai_owns(usb_text):
+                        import rd_ai
+                        rd_ai.handle(usb_text, send)
                     elif usb_text.startswith("CAMSNAP"):
                         try:
                             if menu:
@@ -436,6 +439,10 @@ while True:
                 rec = 1 if s[7:8] == "1" else 0
                 lit = None
                 send("CAMACK rec %d" % rec)
+            elif ai_owns(s):
+                import rd_ai
+                rd_ai.handle(s, send_wait)
+                arm_ring.clear()
             elif s.startswith("CAMTPL") or s.startswith("CAMSHAPE"):
                 import rd_find
                 rd_find.handle_shape_command(s, send, sample_lab)
@@ -445,7 +452,6 @@ while True:
                     find_work()
                 except Exception:
                     try:
-                        # On-device fallback: sample the mat colour, then look again.
                         sample_lab()
                         find_work()
                     except Exception as e:
@@ -600,7 +606,6 @@ while True:
                 menu.show_error(e, "bridge loop")
             except Exception:
                 pass
-        # Keep reading CAMPING, CAMLOG, CAMSNAP, and CAMREPL after an error.
         try:
             for index, port in enumerate(usb_ports):
                 usb_d = rd_uart.read_chunk(port, usb_rings[index].scratch)

@@ -137,6 +137,7 @@ import {
   cameraArmInstallPayload,
   healCameraBootLauncher,
   restoreCameraBridge,
+  cameraBootStillStarts,
   cameraInstallSupported,
   cameraInstallConnected,
   cameraInstallStatusText,
@@ -158,6 +159,9 @@ import {
   type SetupStep,
 } from "./lib/setup-assistant";
 import { formatSetupProgress, holdSetupProgress, parsePartProgress, setupProgress, shortSetupLine } from "./lib/setup-progress";
+import { advancedIsOn, applyAdvanced, friendlyDiagLine, friendlyUserStatus, fullTechnicalReport, readAdvanced, writeAdvanced } from "./lib/advanced";
+import { wirePress } from "./lib/press";
+import { markScreenEnter, paintThenLoad } from "./lib/nav-motion";
 import { usbRole, usbRoleLabel, type UsbIdentity } from "./lib/usb-role";
 import { applyI18n, loadLang, setLang, t, type Lang } from "./lib/i18n";
 import { sceneQuality } from "./lib/scene-quality";
@@ -368,8 +372,18 @@ import {
   probeCameraRepl,
   type CameraReportData,
 } from "./lib/camera-report";
-import { renderLearnHome, renderToolsHome } from "./lib/tools-ui";
-import { mountSimTools, openSimBurn, syncSimTools } from "./lib/sim-tools-ui";
+import { renderAiHome, renderLearnHome, renderToolsHome } from "./lib/tools-ui";
+import { mountSimTools, openSimBurn, prefillSimBurn, syncSimTools } from "./lib/sim-tools-ui";
+import { aiProject, laserProject, type AiProject, type LaserProject } from "./lib/learn-projects";
+import {
+  CAMERA_CLASS_CLEAR,
+  CAMERA_CLASS_RUN,
+  CAMERA_FACE_COMMAND,
+  cameraClassAddCommand,
+  cameraColorCommand,
+  friendlyAiResult,
+  parseCameraAiLine,
+} from "./lib/camera-ai";
 import {
   GUIDED_PROJECTS,
   markToolTourSeen,
@@ -481,7 +495,7 @@ const session = new GcodeSession({
     $("disconnect").setAttribute("disabled", "true");
     lastHeartbeat = 0;
     linkPhase = "disconnected";
-    $("camera-bridge-status").textContent = "Camera ready. No update needed.";
+    paintCameraBridgeStatus("Camera ready. No update needed.");
     if (bleDrop) {
       setLink(BLUETOOTH_DISCONNECTED_HINT);
       showBusyBanner("Bluetooth disconnected.", BLUETOOTH_DISCONNECTED_HINT);
@@ -550,8 +564,11 @@ let currentPose: Pose = { x: 0, y: 180, z: 0 };
 let lastConfirmedPose: Pose | null = { x: 0, y: 180, z: 0 };
 let poseEstimated = false;
 let poseUncertain = true;
-let navRoot: "home" | "jog" | "tools" | "learn" | "diagnostics" | "help" = "home";
-let homeStep = "connect";
+let navRoot: "laser" | "jog" | "ai" | "tools" | "learn" | "connect" | "diagnostics" | "help" = "connect";
+let homeStep = "design";
+let activeAiProject: AiProject | null = null;
+let aiTeachCounts = new Map<string, number>();
+let aiTeachLabel = 0;
 let toolsPage = "";
 let laser = emptyLaser();
 let scene: ArmScene | null = null;
@@ -1119,6 +1136,30 @@ function syncSliderLabels(): void {
   $("power-out").textContent = `${Math.round(num("power"))}%`;
   $("feed-out").textContent = `${Math.round(num("feed"))} mm/min`;
   $("margin-out").textContent = `${num("margin")} mm`;
+}
+
+function shownStatus(text: string): string {
+  return friendlyUserStatus(text, advancedIsOn()) || shortSetupLine(text);
+}
+
+function paintCameraBridgeStatus(technical: string): void {
+  $("camera-bridge-status").textContent = advancedIsOn() ? technical : shownStatus(technical);
+}
+
+function wireAdvanced(): void {
+  const on = readAdvanced();
+  applyAdvanced(on);
+  const toggle = document.getElementById("advanced-toggle") as HTMLInputElement | null;
+  if (!toggle) return;
+  toggle.checked = on;
+  toggle.addEventListener("change", () => {
+    writeAdvanced(toggle.checked);
+    applyAdvanced(toggle.checked);
+    renderToolsHome();
+    renderLearnHome();
+    const reports = loadDiagReports();
+    renderDiagReports(reports);
+  });
 }
 
 function wireChrome(): void {
@@ -2299,18 +2340,41 @@ $("ble-scan-connect").addEventListener("click", () => {
 $("ble-scan-connect-tools").addEventListener("click", () => {
   void connectChosenBluetooth();
 });
-$("diag-report-copy").addEventListener("click", () => {
-  void (async () => {
-    const text = currentDiagReport ? formatDiagReport(currentDiagReport) : ($("diag-report-out").textContent || "");
-    try {
-      await navigator.clipboard.writeText(text);
-      $("diag-report-copy").textContent = "Copied";
-      window.setTimeout(() => { $("diag-report-copy").textContent = "Copy"; }, 1200);
-    } catch {
-      $("diag-report-out").textContent = `${text}\n\nCopy failed. Select the report and copy it manually.`;
-    }
-  })();
-});
+let diagCopyToastTimer = 0;
+
+function showDiagCopiedToast(): void {
+  const toast = document.getElementById("diag-copy-toast");
+  if (!toast) return;
+  toast.classList.remove("hidden");
+  window.clearTimeout(diagCopyToastTimer);
+  diagCopyToastTimer = window.setTimeout(() => toast.classList.add("hidden"), 1200);
+}
+
+async function copyDiagEntry(text: string): Promise<void> {
+  const value = text.trim();
+  if (!value || value === "No report yet." || value === "No detail yet." || value === "No setup details yet.") return;
+  const toast = document.getElementById("diag-copy-toast");
+  try {
+    await navigator.clipboard.writeText(value);
+    if (toast) toast.textContent = "Copied";
+  } catch {
+    if (toast) toast.textContent = "Copy failed";
+  }
+  showDiagCopiedToast();
+}
+
+function bindDiagEntryCopy(id: string): void {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.addEventListener("click", () => {
+    void copyDiagEntry(node.textContent || "");
+  });
+}
+
+bindDiagEntryCopy("diag-report-out");
+bindDiagEntryCopy("diag-report-detail");
+bindDiagEntryCopy("setup-detail-log");
+bindDiagEntryCopy("camera-heap-log");
 $("ble-diag-refresh").addEventListener("click", () => refreshBleDiagnostics());
 $("ble-perm-check").addEventListener("click", () => {
   void bluetoothPermissionReport().then((text) => {
@@ -2835,6 +2899,14 @@ function applyQrDesign(): void {
   } catch (error) {
     clearLoadedDesign();
     $("file-meta").textContent = error instanceof Error ? error.message : "Could not build the QR code";
+  }
+}
+
+function setQuickShape(shape: string, sizeMm: number): void {
+  $<HTMLSelectElement>("quick-shape").value = shape;
+  $<HTMLInputElement>("shape-size").value = String(sizeMm);
+  for (const item of document.querySelectorAll<HTMLButtonElement>("[data-seg='quick-shape'] button")) {
+    item.classList.toggle("active", item.dataset.value === shape);
   }
 }
 
@@ -3976,11 +4048,13 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 function rootForTab(name: string): typeof navRoot {
+  if (name === "connect") return "connect";
   if (name === "arm") return "jog";
+  if (name === "ai") return "ai";
   if (name === "diagnostics" || name === "checks" || name === "help" || name === "settings") return "help";
   if (name === "learn") return "learn";
   if (name === "tools" || name === "jobs" || name === "preview" || name === "manual") return "tools";
-  return "home";
+  return "laser";
 }
 
 function resetPageScroll(): void {
@@ -3992,13 +4066,17 @@ function resetPageScroll(): void {
 
 function renderNav(): void {
   const crumbs: Array<{ label: string; go: () => void }> = [];
-  if (navRoot === "home") {
-    crumbs.push({ label: "Home", go: () => showRoot("home") });
+  if (navRoot === "laser") {
+    crumbs.push({ label: "Laser", go: () => showRoot("laser") });
     if (homeStep === "design") crumbs.push({ label: "Design", go: () => showTab("place", "design") });
     if (homeStep === "preview") crumbs.push({ label: "Preview", go: () => showTab("place", "preview") });
     if (homeStep === "burn") crumbs.push({ label: "Burn", go: () => showTab("run", "burn") });
+  } else if (navRoot === "connect") {
+    crumbs.push({ label: "Connect", go: () => showRoot("connect") });
   } else if (navRoot === "jog") {
     crumbs.push({ label: "Jog", go: () => showRoot("jog") });
+  } else if (navRoot === "ai") {
+    crumbs.push({ label: "AI Models", go: () => showRoot("ai") });
   } else if (navRoot === "tools") {
     crumbs.push({ label: "Tools", go: () => showToolsPage("") });
     if (toolsPage) crumbs.push({ label: TOOL_LABELS[toolsPage] || toolsPage, go: () => showToolsPage(toolsPage) });
@@ -4026,9 +4104,9 @@ function renderNav(): void {
     crumb.append(button);
   });
   const diagnosticsOpen = !!document.getElementById("tab-diagnostics") && !document.getElementById("tab-diagnostics")!.classList.contains("hidden");
-  const sub = (navRoot === "home" && homeStep !== "connect") || ((navRoot === "tools" || navRoot === "learn") && !!toolsPage) || diagnosticsOpen;
+  const sub = (navRoot === "laser" && homeStep !== "design") || ((navRoot === "tools" || navRoot === "learn") && !!toolsPage) || diagnosticsOpen;
   $("nav-back").classList.toggle("hidden", !sub);
-  $("home-flow").classList.toggle("hidden", navRoot !== "home");
+  $("home-flow").classList.toggle("hidden", navRoot !== "laser");
   for (const button of document.querySelectorAll<HTMLButtonElement>(".flow button")) {
     button.classList.toggle("active", button.dataset.root === navRoot);
   }
@@ -4052,32 +4130,48 @@ function showToolsPage(page: string): void {
     showTab("manual");
     return;
   }
-  for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
-  $("tab-tools").classList.remove("hidden");
-  $("tools-index").classList.toggle("hidden", !!page);
-  for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
-    card.classList.toggle("hidden", card.dataset.toolsPage !== page);
-  }
-  closeSheets();
-  renderNav();
-  resetPageScroll();
-  tutorial?.dismissTip();
-  if (!page) renderToolsHome();
-  syncSimTools(page);
+  paintThenLoad(() => {
+    for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
+    $("tab-tools").classList.remove("hidden");
+    $("tools-index").classList.toggle("hidden", !!page);
+    for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
+      card.classList.toggle("hidden", card.dataset.toolsPage !== page);
+    }
+    closeSheets();
+    renderNav();
+    resetPageScroll();
+    tutorial?.dismissTip();
+    markScreenEnter($("tab-tools"));
+    if (!page) renderToolsHome();
+  }, () => {
+    syncSimTools(page);
+  });
 }
 
 function showRoot(root: typeof navRoot): void {
   navRoot = root;
-  if (root === "home") {
-    if (homeStep === "design") showTab("place", "design");
-    else if (homeStep === "preview") showTab("place", "preview");
+  if (root === "laser") {
+    if (homeStep === "preview") showTab("place", "preview");
     else if (homeStep === "burn") showTab("run", "burn");
-    else showTab("connect");
+    else {
+      showTab("place", "design");
+      $("design-card").classList.remove("hidden");
+      $("preview-card").classList.add("hidden");
+    }
+    return;
+  }
+  if (root === "connect") {
+    showTab("connect");
     return;
   }
   if (root === "jog") {
     showTab("arm");
     renderPose();
+    return;
+  }
+  if (root === "ai") {
+    showTab("ai");
+    renderAiHome(activeAiProject?.id ?? "");
     return;
   }
   if (root === "tools") {
@@ -4092,55 +4186,60 @@ function showRoot(root: typeof navRoot): void {
   }
   if (root === "diagnostics") {
     showTab("diagnostics");
-    refreshBleDiagnostics();
-    void refreshDiagReports();
-    void showCameraHeapLog();
     return;
   }
   showTab("help");
 }
 
 function showTab(name: string, flow = ""): void {
-  for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
-  $(`tab-${name}`).classList.remove("hidden");
-  navRoot = rootForTab(name);
-  if (navRoot === "home") homeStep = flow || (name === "connect" ? "connect" : name === "place" ? "design" : name === "run" ? "burn" : homeStep);
-  if (name === "jobs") toolsPage = "jobs";
-  else if (name === "preview") toolsPage = "path";
-  else if (name === "manual") toolsPage = "commands";
-  else if (name === "tools") toolsPage = "";
-  if (name === "tools") {
-    $("tools-index").classList.toggle("hidden", !!toolsPage);
-    for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
-      card.classList.toggle("hidden", card.dataset.toolsPage !== toolsPage);
+  paintThenLoad(() => {
+    for (const tab of document.querySelectorAll<HTMLElement>(".tab")) tab.classList.add("hidden");
+    $(`tab-${name}`).classList.remove("hidden");
+    navRoot = rootForTab(name);
+    if (navRoot === "laser") homeStep = flow || (name === "place" ? "design" : name === "run" ? "burn" : homeStep);
+    if (name === "jobs") toolsPage = "jobs";
+    else if (name === "preview") toolsPage = "path";
+    else if (name === "manual") toolsPage = "commands";
+    else if (name === "tools") toolsPage = "";
+    if (name === "tools") {
+      $("tools-index").classList.toggle("hidden", !!toolsPage);
+      for (const card of document.querySelectorAll<HTMLElement>("[data-tools-page]")) {
+        card.classList.toggle("hidden", card.dataset.toolsPage !== toolsPage);
+      }
     }
-  }
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
-    button.classList.toggle("active", button.dataset.tab === name);
-  }
-  closeSheets();
-  renderNav();
-  previewSceneLive = name === "preview";
-  burnSceneLive = name === "run";
-  if (name === "connect") refreshHomeMode();
-  if (name === "run") {
-    ensureBurnScene();
-    refreshBurnMonitor(true);
-  }
-  if (name === "preview") {
-    ensureScene();
-    scene?.resize();
-    scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
-    updateReachCaption();
-    scene?.render();
-  }
-  if (name === "jobs") void renderJobs();
-  if (name !== "tools") syncSimTools("");
-  if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
-  if (name === "arm") renderPose();
-  resetPageScroll();
-  tutorial?.dismissTip();
-  tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#more-sheet [data-tab]")) {
+      button.classList.toggle("active", button.dataset.tab === name);
+    }
+    closeSheets();
+    renderNav();
+    previewSceneLive = name === "preview";
+    burnSceneLive = name === "run";
+    if (name === "arm") renderPose();
+    resetPageScroll();
+    tutorial?.dismissTip();
+    markScreenEnter($(`tab-${name}`));
+  }, () => {
+    if (name === "connect") refreshHomeMode();
+    if (name === "run") {
+      ensureBurnScene();
+      refreshBurnMonitor(true);
+    }
+    if (name === "preview") {
+      ensureScene();
+      scene?.resize();
+      scene?.setEnvelopeZ(currentPose.z, num("work-z") || 0);
+      updateReachCaption();
+      scene?.render();
+    }
+    if (name === "jobs") void renderJobs();
+    if (name !== "tools") syncSimTools("");
+    if (name === "diagnostics" || name === "tools") refreshBleDiagnostics();
+    if (name === "diagnostics") {
+      void refreshDiagReports();
+      void showCameraHeapLog();
+    }
+    tutorial?.maybeTip(name === "place" ? (homeStep === "preview" ? "preview" : "design") : name);
+  });
 }
 
 function setPreviewView(view: SceneView | "reset"): void {
@@ -4177,10 +4276,6 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#home-flow [d
   button.addEventListener("click", () => {
     const step = button.dataset.flow;
     if (!step) return;
-    if (step === "connect") {
-      showTab("connect");
-      return;
-    }
     if (step === "design") {
       showTab("place", "design");
       $("design-card").classList.remove("hidden");
@@ -4224,13 +4319,13 @@ $("nav-back").addEventListener("click", () => {
     showToolsPage("");
     return;
   }
-  if (navRoot === "home" && homeStep === "burn") {
+  if (navRoot === "laser" && homeStep === "burn") {
     showTab("place", "preview");
     $("design-card").classList.add("hidden");
     $("preview-card").classList.remove("hidden");
     return;
   }
-  if (navRoot === "home" && homeStep === "preview") {
+  if (navRoot === "laser" && homeStep === "preview") {
     showTab("place", "design");
     $("design-card").classList.remove("hidden");
     $("preview-card").classList.add("hidden");
@@ -4238,7 +4333,8 @@ $("nav-back").addEventListener("click", () => {
     refreshDesignPreview();
     return;
   }
-  showTab("connect");
+  if (navRoot === "laser") showRoot("laser");
+  else showTab("connect");
 });
 
 $("view-reset").addEventListener("click", () => setPreviewView("reset"));
@@ -5844,7 +5940,6 @@ async function showCameraHeapLog(): Promise<void> {
 
 const setupDetailLines: string[] = [];
 let lastDiagCameraVersion = "";
-let currentDiagReport: DiagReport | null = null;
 
 function noteSetupDetail(text: string): void {
   const log = $("setup-detail-log");
@@ -5861,16 +5956,20 @@ function renderDiagReports(reports: DiagReport[], selected = reports[reports.len
   const out = document.getElementById("diag-report-out");
   const detail = document.getElementById("diag-report-detail");
   if (!list || !out || !detail) return;
-  currentDiagReport = selected;
   list.replaceChildren();
   for (const report of reports) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = compactDiagSummary(report);
-    button.addEventListener("click", () => renderDiagReports(reports, report));
+    button.className = "rd-tile";
+    const line = friendlyDiagLine(compactDiagSummary(report), advancedIsOn());
+    button.textContent = line;
+    button.addEventListener("click", () => {
+      void copyDiagEntry(line);
+      renderDiagReports(reports, report);
+    });
     list.append(button);
   }
-  out.textContent = selected ? compactDiagSummary(selected) : "No report yet.";
+  out.textContent = selected ? friendlyDiagLine(compactDiagSummary(selected), advancedIsOn()) : "No report yet.";
   detail.textContent = selected?.detail || "No detail yet.";
 }
 
@@ -5917,8 +6016,8 @@ async function refreshDiagReports(): Promise<void> {
 function setInstallStatus(text: string): void {
   noteSetupDetail(text);
   cameraWorkPart = parsePartProgress(text);
-  $("camera-install-status").textContent = shortSetupLine(text);
-  $("install-status").textContent = shortSetupLine(text);
+  $("camera-install-status").textContent = shownStatus(text);
+  $("install-status").textContent = shownStatus(text);
   paintSetupProgress();
   if (cameraInstallConnected()) refreshCameraPortStatus();
 }
@@ -5975,11 +6074,20 @@ function runInstall(): void {
       endCameraWork(false);
       return;
     }
-    setInstallStatus("Install failed. Restoring the camera backup.");
-    void restoreCameraBridge(setInstallStatus, cameraPrefersMock()).then(() => endCameraWork(false)).catch((restoreError: unknown) => {
-      setInstallStatus(restoreError instanceof Error ? restoreError.message : "Camera restore failed");
+    void (async () => {
+      if (await cameraBootStillStarts(setInstallStatus, cameraPrefersMock())) {
+        setInstallStatus(`Install failed. ${message} The camera boot.py was left unchanged.`);
+        endCameraWork(false);
+        return;
+      }
+      setInstallStatus("Install failed. Restoring the camera backup.");
+      try {
+        await restoreCameraBridge(setInstallStatus, cameraPrefersMock());
+      } catch (restoreError) {
+        setInstallStatus(restoreError instanceof Error ? restoreError.message : "Camera restore failed");
+      }
       endCameraWork(false);
-    });
+    })();
   });
 }
 
@@ -6307,7 +6415,7 @@ function renderMaterialCards(): void {
     const preset = clampPreset(raw);
     const card = document.createElement("button");
     card.type = "button";
-    card.className = "material-card";
+    card.className = "material-card rd-tile";
     card.classList.toggle("active", preset.id === selectedPresetId);
     card.innerHTML = `<span class="material-swatch" style="background:${preset.swatch || "#c8b48a"}"></span><span><strong>${preset.name}</strong><p>${preset.goodFor || preset.notes}</p><p>${preset.powerPercent}% · ${preset.speedMmMin} mm/min · ${preset.passes} pass${preset.passes === 1 ? "" : "es"}</p><p>${preset.tips || ""}</p><p>${preset.safety || ""}</p></span>`;
     card.addEventListener("click", () => {
@@ -7143,9 +7251,147 @@ $("tools-tour-replay")?.addEventListener("click", () => {
     { id: "tools-3", target: "#import-card", title: "Import a file", body: "**Choose Image, SVG, G-code, or a saved project.** The preview shows what was opened.", prepare: () => showToolsPage("") },
   ]);
 });
+function paintAiProject(): void {
+  const project = activeAiProject;
+  const capture = document.getElementById("ai-capture");
+  if (!project) {
+    $("ai-status").textContent = "Choose a project, then run it on the camera.";
+    capture?.classList.add("hidden");
+    return;
+  }
+  if (project.feature === "teach") {
+    const label = project.labels[aiTeachLabel] || project.labels[0] || "object";
+    const have = aiTeachCounts.get(label) ?? 0;
+    $("ai-status").textContent = `${project.title}: show ${label.replace(/_/g, " ")} and save ${project.examplesPerLabel} examples. ${have} of ${project.examplesPerLabel}.`;
+    capture?.classList.remove("hidden");
+  } else {
+    $("ai-status").textContent = `${project.title}. ${project.blurb}`;
+    capture?.classList.add("hidden");
+  }
+  renderAiHome(project.id);
+}
+
+function openLaserProject(project: LaserProject): void {
+  const preset = findPreset(project.presetId, customPresets);
+  if (preset) applyPreset(preset);
+  if (project.design.kind === "text") {
+    $<HTMLInputElement>("design-text").value = project.design.text;
+    openDesignEditor("text");
+  } else if (project.design.kind === "shape") {
+    setQuickShape(project.design.shape, project.design.sizeMm);
+    openDesignEditor("shape");
+  } else {
+    openDesignEditor("snowflake");
+  }
+  showTab("place", "design");
+  $("design-card").classList.remove("hidden");
+  $("preview-card").classList.add("hidden");
+  openTool("sim-burn", false);
+  window.setTimeout(() => {
+    prefillSimBurn(project.simMaterial, preset?.powerPercent ?? 70, preset?.speedMmMin ?? 1800);
+    openSimBurn(true);
+  }, 80);
+}
+
+function openAiProject(project: AiProject): void {
+  activeAiProject = project;
+  aiTeachCounts = new Map();
+  aiTeachLabel = 0;
+  $("ai-result").textContent = "";
+  if (project.feature === "shape") {
+    setQuickShape(project.id === "ai-workpiece" ? "rect" : "circle", 40);
+    openDesignEditor("shape");
+  }
+  showRoot("ai");
+  paintAiProject();
+}
+
+async function ensureCameraLink(): Promise<void> {
+  if (!session.isOpen) {
+    startMockMode();
+    const started = Date.now();
+    while (!session.isOpen && Date.now() - started < 4000) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
+  if (!session.isOpen) throw new Error("Connect the arm, or start Mock.");
+  await session.command(CAMERA_START_COMMAND, 4000);
+}
+
+async function askCameraAi(command: string): Promise<string[]> {
+  await ensureCameraLink();
+  const lines: string[] = [];
+  const stop = session.onLine((line) => { lines.push(line); });
+  try {
+    const reply = await session.command(command, 8000);
+    lines.push(...reply.lines);
+    const started = Date.now();
+    while (Date.now() - started < 1600) {
+      if (lines.some((line) => parseCameraAiLine(line) || /\bCAMACK class\b/i.test(line) || /\bCAMERR\b/i.test(line))) break;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  } finally {
+    stop();
+  }
+  const error = lines.find((line) => /\bCAMERR\b/i.test(line));
+  if (error) throw new Error("The camera could not finish that check.");
+  return lines;
+}
+
+async function runAiProject(): Promise<void> {
+  const project = activeAiProject;
+  if (!project) throw new Error("Choose an AI project first.");
+  $("ai-result").textContent = "Asking the camera…";
+  if (project.feature === "shape") {
+    await ensureCameraLink();
+    const shape = await askCameraShape();
+    $("ai-result").textContent = `Shape ${Math.round(shape.confidence * 100)}%.`;
+    return;
+  }
+  if (project.feature === "color") {
+    const lines = await askCameraAi(cameraColorCommand(project.color || ""));
+    const hit = lines.map(parseCameraAiLine).find((item) => item?.kind === "color");
+    $("ai-result").textContent = hit ? friendlyAiResult(hit) : "The camera did not return a color.";
+    return;
+  }
+  if (project.feature === "face") {
+    const lines = await askCameraAi(CAMERA_FACE_COMMAND);
+    const hit = lines.map(parseCameraAiLine).find((item) => item?.kind === "face");
+    $("ai-result").textContent = hit ? friendlyAiResult(hit) : "The camera did not return a face result.";
+    return;
+  }
+  const lines = await askCameraAi(CAMERA_CLASS_RUN);
+  const hit = lines.map(parseCameraAiLine).find((item) => item?.kind === "class");
+  $("ai-result").textContent = hit ? friendlyAiResult(hit) : "The camera did not return a class.";
+}
+
+async function captureAiExample(): Promise<void> {
+  const project = activeAiProject;
+  if (!project || project.feature !== "teach") return;
+  const label = project.labels[aiTeachLabel] || project.labels[0] || "object";
+  const saved = project.labels.reduce((sum, item) => sum + (aiTeachCounts.get(item) ?? 0), 0);
+  if (!saved) await askCameraAi(CAMERA_CLASS_CLEAR);
+  await askCameraAi(cameraClassAddCommand(label));
+  const next = Math.min(project.examplesPerLabel, (aiTeachCounts.get(label) ?? 0) + 1);
+  aiTeachCounts.set(label, next);
+  if (next >= project.examplesPerLabel && aiTeachLabel < project.labels.length - 1) aiTeachLabel += 1;
+  paintAiProject();
+  $("ai-result").textContent = `Saved ${label.replace(/_/g, " ")}.`;
+}
+
 $("learn-index")?.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-open], [data-project], [data-learn-tour]");
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-open], [data-project], [data-learn-tour], [data-learn-project]");
   if (!button) return;
+  if (button.dataset.learnProject) {
+    const laser = laserProject(button.dataset.learnProject);
+    if (laser) {
+      openLaserProject(laser);
+      return;
+    }
+    const ai = aiProject(button.dataset.learnProject);
+    if (ai) openAiProject(ai);
+    return;
+  }
   if (button.dataset.learnTour) {
     openTool(button.dataset.learnTour, true);
     return;
@@ -7167,11 +7413,34 @@ $("learn-index")?.addEventListener("click", (event) => {
 $("learn-tour-replay")?.addEventListener("click", () => {
   tutorial?.startMiniTour([
     { id: "learn-1", target: "#replay-mock-tutorial", title: "Practice first", body: "**Replay the mock tutorial** to walk through a pretend job.", prepare: () => showRoot("learn") },
-    { id: "learn-2", target: "#tools-projects", title: "Guided projects", body: "**A project walks through several tools**, one step at a time.", prepare: () => showRoot("learn") },
-    { id: "learn-3", target: "#learn-howtos", title: "Camera and Teach", body: "**These how-tos cover the camera installer and Teach.**", prepare: () => showRoot("learn") },
+    { id: "learn-2", target: "#learn-laser-projects", title: "Laser projects", body: "**Laser projects fill a 2.5 W preset** and open a Sim Burn preview.", prepare: () => showRoot("learn") },
+    { id: "learn-3", target: "#learn-ai-projects", title: "AI Models projects", body: "**AI projects run shape, color, face, or teach on the camera.**", prepare: () => showRoot("learn") },
   ]);
 });
 $("open-diagnostics")?.addEventListener("click", () => showRoot("diagnostics"));
+$("laser-projects-link")?.addEventListener("click", () => {
+  showRoot("learn");
+  document.getElementById("learn-laser-heading")?.scrollIntoView({ block: "start" });
+});
+$("ai-projects-link")?.addEventListener("click", () => {
+  showRoot("learn");
+  document.getElementById("learn-ai-heading")?.scrollIntoView({ block: "start" });
+});
+$("ai-project-grid")?.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-ai-project]");
+  const project = button?.dataset.aiProject ? aiProject(button.dataset.aiProject) : undefined;
+  if (project) openAiProject(project);
+});
+$("ai-run")?.addEventListener("click", () => {
+  void runAiProject().catch((error: unknown) => {
+    $("ai-result").textContent = error instanceof Error ? error.message : "The camera check stopped.";
+  });
+});
+$("ai-capture")?.addEventListener("click", () => {
+  void captureAiExample().catch((error: unknown) => {
+    $("ai-result").textContent = error instanceof Error ? error.message : "Could not save that example.";
+  });
+});
 document.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLElement>("[data-tool-tour]");
   if (button?.dataset.toolTour) maybeToolTour(button.dataset.toolTour, true);
@@ -10134,7 +10403,7 @@ function wireHelp(): void {
   });
   $("use-bridge").addEventListener("change", () => {
     syncCameraRunDefault();
-    if (!bridgeEnabled()) $("camera-bridge-status").textContent = "Camera ready. No update needed.";
+    if (!bridgeEnabled()) paintCameraBridgeStatus("Camera ready. No update needed.");
   });
 }
 
@@ -10375,9 +10644,12 @@ function wireSetupTransfer(): void {
 }
 
 document.documentElement.classList.toggle("gpu-low", sceneQuality() === "low");
+applyAdvanced(readAdvanced());
+wirePress();
 refreshHomeMode();
 paintAppVersion();
 wireChrome();
+wireAdvanced();
 wireLandscapeToggle();
 wireSimpleFlow();
 wireHelp();
@@ -10391,17 +10663,16 @@ renderPose();
 session.onLine((line) => {
   if (!isCameraHeartbeat(line)) return;
   lastHeartbeat = Date.now();
-  if (bridgeEnabled()) $("camera-bridge-status").textContent = "Camera bridge running";
+  if (bridgeEnabled()) paintCameraBridgeStatus("Camera bridge running");
 });
 window.setInterval(() => {
   if (!session.isOpen) return;
   if (!bridgeEnabled()) {
-    $("camera-bridge-status").textContent = "Camera ready. No update needed.";
+    paintCameraBridgeStatus("Camera ready. No update needed.");
     return;
   }
   if (lastHeartbeat && Date.now() - lastHeartbeat <= CAMERA_HEARTBEAT_STALE_MS) return;
-  $("camera-bridge-status").textContent =
-    `Camera bridge not running. ${CAMERA_START_SCRIPT}`;
+  paintCameraBridgeStatus(`Camera bridge not running. ${CAMERA_START_SCRIPT}`);
 }, 1000);
 void ensureFilledFonts().catch(() => undefined);
 
@@ -10659,13 +10930,16 @@ function tutorialCopy(): { steps: ConstructorParameters<typeof Tutorial>[0]; tip
   return {
     steps: [
       { id: "status", target: "#status-pill", title: t("tour.statusTitle"), body: t("tour.statusBody"), prepare: () => showTab("connect") },
-      { id: "connect", target: "#connect, #bluetooth, #mock", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showTab("connect") },
+      { id: "connect", target: "[data-root='connect']", title: t("tour.connectTitle"), body: t("tour.connectBody"), prepare: () => showRoot("connect") },
+      { id: "laser", target: "[data-root='laser']", title: "Laser", body: "**Laser holds Design, Preview, and Burn.** Open a Laser project from Learn when you want the settings filled in.", prepare: () => showRoot("laser") },
       { id: "jog", target: "[data-root='jog']", title: t("tour.jogTitle"), body: t("tour.jogBody"), prepare: () => showRoot("jog") },
       { id: "design", target: "#design-card", title: t("tour.designTitle"), body: t("tour.designBody"), prepare: () => { showTab("place", "design"); $("design-card").classList.remove("hidden"); $("preview-card").classList.add("hidden"); } },
       { id: "preview", target: "#place-guide", title: t("tour.previewTitle"), body: t("tour.previewBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
       { id: "confirm", target: "#confirm-place", title: t("tour.confirmTitle"), body: t("tour.confirmBody"), prepare: () => { showTab("place", "preview"); $("design-card").classList.add("hidden"); $("preview-card").classList.remove("hidden"); } },
       { id: "frame", target: "#frame", title: t("tour.frameTitle"), body: t("tour.frameBody"), prepare: () => showToolsPage("placement") },
       { id: "burn", target: "#run", title: t("tour.burnTitle"), body: t("tour.burnBody"), prepare: () => showTab("run", "burn") },
+      { id: "ai", target: "[data-root='ai']", title: "AI Models", body: "**AI Models runs shape, color, face, and teach on the HUENIT camera.**", prepare: () => showRoot("ai") },
+      { id: "learn", target: "#learn-laser-projects", title: "Learn", body: "**Learn groups Laser projects and AI Models projects.** Each one opens with its settings filled in.", prepare: () => showRoot("learn") },
       { id: "diagnostics", target: "#open-diagnostics", title: t("tour.diagTitle"), body: t("tour.diagBody"), prepare: () => showRoot("help") },
       { id: "help", target: "[data-root='help']", title: t("tour.helpTitle"), body: t("tour.helpBody"), prepare: () => showRoot("help") },
     ],
@@ -10827,7 +11101,7 @@ const plugSeen = new Set<string>();
 function plugStatus(text: string): void {
   noteSetupDetail(text);
   cameraWorkPart = parsePartProgress(text);
-  $("plug-status").textContent = shortSetupLine(text);
+  $("plug-status").textContent = shownStatus(text);
   logBle(`setup: ${text}`);
   paintSetupProgress();
 }
@@ -11009,15 +11283,23 @@ function hideCameraSetupResult(): void {
   $("plug-result-finish").classList.add("hidden");
 }
 
-function showCameraSetupResult(launchedWithoutReply: boolean): void {
+function showCameraSetupResult(launchedWithoutReply: boolean, reason = ""): void {
   showCameraButtonHelp(false);
   $("plug-result").classList.remove("hidden");
   $("plug-result-heard").textContent = `Last heard: ${cameraTraceLastHeard()}`;
-  $("plug-result-try").textContent = launchedWithoutReply
-    ? "The camera script was started, but no reply arrived. Retry, share the report, or finish anyway."
-    : "No script reply arrived. Keep the camera on the phone USB, then Retry or Share report.";
+  const installFailed = /Install update failed|boot write failed|ENOENT|phone backup/i.test(reason);
+  const technicalTry = installFailed
+    ? `${reason} Retry or Share report.`
+    : launchedWithoutReply
+      ? "The camera script was started, but no reply arrived. Retry, share the report, or finish anyway."
+      : "No script reply arrived. Keep the camera on the phone USB, then Retry or Share report.";
+  $("plug-result-try").textContent = advancedIsOn()
+    ? technicalTry
+    : "That step did not finish. Retry, or share the report.";
   $("plug-result-finish").classList.toggle("hidden", !launchedWithoutReply);
-  plugStatus(launchedWithoutReply ? "Camera script started, but it did not answer." : "Camera setup stopped. No script reply arrived.");
+  plugStatus(installFailed
+    ? reason
+    : launchedWithoutReply ? "Camera script started, but it did not answer." : "Camera setup stopped. No script reply arrived.");
 }
 
 async function runManualCameraFallback(): Promise<boolean> {
@@ -11062,6 +11344,8 @@ function paintAppVersion(): void {
 function setHomeCameraReply(text: string): void {
   const node = document.getElementById("home-camera-reply");
   if (node) node.textContent = text;
+  const plain = document.getElementById("home-camera-plain");
+  if (plain) plain.textContent = friendlyUserStatus(text) || "Camera has not been checked yet.";
 }
 
 let cameraReplyCheck = 0;
@@ -11410,7 +11694,16 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         const reason = error instanceof Error ? error.message : "install failed";
         plugStatus(cameraConnectFailure("Install update", reason));
         await connectCameraInstall(plugStatus, mock, !mock);
-        await restoreCameraBridge(plugStatus, mock);
+        if (await cameraBootStillStarts(plugStatus, mock)) {
+          plugStatus(`${cameraConnectFailure("Install update", reason)} The camera boot.py was left unchanged.`);
+        } else {
+          try {
+            await restoreCameraBridge(plugStatus, mock);
+          } catch (restoreError) {
+            const restoreReason = restoreError instanceof Error ? restoreError.message : "restore failed";
+            plugStatus(`${cameraConnectFailure("Install update", reason)} Restore stopped. ${restoreReason}`);
+          }
+        }
         throw new Error(cameraConnectFailure("Install update", reason));
       }
       noteCameraTrace("launch", "launch path: delayed boot start after install");
@@ -11460,7 +11753,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         void rememberDiagRun("ready", "");
         return;
       }
-      showCameraSetupResult(cameraLaunchAttempted);
+      showCameraSetupResult(cameraLaunchAttempted, message);
     } else if (
       !mock
       && (plugSteps.some((step) => (step.id === "frame" || step.id === "open" || step.id === "repl" || step.id === "version") && step.state === "fail")
@@ -11501,9 +11794,9 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         void rememberDiagRun("ready", "");
         return;
       }
-      showCameraSetupResult(cameraLaunchAttempted);
+      showCameraSetupResult(cameraLaunchAttempted, message);
     } else {
-      showCameraSetupResult(cameraLaunchAttempted);
+      showCameraSetupResult(cameraLaunchAttempted, message);
     }
     if (cameraBackupReady()) {
       showPlugButton("plug-restore", true);
@@ -11683,10 +11976,39 @@ $("plug-result-retry").addEventListener("click", () => {
   hideCameraSetupResult();
   void runCameraSetup(plugMock);
 });
-$("plug-result-share").addEventListener("click", () => {
-  void shareCameraReport().catch((error: unknown) => {
-    $("plug-status").textContent = error instanceof Error ? error.message : "Camera report failed.";
+async function shareFullReport(): Promise<void> {
+  const reports = loadDiagReports();
+  const latest = reports[reports.length - 1];
+  const text = fullTechnicalReport({
+    setup: setupDetailLines.join("\n"),
+    diag: latest ? formatDiagReport(latest) : "",
+    bluetooth: bleDiagnosticLog(),
+    camera: cameraReportText,
   });
+  const file = new File([text], "RobotDriver-report.txt", { type: "text/plain" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "RobotDriver report", text });
+      return;
+    }
+    if (navigator.share) {
+      await navigator.share({ title: "RobotDriver report", text });
+      return;
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
+  }
+  await navigator.clipboard?.writeText(text);
+  showDiagCopiedToast();
+}
+
+$("plug-result-share").addEventListener("click", () => {
+  void shareFullReport().catch((error: unknown) => {
+    $("plug-status").textContent = shownStatus(error instanceof Error ? error.message : "The report could not be shared.");
+  });
+});
+$("diag-share-report")?.addEventListener("click", () => {
+  void shareFullReport().catch(() => undefined);
 });
 $("plug-result-finish").addEventListener("click", () => {
   hideCameraSetupResult();
@@ -11778,7 +12100,14 @@ void (async () => {
 $("diag-email-report").addEventListener("click", () => {
   const address = ($("diag-email") as HTMLInputElement).value.trim();
   const date = new Date().toISOString().slice(0, 10);
-  const report = bleDiagnosticLog() || "No diagnostics lines yet.";
+  const reports = loadDiagReports();
+  const latest = reports[reports.length - 1];
+  const report = fullTechnicalReport({
+    setup: setupDetailLines.join("\n"),
+    diag: latest ? formatDiagReport(latest) : "",
+    bluetooth: bleDiagnosticLog() || "No diagnostics lines yet.",
+    camera: cameraReportText,
+  });
   const file = new File([report], `RobotDriver-report-${date}.txt`, { type: "text/plain" });
   const subject = `RobotDriver report ${date}`;
   void (async () => {

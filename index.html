@@ -31,6 +31,7 @@
     </style>
     <script>
       try {
+        document.documentElement.dataset.advanced = localStorage.getItem("huenit-advanced") === "1" ? "on" : "off";
         if (localStorage.getItem("huenit-theme") === "light") document.documentElement.dataset.theme = "light";
         document.documentElement.dataset.landscape = localStorage.getItem("huenit-allow-landscape") === "1" ? "on" : "off";
         if (sessionStorage.getItem("rd-booted") === "1") document.documentElement.dataset.splash = "skip";
@@ -100,21 +101,21 @@
       <div id="nav-crumb" class="nav-crumb"></div>
     </nav>
 
-    <nav id="home-flow" class="home-flow" aria-label="Job flow">
-      <button type="button" data-flow="connect" class="active">Connect</button>
-      <button type="button" data-flow="design">Design</button>
+    <nav id="home-flow" class="home-flow hidden" aria-label="Laser flow">
+      <button type="button" data-flow="design" class="active">Design</button>
       <button type="button" data-flow="preview">Preview</button>
       <button type="button" data-flow="burn">Burn</button>
     </nav>
 
     <main>
       <section id="tab-connect" class="tab">
-        <div class="card home-hero" id="home-hero">
+        <div class="card home-hero rd-hero" id="home-hero">
           <img id="home-still" class="home-still" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the green grid mat" />
           <p id="home-mode" class="home-mode">Not connected</p>
           <p id="home-mode-note" class="note">Choose Mock to practice with a pretend arm and camera. Choose Real when the HUENIT is plugged in or paired.</p>
           <p id="camera-source" class="note" role="status">Camera: checking for a real HUENIT camera…</p>
-          <p id="home-camera-reply" class="note" role="status">Camera reply: not checked yet.</p>
+          <p id="home-camera-reply" class="note advanced-only" role="status">Camera reply: not checked yet.</p>
+          <p id="home-camera-plain" class="note" role="status">Camera has not been checked yet.</p>
           <div class="seg mode-switch" id="mode-switch" role="group" aria-label="Mock or real">
             <button type="button" id="mode-mock" data-mode="mock">Mock</button>
             <button type="button" id="mode-real" data-mode="real" class="active">Real</button>
@@ -126,27 +127,27 @@
             <button class="help-btn" type="button" data-help="**Mock is practice.** The pretend arm and camera stay on this phone. **Real** connects the HUENIT: hold the arm button 3 seconds until the blue light blinks, then Bluetooth, or plug in USB-C. *Use the HUENIT camera, not the phone camera.*" aria-label="How to connect">?</button>
           </div>
           <div class="row connect-actions">
-            <button id="connect" class="primary" type="button">Connect USB</button>
             <button id="bluetooth" class="primary" type="button" data-i18n="connect.ble">Connect Bluetooth</button>
           </div>
           <div class="row connect-actions">
             <button id="allow-ble" class="primary hidden" type="button" data-i18n="connect.allowBle">Allow Bluetooth</button>
           </div>
-          <div class="row connect-actions">
-            <button id="connect-usb-phone" class="primary" type="button">USB (phone)</button>
+          <div class="row connect-actions advanced-only">
+            <button id="connect" type="button">Connect USB</button>
+            <button id="connect-usb-phone" type="button">USB (phone)</button>
             <button id="connect-camera-usb" type="button">Camera USB</button>
           </div>
           <div class="guide">
-            <p class="guide-lead"><strong>USB (phone)</strong> reads position over the cable. <strong>Camera USB</strong> opens the camera port.</p>
+            <p class="guide-lead"><strong>Connect the arm.</strong> Use Bluetooth, or turn on Advanced in Help for the cable.</p>
           </div>
-          <div class="row">
+          <div class="row advanced-only">
             <button id="reconnect-usb" type="button">Reconnect USB</button>
             <button id="reconnect-ble" type="button">Reconnect Bluetooth</button>
           </div>
           <div class="row">
             <button id="mock" type="button">Try mock mode</button>
             <button id="disconnect" type="button" disabled>Disconnect</button>
-            <button id="test-connection-main" type="button">Test connection</button>
+            <button id="test-connection-main" class="advanced-only" type="button">Test connection</button>
           </div>
           <p id="link-status" class="status visually-hidden">Not connected. Hold the arm button 3 seconds until the blue light blinks, then connect Bluetooth. USB remains available.</p>
           <p id="pose" class="pose visually-hidden">X — Y — Z —</p>
@@ -173,7 +174,7 @@
               </details>
             </div>
           </details>
-          <details>
+          <details class="advanced-only">
             <summary>Other connections</summary>
             <label>Baud
               <select id="baud" class="visually-hidden" aria-hidden="true" tabindex="-1"></select>
@@ -192,7 +193,11 @@
       </section>
 
       <section id="tab-place" class="tab hidden">
-        <div class="card" id="design-card">
+        <button class="tools-hero rd-hero" id="laser-projects-link" type="button">
+          <strong>Laser projects</strong>
+          <span class="note">Open a 2.5 W project in Learn. Each one fills the design and shows a Sim Burn preview.</span>
+        </button>
+        <div class="card rd-hero" id="design-card">
           <div class="title-row">
             <h2>Design</h2>
             <button class="help-btn" type="button" data-help="Choose a photo, text, a shape, a QR code, or a snowflake. Snowflake makes a six-fold cut outline. Fill the sheet repeats it on letter paper or the located workpiece. Empty text or QR content is not engraved. The mat picture is taken on the next step." aria-label="About the design">?</button>
@@ -200,10 +205,10 @@
           <div id="design-empty" class="empty-state">
             <h2 data-i18n="splash.ready">Ready to make something?</h2>
             <p class="note" data-i18n="gallery.lead">Start with a sample, or load a photo, text, shape, or QR code.</p>
-            <div class="sample-gallery" id="sample-gallery">
-              <button type="button" data-sample="hello" data-i18n="gallery.hello">Hello</button>
-              <button type="button" data-sample="square" data-i18n="gallery.square">Square</button>
-              <button type="button" data-sample="star" data-i18n="gallery.star">Star</button>
+            <div class="sample-gallery rd-tile-grid" id="sample-gallery">
+              <button type="button" class="rd-tile" data-sample="hello" data-i18n="gallery.hello">Hello</button>
+              <button type="button" class="rd-tile" data-sample="square" data-i18n="gallery.square">Square</button>
+              <button type="button" class="rd-tile" data-sample="star" data-i18n="gallery.star">Star</button>
             </div>
           </div>
           <div class="source-row">
@@ -482,7 +487,7 @@
           <button id="to-preview" class="primary" type="button" disabled>See placement</button>
         </div>
 
-        <div class="card hidden" id="preview-card">
+        <div class="card hidden rd-hero" id="preview-card">
           <div id="place-guide">
           <div class="title-row">
             <h2>Placement</h2>
@@ -706,7 +711,7 @@
             <h2>Tools</h2>
             <button class="help-btn" id="tools-tour-replay" type="button" aria-label="Replay the Tools tour">?</button>
           </div>
-          <button class="tools-hero" id="tools-hero" type="button">
+          <button class="tools-hero rd-hero" id="tools-hero" type="button">
             <span class="tools-kicker">Try this next</span>
             <strong id="tools-hero-title">Snowflake maker</strong>
             <span id="tools-hero-blurb" class="note">A six-fold paper cut from one seed.</span>
@@ -722,15 +727,15 @@
             <button id="work-export-project" type="button">Export project</button>
             <button id="work-export-presets" type="button">Export presets</button>
             <button id="work-export-focus" type="button">Export focus results</button>
-            <button id="work-export-dataset" type="button">Export dataset</button>
-            <button id="work-export-model" type="button">Export model</button>
+            <button id="work-export-dataset" class="advanced-only" type="button">Export dataset</button>
+            <button id="work-export-model" class="advanced-only" type="button">Export model</button>
           </div>
           <div class="import-card" id="import-card">
             <h3>Import file</h3>
             <div class="import-actions" role="group" aria-label="Import a file">
               <button type="button" data-import="image"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M5 16l4-4 3 3 2-2 5 5"/></svg><span>Image/Photo</span></button>
               <button type="button" data-import="vector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V7l7-3 7 3v12l-7 3z"/><path d="M12 4v18"/></svg><span>SVG/DXF</span></button>
-              <button type="button" data-import="gcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7l5 5v11H7z"/><path d="M14 4v5h5"/><path d="M9 13h6M9 16h4"/></svg><span>G-code</span></button>
+              <button type="button" class="advanced-only" data-import="gcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7l5 5v11H7z"/><path d="M14 4v5h5"/><path d="M9 13h6M9 16h4"/></svg><span>G-code</span></button>
               <button type="button" data-import="project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h6l2 2h8v9H4z"/><path d="M4 8V6h5l2 2"/></svg><span>Saved project</span></button>
             </div>
             <label class="import-drop" id="import-drop">
@@ -880,7 +885,8 @@
                 <strong>Connect and install</strong>
                 <button class="help-btn" type="button" data-help="Desktop Chrome or Edge uses the serial picker. Android Chrome uses USB if the camera chip is supported. The camera is often named HUECAM. The installer saves the current camera software first and stops if that backup fails." aria-label="About connecting the camera">?</button>
               </div>
-              <p class="note">Connect the camera named HUECAM.</p>
+              <p class="note">Connect the HUENIT camera.</p>
+              <p class="note advanced-only">Connect the camera named HUECAM.</p>
               <p id="camera-phone-note" class="note hidden">Use the Android app or a PC. This browser cannot open the camera USB connection.</p>
               <div class="row">
                 <button id="camera-connect" class="primary" type="button" data-i18n="camera.connect">Connect camera</button>
@@ -909,7 +915,7 @@
               <p class="note">Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.</p>
             </li>
           </ol>
-          <button id="camera-zip" type="button">Download bridge files (.zip)</button>
+          <button id="camera-zip" class="advanced-only" type="button">Download bridge files (.zip)</button>
           <p id="camera-install-status" class="note"></p>
         </div>
         <div class="card hidden" id="setup-card" data-tools-page="setup">
@@ -1050,7 +1056,7 @@
             <button id="fit-corners" type="button">Fit design to corners</button>
             <p id="corner-status" class="note">0 corners saved.</p>
           </details>
-          <details>
+          <details class="advanced-only">
             <summary>Advanced camera</summary>
             <p class="note">The camera can send a picture after its software starts. The optional camera update can find the workpiece through the arm.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
@@ -1298,7 +1304,7 @@
       </section>
 
       <section id="tab-preview" class="tab hidden">
-        <div class="card hero-card" id="sim-card">
+        <div class="card hero-card rd-hero" id="sim-card">
           <p id="reach-caption" class="note">One finger orbits. Two fingers pinch to zoom and drag to pan. The orange ring is reachable at the current Z. The shaded area is outside the arm.</p>
           <canvas id="sim" class="sim"></canvas>
           <div class="view-tools" role="group" aria-label="Preview views">
@@ -1318,11 +1324,11 @@
       </section>
 
       <section id="tab-run" class="tab hidden">
-        <div id="drop" class="card drop">
+        <div id="drop" class="card drop rd-hero">
           <div class="burn-monitor" id="burn-monitor">
             <img id="burn-still" class="burn-still" src="/tour-preview-arm-3d.jpg" alt="Robot arm above the mat" />
             <canvas id="burn-sim" class="burn-sim" aria-label="Arm monitor"></canvas>
-            <p id="burn-monitor-note" class="note">The arm picture follows the job. Mock mode is simulated. A real arm follows its reported position.</p>
+            <p id="burn-monitor-note" class="note">The arm picture follows the job.</p>
           </div>
           <div class="title-row">
             <h2>Burn</h2>
@@ -1339,7 +1345,7 @@
             </details>
           </div>
           <p id="paper-safety" class="warn hidden">Stay with the arm, paper can ignite.</p>
-          <div id="camera-run-wrap" class="hidden">
+          <div id="camera-run-wrap" class="hidden advanced-only">
             <label class="check"><input id="camera-run" type="checkbox" /> Camera-run job (wireless)</label>
             <p id="camera-run-note" class="note">Camera-run finds the mat and workpiece, traces the frame, then burns. If Bluetooth sends no replies, watch the frame trace. Stop still turns the laser off on the arm.</p>
           </div>
@@ -1351,8 +1357,8 @@
               <div class="why-body"><div><p>The arm has no limit switches. RobotDriver checks the path against the reachable sector and stops a job that would leave it.</p></div></div>
             </details>
           </div>
-          <label class="check"><input id="wait-motion" type="checkbox" checked /> Wait for each move to finish</label>
-          <label class="check"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
+          <label class="check advanced-only"><input id="wait-motion" type="checkbox" checked /> Wait for each move to finish</label>
+          <label class="check advanced-only"><input id="need-reference" type="checkbox" /> Re-reference before each job</label>
           <div class="burn-meter">
             <svg class="progress-ring" viewBox="0 0 56 56" aria-hidden="true">
               <circle class="track" cx="28" cy="28" r="22"></circle>
@@ -1372,7 +1378,7 @@
         </div>
       </section>
 
-      <section id="tab-manual" class="tab hidden">
+      <section id="tab-manual" class="tab hidden advanced-only">
         <div class="card">
           <h2>Manual commands</h2>
           <input id="gcode-file" type="file" accept=".gcode,.nc,.txt,.gco" />
@@ -1406,7 +1412,7 @@
       </section>
 
       <section id="tab-arm" class="tab hidden">
-        <div class="card jog-card" id="jog-card">
+        <div class="card jog-card rd-hero" id="jog-card">
           <div class="jog-head">
             <div>
               <h2>Jog</h2>
@@ -1459,23 +1465,23 @@
             <button id="motors-off" type="button">Motors off</button>
             <button id="motors-on" type="button">Motors on</button>
           </div>
-          <p id="jog-status" class="jog-status note">Jog reply appears here.</p>
+          <p id="jog-status" class="jog-status note">Ready.</p>
           <button class="confirm-pose hidden" type="button">Confirm the shown position matches the arm</button>
-          <button class="jog-reset" type="button">Jog not responding? Reset</button>
-          <button id="reset-estimate" type="button">Reset position estimate</button>
+          <button class="jog-reset advanced-only" type="button">Jog not responding? Reset</button>
+          <button id="reset-estimate" class="advanced-only" type="button">Reset position estimate</button>
           <div class="guide">
-            <p class="guide-lead"><strong>Home raises Z first</strong>, then moves to X0 Y180.</p>
+            <p class="guide-lead"><strong>Home raises Z first</strong>, then moves to the rest pose.</p>
             <details class="why">
               <summary>Details</summary>
               <div class="why-body"><div><p>A diagonal is one straight move. If a move would leave the reachable sector, the reason appears here and a move back inward is still allowed. Home raises Z, then moves to X0 Y180 with Z at least 30 mm. It does not search for limit switches. Reset position estimate sets the displayed pose to Home, or to the last confirmed USB pose. It does not move the arm.</p></div></div>
             </details>
           </div>
-          <div class="row">
+          <div class="row advanced-only">
             <button id="teach-inner" type="button">Teach inner limit</button>
             <button id="teach-outer" type="button">Teach outer limit</button>
             <button id="teach-clear" type="button">Clear taught limits</button>
           </div>
-          <p id="limit-teach-status" class="note">Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.</p>
+          <p id="limit-teach-status" class="note advanced-only">Teach limits if the inner stop does not match the arm. Jog to the stop, save it, and repeat at another height.</p>
         </div>
         <div class="card laser-card" id="laser-card">
           <h2>Laser</h2>
@@ -1491,27 +1497,29 @@
       </section>
 
       <section id="tab-diagnostics" class="tab hidden">
-        <div class="card">
+        <div class="card rd-hero">
           <div class="title-row diag-report-head">
             <h2>Diagnostics</h2>
-            <button id="diag-report-copy" type="button">Copy</button>
           </div>
           <p id="diag-app-version" class="app-version">App</p>
-          <p class="note">Last 7 runs. Files stay in Documents/RobotDriver/diagnostics.</p>
+          <p class="note">Recent setup runs.</p>
+          <p class="diag-tap-hint">Tap a run to copy that line.</p>
+          <button id="diag-share-report" class="primary" type="button">Share report</button>
           <div id="diag-report-list" class="diag-report-list"></div>
-          <pre id="diag-report-out" class="code">No report yet.</pre>
-          <details class="why">
+          <pre id="diag-report-out" class="code diag-copy-entry" tabindex="0">No report yet.</pre>
+          <details class="why advanced-only">
             <summary>Full detail</summary>
-            <pre id="diag-report-detail" class="code">No detail yet.</pre>
+            <pre id="diag-report-detail" class="code diag-copy-entry" tabindex="0">No detail yet.</pre>
           </details>
-          <button id="camera-open-diag" type="button">Camera installer</button>
-          <details class="why">
+          <button id="camera-open-diag" class="advanced-only" type="button">Camera installer</button>
+          <details class="why advanced-only">
             <summary>Setup details</summary>
             <p class="note">The picture is taken over the phone USB cable. The arm is not used.</p>
-            <pre id="setup-detail-log" class="code">No setup details yet.</pre>
+            <pre id="setup-detail-log" class="code diag-copy-entry" tabindex="0">No setup details yet.</pre>
           </details>
-          <button id="camera-heap-read" type="button">Read camera heap log</button>
-          <pre id="camera-heap-log" class="code">Camera heap log has not been read yet.</pre>
+          <button id="camera-heap-read" class="advanced-only" type="button">Read camera heap log</button>
+          <pre id="camera-heap-log" class="code diag-copy-entry advanced-only" tabindex="0">Camera heap log has not been read yet.</pre>
+          <div class="advanced-only">
           <div class="title-row">
             <h2>Camera report</h2>
             <button class="help-btn" type="button" data-help="This report is for the HUENIT K210 camera on the phone USB-C port. It lists USB details, a serial console, boot output after a DTR/RTS reset, a read-only MicroPython probe, and test frames. It does not write camera files. Install and restore stay in the camera installer after a backup. Refresh does not move the arm." aria-label="About the camera report">?</button>
@@ -1558,8 +1566,9 @@
           <pre id="cam-report-out" class="code">Share builds a report from the USB list, console, REPL probe, and test frames.</pre>
           <button id="test-connection-diag" class="primary" type="button">Test connection</button>
           <p id="diag-test-status" class="note"></p>
+          </div>
         </div>
-        <div class="card" id="checks-card">
+        <div class="card advanced-only" id="checks-card">
           <h2>Hardware checks</h2>
           <p class="note">These checks do not home the arm. Position reads and these checks need USB when Bluetooth sends commands but the arm returns no replies.</p>
           <button id="run-checks" class="primary" type="button">Run checks</button>
@@ -1570,7 +1579,7 @@
           <p id="driver-verdict" class="note">M122 and M914 have not been checked. These ask whether the FYSETC E4 TMC2209 StallGuard is exposed.</p>
           <pre id="check-out" class="code"></pre>
         </div>
-        <div class="card" id="ble-perm-card">
+        <div class="card advanced-only" id="ble-perm-card">
           <div class="title-row">
             <h2>Bluetooth permissions</h2>
             <button class="help-btn" type="button" data-help="This check does not open the chooser and does not move the arm. It shows whether Bluetooth is available, whether Chrome can list previously allowed devices, and which arm this page remembers." aria-label="About Bluetooth permissions">?</button>
@@ -1579,7 +1588,7 @@
           <button id="ble-perm-check" class="primary" type="button">Check Bluetooth permissions</button>
           <pre id="ble-perm-out" class="code">Bluetooth permissions have not been checked yet.</pre>
         </div>
-        <div class="card" id="ble-diag-card">
+        <div class="card advanced-only" id="ble-diag-card">
           <div class="title-row">
             <h2>Bluetooth log</h2>
             <button class="help-btn" type="button" data-help="The log stays on this phone after a reload or disconnect. Copy or Share it, then Clear when you are done. It stays on this phone. Scan only lists characteristics. If the arm is not already connected, the scan disconnects afterward and the arm stays Offline until Connect now. Listen records every reply byte and can send only M115, which does not move the arm." aria-label="About the Bluetooth log">?</button>
@@ -1608,7 +1617,7 @@
           <p id="ble-listen-status" class="note hidden">Listen records every notification byte. Only M115 can be sent from here.</p>
           <pre id="ble-diag-out" class="code"></pre>
         </div>
-        <div class="card">
+        <div class="card advanced-only">
           <h2>Console</h2>
           <pre id="console" class="console"></pre>
           <form id="manual" class="row">
@@ -1618,20 +1627,48 @@
         </div>
       </section>
 
+      <section id="tab-ai" class="tab hidden">
+        <div class="card rd-hero" id="ai-hero">
+          <div class="title-row">
+            <h2>AI Models</h2>
+            <button class="help-btn" type="button" data-help="**These models run on the HUENIT camera.** Shape, color, face, and teach use the camera software. *The phone shows the short result.*" aria-label="About AI Models">?</button>
+          </div>
+          <p class="note">Shape, color, face, and teach run on the camera. Keep the HUENIT camera on the arm, or start Mock on Connect.</p>
+          <button class="tools-hero rd-hero" id="ai-projects-link" type="button">
+            <strong>AI projects</strong>
+            <span class="note">Open an AI Models project in Learn.</span>
+          </button>
+          <p id="ai-status" class="note" role="status">Choose a project, then run it on the camera.</p>
+          <div class="row">
+            <button id="ai-run" class="primary" type="button">Run on camera</button>
+            <button id="ai-capture" type="button" class="hidden">Save this example</button>
+          </div>
+          <p id="ai-result" class="note" role="status"></p>
+          <div class="tools-grid rd-tile-grid" id="ai-project-grid"></div>
+        </div>
+      </section>
+
       <section id="tab-learn" class="tab hidden">
-        <div class="card" id="learn-index">
+        <div class="card rd-hero" id="learn-index">
           <div class="title-row">
             <h2>Learn</h2>
             <button class="help-btn" id="learn-tour-replay" type="button" aria-label="Replay the Learn tour">?</button>
           </div>
-          <p class="note">Guided projects, tutorials, and camera how-tos. Tools stay on the Tools tab.</p>
+          <p class="note">Laser projects and AI Models projects. Each one opens with its settings filled in.</p>
           <div class="row">
             <button id="show-tutorial" class="primary" type="button" data-i18n="help.tutorial">Show tutorial</button>
             <button id="replay-mock-tutorial" type="button">Replay mock tutorial</button>
             <button id="reset-tutorial" type="button" data-i18n="help.resetTutorial">Reset tutorial</button>
           </div>
-          <h3 class="tools-heading">Guided projects</h3>
-          <div class="tools-projects" id="tools-projects"></div>
+          <button class="tools-hero rd-hero" id="learn-hero" type="button">
+            <strong id="learn-hero-title">Softwood name tag</strong>
+            <span id="learn-hero-blurb" class="note">HELLO on softwood at the 2.5 W starting point.</span>
+          </button>
+          <h3 class="tools-heading" id="learn-laser-heading">Laser</h3>
+          <div class="tools-projects" id="learn-laser-projects"></div>
+          <h3 class="tools-heading" id="learn-ai-heading">AI Models</h3>
+          <div class="tools-projects" id="learn-ai-projects"></div>
+          <div class="tools-projects hidden" id="tools-projects"></div>
           <h3 class="tools-heading">Camera and Teach</h3>
           <div class="tools-grid" id="learn-howtos"></div>
           <h3 class="tools-heading">Mini-tours</h3>
@@ -1640,8 +1677,13 @@
       </section>
 
       <section id="tab-help" class="tab hidden">
-        <div class="card" id="help-card">
+        <div class="card rd-hero" id="help-card">
           <h2>Help</h2>
+          <label class="check rd-tile">
+            <input id="advanced-toggle" type="checkbox" />
+            <span>Advanced</span>
+          </label>
+          <p class="note">Off keeps the simple screens. Turn this on for ports, logs, and camera tools.</p>
           <div class="guide">
             <p class="guide-lead"><strong>Connect, design, place, then burn.</strong> <em>The mat map is the camera photo flattened onto the 8×6 inch grid.</em></p>
             <ol>
@@ -1665,7 +1707,7 @@
         </div>
         <div class="card">
           <h2>Diagnostics</h2>
-          <p class="note">Link test, hardware checks, and the Bluetooth log.</p>
+          <p class="note">Recent runs and a report you can share.</p>
           <button id="open-diagnostics" class="primary" type="button">Open diagnostics</button>
         </div>
         <div class="card">
@@ -1734,10 +1776,12 @@
     </main>
 
     <nav class="flow" aria-label="Main">
-      <button type="button" data-root="home" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg><span data-i18n="nav.home">Home</span></button>
+      <button type="button" data-root="laser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6"/><path d="M8 21h8"/><path d="M9 9h6l2 8H7z"/></svg><span data-i18n="nav.laser">Laser</span></button>
       <button type="button" data-root="jog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M12 4l-2.5 2.5M12 4l2.5 2.5M12 20l-2.5-2.5M12 20l2.5-2.5M4 12l2.5-2.5M4 12l2.5 2.5M20 12l-2.5-2.5M20 12l-2.5 2.5"/></svg><span data-i18n="nav.jog">Jog</span></button>
+      <button type="button" data-root="ai"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M9 12h.01M15 12h.01"/><path d="M12 3v4"/></svg><span data-i18n="nav.ai">AI Models</span></button>
       <button type="button" data-root="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5a3.5 3.5 0 0 0-4.7 4.7L5 16v3h3l4.8-4.8a3.5 3.5 0 0 0 4.7-4.7L15 12l-3-3z"/></svg><span data-i18n="nav.tools">Tools</span></button>
       <button type="button" data-root="learn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5c2.2-1 4.4-1 7 0v12c-2.6-1-4.8-1-7 0z"/><path d="M19 6.5c-2.2-1-4.4-1-7 0v12c2.6-1 4.8-1 7 0z"/></svg><span data-i18n="nav.learn">Learn</span></button>
+      <button type="button" data-root="connect" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h8"/><path d="M7 8.5a5 5 0 0 0 0 7"/><path d="M17 8.5a5 5 0 0 1 0 7"/></svg><span data-i18n="nav.connect">Connect</span></button>
       <button type="button" data-root="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg><span data-i18n="nav.help">Help</span></button>
     </nav>
 
@@ -1753,7 +1797,7 @@
       <button type="button" data-tab="arm">Jog</button>
       <button type="button" data-tab="diagnostics">Diagnostics</button>
       <button type="button" data-tab="settings">Settings</button>
-      <button type="button" data-tab="manual">Commands and reference</button>
+      <button type="button" class="advanced-only" data-tab="manual">Commands and reference</button>
       <button type="button" data-tab="tools">Mat and laser tools</button>
       <button type="button" id="setup-open-more">Move setup to another device</button>
     </div>
@@ -1832,7 +1876,7 @@
       </div>
     </div>
 
-    <div id="plug-sheet" class="setup-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">
+    <div id="plug-sheet" class="setup-sheet rd-hero hidden" role="dialog" aria-modal="true" aria-labelledby="plug-title">
       <div class="title-row">
         <h2 id="plug-title">Setup assistant</h2>
         <p id="plug-app-version" class="app-version">App</p>
@@ -1858,7 +1902,7 @@
         </div>
       </div>
       <div id="plug-result" class="plug-result hidden" role="status">
-        <p id="plug-result-heard" class="note"></p>
+        <p id="plug-result-heard" class="note advanced-only"></p>
         <p id="plug-result-try" class="note"></p>
         <div class="row">
           <button id="plug-result-retry" class="primary" type="button">Retry</button>
@@ -1871,13 +1915,13 @@
         <button id="plug-allow" class="primary hidden" type="button">Allow USB</button>
         <button id="plug-install" class="primary hidden" type="button">Install update</button>
         <button id="plug-retry" class="primary hidden" type="button">Try again</button>
-        <button id="plug-restore" class="hidden" type="button">Restore original camera software</button>
+        <button id="plug-restore" class="hidden advanced-only" type="button">Restore original camera software</button>
         <button id="plug-selftest" class="primary hidden" type="button">Confirm Z self-test</button>
-        <button id="plug-export" class="hidden" type="button">Export camera backup</button>
+        <button id="plug-export" class="hidden advanced-only" type="button">Export camera backup</button>
         <button id="plug-ble" class="hidden" type="button">Save Bluetooth name</button>
         <button id="plug-mat" class="hidden" type="button">Calibrate with the mat</button>
         <button id="plug-coin" class="hidden" type="button">Calibrate with a coin</button>
-        <button id="plug-mock-camera" class="hidden" type="button">Mock camera setup</button>
+        <button id="plug-mock-camera" class="hidden advanced-only" type="button">Mock camera setup</button>
         <button id="plug-mock-arm" type="button">Mock arm setup</button>
       </div>
       <button id="plug-close" type="button">Close</button>
@@ -1891,7 +1935,8 @@
     <div id="tour" class="tour hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
       <div id="tour-dim" class="tour-dim"></div>
       <div id="tour-spot" class="tour-spot" aria-hidden="true"></div>
-      <div id="tour-card" class="tour-card">
+      <div id="tour-spot-card" class="tour-spot tour-spot-card" aria-hidden="true"></div>
+      <div id="tour-card" class="tour-card rd-hero">
         <p id="tour-kicker" class="note"></p>
         <h2 id="tour-title"></h2>
         <p id="tour-body"></p>
@@ -1903,7 +1948,7 @@
         </div>
       </div>
     </div>
-    <div id="tip-card" class="tip-card hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
+    <div id="tip-card" class="tip-card rd-hero hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
       <h2 id="tip-title"></h2>
       <p id="tip-body"></p>
       <button id="tip-close" class="primary" type="button">Got it</button>
@@ -1943,6 +1988,8 @@
       </form>
     </dialog>
 
+    <div id="nav-shimmer" class="hidden" role="status" aria-hidden="true" aria-label="Loading"></div>
+    <div id="diag-copy-toast" class="diag-copy-toast hidden" role="status">Copied</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

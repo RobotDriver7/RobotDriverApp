@@ -14,6 +14,10 @@ export class MockCameraPort implements BytePort {
   private pasteWindow = 128;
   private pasteGot = 0;
   private rtsHigh = false;
+  /** Opening one of these file names returns ENOENT. */
+  rejectWriteNames: string[] = [];
+  /** Setup can find the camera already sitting at the raw `>` prompt. */
+  startRaw = false;
 
   private readonly roots = new Set<string>(["/"]);
 
@@ -54,12 +58,23 @@ export class MockCameraPort implements BytePort {
 
   async start(onChunk: (chunk: Uint8Array) => void): Promise<void> {
     this.closed = false;
-    this.raw = false;
+    this.raw = this.startRaw;
     this.paste = false;
     this.pasteHeader = "";
     this.pending = "";
     this.onChunk = onChunk;
-    this.emit("MicroPython v1.11 on 2020-01-01; Sipeed_M1 with kendryte-k210\r\n>>> ");
+    if (this.startRaw) this.emit("raw REPL; CTRL-B to exit\r\n>");
+    else this.emit("MicroPython v1.11 on 2020-01-01; Sipeed_M1 with kendryte-k210\r\n>>> ");
+  }
+
+  private enoent(): { stdout: string; stderr: string } {
+    return { stdout: "", stderr: "Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\nOSError: [Errno 2] ENOENT\n" };
+  }
+
+  private parentMissing(path: string): boolean {
+    const cut = path.lastIndexOf("/");
+    const dir = cut <= 0 ? "/" : path.slice(0, cut);
+    return this.listDir(dir) == null;
   }
 
   async write(data: Uint8Array): Promise<void> {
@@ -188,7 +203,12 @@ export class MockCameraPort implements BytePort {
       const listed = code.match(/os\.listdir\((['"])(\/[^'"]*)\1\)/);
       if (listed?.[2]) {
         const names = this.listDir(listed[2]);
+        if (!names && /print\('missing'\)/.test(code)) return { stdout: "missing\n", stderr: "" };
         if (!names) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
+        if (/print\('dir'/.test(code)) return { stdout: `dir ${names.length}\n`, stderr: "" };
+        if (/\|'\.join\(os\.listdir/.test(code) || /join\(os\.listdir/.test(code)) {
+          return { stdout: `${names.join("|")}\n`, stderr: "" };
+        }
         return { stdout: `${JSON.stringify(names).replace(/"/g, "'")}\n`, stderr: "" };
       }
       if (path && /a2b_base64\('([A-Za-z0-9+/=]+)'\)/.test(code)) {
@@ -214,7 +234,14 @@ export class MockCameraPort implements BytePort {
         return { stdout: "", stderr: "" };
       }
       if (path && /open\([^)]+,\s*['"]wb['"]\)/.test(code)) {
+        const base = path.split("/").pop() || "";
+        if (this.parentMissing(path) || this.rejectWriteNames.includes(base)) return this.enoent();
         this.files.set(path, "");
+        return { stdout: "", stderr: "" };
+      }
+      if (/os\.mkdir\(/.test(code)) {
+        const made = code.match(/os\.mkdir\((['"])(\/[^'"]+)\1\)/)?.[2];
+        if (made) this.roots.add(made);
         return { stdout: "", stderr: "" };
       }
       if (path && (/hexlify/.test(code) || /b2a_base64/.test(code))) {
@@ -251,10 +278,22 @@ export class MockCameraPort implements BytePort {
       if (/os\.sync\(/.test(code)) {
         return { stdout: "synced\n", stderr: "" };
       }
+      if (/os\.rename\(/.test(code)) {
+        const moved = code.match(/os\.rename\((['"])(\/[^'"]+)\1,\s*(['"])(\/[^'"]+)\3\)/);
+        const from = moved?.[2];
+        const to = moved?.[4];
+        if (from && !this.files.has(from) && !/except Exception/.test(code)) return this.enoent();
+        if (from && to && this.files.has(from)) {
+          this.files.set(to, this.files.get(from) || "");
+          this.files.delete(from);
+        }
+        return { stdout: /print\('renamed'\)/.test(code) ? "renamed\n" : "", stderr: "" };
+      }
       if (/os\.remove\(/.test(code)) {
         const removed = code.match(/os\.remove\((['"])(\/[^'"]+)\1\)/)?.[2];
+        if (removed && !this.files.has(removed) && !/except Exception/.test(code)) return this.enoent();
         if (removed) this.files.delete(removed);
-        return { stdout: "", stderr: "" };
+        return { stdout: /print\('removed'\)/.test(code) ? "removed\n" : "", stderr: "" };
       }
       if (/machine\.reset|soft.?reset/i.test(code)) {
         return { stdout: "", stderr: "" };

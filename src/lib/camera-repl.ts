@@ -244,7 +244,19 @@ async function interruptMain(repl: RawRepl, fast: boolean): Promise<void> {
   await sleep(fast ? 20 : 400);
 }
 
+/** A lone `>` is the raw REPL prompt. Leave it with Ctrl-B and Ctrl-C before entering raw mode again. */
+async function leaveRawPromptIfPresent(repl: RawRepl, fast: boolean): Promise<void> {
+  const seen = repl.peek().replace(/\s+$/, "");
+  const rawPrompt = seen.endsWith(">") && !seen.endsWith(">>>");
+  if (!rawPrompt) return;
+  await repl.write("\x02");
+  await sleep(fast ? 20 : 200);
+  await repl.write("\x03");
+  await sleep(fast ? 20 : 200);
+}
+
 async function tryRawBanner(repl: RawRepl, fast: boolean, timeoutMs: number): Promise<boolean> {
+  await leaveRawPromptIfPresent(repl, fast);
   repl.clear();
   await interruptMain(repl, fast);
   await waitForPromptOrOutput(repl, fast ? 80 : 1500);
@@ -337,12 +349,93 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
 
 async function recoverRaw(repl: RawRepl): Promise<void> {
   repl.paste = "no";
+  await repl.write("\x02");
+  await sleep(80);
   await repl.write("\x03\x03");
   await sleep(120);
   repl.take();
   await repl.write("\x01");
   await repl.waitFor("raw REPL", 4000);
   repl.take();
+}
+
+/** Re-enter raw REPL after a `>` prompt or a broken paste exchange. */
+export async function ensureRawRepl(repl: RawRepl): Promise<void> {
+  await recoverRaw(repl);
+}
+
+function cameraParentDir(path: string): string {
+  const cut = path.lastIndexOf("/");
+  if (cut <= 0) return "/";
+  return path.slice(0, cut);
+}
+
+function cameraBaseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** List one directory. A missing directory returns null. */
+export async function listCameraNames(repl: RawRepl, dir: string, paste = true): Promise<string[] | null> {
+  const listed = (await execRaw(
+    repl,
+    `import os\ntry:\n print('|'.join(os.listdir(${JSON.stringify(dir)})))\nexcept Exception:\n print('missing')`,
+    CAMERA_LIST_TIMEOUT_MS,
+    paste,
+  )).trim();
+  if (listed === "missing") return null;
+  if (!listed) return [];
+  return listed.split("|").map((name) => name.trim()).filter(Boolean);
+}
+
+async function cameraNameListed(repl: RawRepl, path: string, paste: boolean): Promise<boolean> {
+  const names = await listCameraNames(repl, cameraParentDir(path), paste);
+  return !!names?.includes(cameraBaseName(path));
+}
+
+/** List the parent directory and create it when the camera says it is missing. */
+export async function ensureCameraParent(repl: RawRepl, path: string, paste = true): Promise<void> {
+  const dir = cameraParentDir(path);
+  const listed = await listCameraNames(repl, dir, paste);
+  if (listed || dir === "/") return;
+  await execRaw(
+    repl,
+    `import os\ntry:\n os.mkdir(${JSON.stringify(dir)})\nexcept Exception:\n pass\nprint('dir-ready')`,
+    CAMERA_LIST_TIMEOUT_MS,
+    paste,
+  );
+  const again = await listCameraNames(repl, dir, paste);
+  if (!again) throw new Error(`Camera directory ${dir} is missing.`);
+}
+
+/** Remove a camera file. A missing file is already gone. */
+export async function removeCameraFile(repl: RawRepl, path: string, paste = true): Promise<void> {
+  try {
+    if (!(await cameraNameListed(repl, path, paste))) return;
+  } catch {
+    // Fall through and remove tolerantly if the listing itself failed.
+  }
+  await execRaw(
+    repl,
+    `import os\ntry:\n os.remove(${JSON.stringify(path)})\nexcept Exception:\n pass\nprint('removed')`,
+    CAMERA_LIST_TIMEOUT_MS,
+    paste,
+  );
+}
+
+/** Rename a camera file. A missing source is left alone. */
+export async function renameCameraFile(repl: RawRepl, from: string, to: string, paste = true): Promise<void> {
+  try {
+    if (!(await cameraNameListed(repl, from, paste))) return;
+  } catch {
+    // Fall through and rename tolerantly if the listing itself failed.
+  }
+  await ensureCameraParent(repl, to, paste);
+  await execRaw(
+    repl,
+    `import os\ntry:\n os.rename(${JSON.stringify(from)}, ${JSON.stringify(to)})\nexcept Exception:\n pass\nprint('renamed')`,
+    CAMERA_LIST_TIMEOUT_MS,
+    paste,
+  );
 }
 
 async function pasteWrite(repl: RawRepl, code: string): Promise<void> {
@@ -479,6 +572,7 @@ export async function readCameraFile(
   let lastError = `Could not read ${path}.`;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
+      if (!(await cameraNameListed(repl, path, paste))) throw new Error(`Could not read ${path}. ENOENT`);
       const sizeText = await execRaw(repl, `f=open(${JSON.stringify(path)},'rb')\nd=f.read()\nf.close()\nprint(len(d))`, CAMERA_FILE_TIMEOUT_MS, paste);
       const size = parseCameraSize(sizeText);
       if (!Number.isFinite(size) || size < 0) throw new Error(`Could not read ${path}.`);
@@ -515,7 +609,7 @@ export async function readCameraFile(
       await sleep(40 * attempt);
     }
   }
-  throw new Error(lastError);
+  throw new Error(lastError.includes(path) ? lastError : `${path}: ${lastError}`);
 }
 
 export async function writeCameraFile(
@@ -525,34 +619,41 @@ export async function writeCameraFile(
   paste = true,
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
-  await execRaw(repl, `f=open(${JSON.stringify(path)},'wb')\nf.close()`, CAMERA_FILE_TIMEOUT_MS, paste);
-  const bytes = new TextEncoder().encode(source);
-  const total = Math.max(1, Math.ceil(bytes.length / CAMERA_CHUNK_BYTES));
-  let part = 0;
-  for (let i = 0; i < bytes.length; i += CAMERA_CHUNK_BYTES) {
-    const slice = bytes.subarray(i, i + CAMERA_CHUNK_BYTES);
-    const encoded = bytesToBase64(slice);
-    const reply = await execRaw(
+  try {
+    await ensureCameraParent(repl, path, paste);
+    await listCameraNames(repl, cameraParentDir(path), paste);
+    await execRaw(repl, `f=open(${JSON.stringify(path)},'wb')\nf.close()`, CAMERA_FILE_TIMEOUT_MS, paste);
+    const bytes = new TextEncoder().encode(source);
+    const total = Math.max(1, Math.ceil(bytes.length / CAMERA_CHUNK_BYTES));
+    let part = 0;
+    for (let i = 0; i < bytes.length; i += CAMERA_CHUNK_BYTES) {
+      const slice = bytes.subarray(i, i + CAMERA_CHUNK_BYTES);
+      const encoded = bytesToBase64(slice);
+      const reply = await execRaw(
+        repl,
+        `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\nf.flush()\nf.close()\nprint(len(d))\nn=2166136261\nfor b in d:\n    n^=b\n    n=(n*16777619)&0xffffffff\nprint('%08x'%n)`,
+        CAMERA_FILE_TIMEOUT_MS,
+        paste,
+      );
+      const lines = reply.trim().split(/\s+/);
+      const size = Number(lines[0]);
+      const hash = (lines[1] || "").toLowerCase();
+      if (size !== slice.length || hash !== chunkHash(slice)) {
+        throw new Error(`${path} chunk ${part + 1} did not match after writing.`);
+      }
+      part += 1;
+      onProgress?.(part, total);
+    }
+    await execRaw(
       repl,
-      `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\nf.flush()\nf.close()\nprint(len(d))\nn=2166136261\nfor b in d:\n    n^=b\n    n=(n*16777619)&0xffffffff\nprint('%08x'%n)`,
+      "import os\ntry:\n os.sync()\nexcept Exception:\n pass\nprint('synced')",
       CAMERA_FILE_TIMEOUT_MS,
       paste,
     );
-    const lines = reply.trim().split(/\s+/);
-    const size = Number(lines[0]);
-    const hash = (lines[1] || "").toLowerCase();
-    if (size !== slice.length || hash !== chunkHash(slice)) {
-      throw new Error(`${path} chunk ${part + 1} did not match after writing.`);
-    }
-    part += 1;
-    onProgress?.(part, total);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "write failed";
+    throw new Error(message.includes(path) ? message : `${path}: ${message}`);
   }
-  await execRaw(
-    repl,
-    "import os\ntry:\n os.sync()\nexcept Exception:\n pass\nprint('synced')",
-    CAMERA_FILE_TIMEOUT_MS,
-    paste,
-  );
 }
 
 export async function verifyCameraFile(
@@ -561,6 +662,9 @@ export async function verifyCameraFile(
   source: string,
   paste = true,
 ): Promise<{ size: number; hash: string }> {
+  if (!(await cameraNameListed(repl, path, paste))) {
+    throw new Error(`${path} did not match after writing. Size missing, hash missing.`);
+  }
   const reply = await execRaw(repl, cameraFileHashScript(path), 20000, paste);
   const lines = reply.trim().split(/\s+/);
   const size = Number(lines[0]);

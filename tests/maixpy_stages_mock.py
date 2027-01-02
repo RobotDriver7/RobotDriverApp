@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAM = os.path.join(ROOT, "public", "camera")
 LIMIT = 20000
 
-for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py"):
+for name in ("boot.py", "main.py", "bridge.py", "menu.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py"):
     size = os.path.getsize(os.path.join(CAM, name))
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))

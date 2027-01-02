@@ -122,6 +122,17 @@ export function syncSimTools(page: string): void {
   else printView?.stop();
 }
 
+export function prefillSimBurn(material: SimMaterialId, power: number, speed: number): void {
+  materialId = material;
+  followJob = false;
+  const follow = document.getElementById("sim-burn-follow") as HTMLInputElement | null;
+  if (follow) follow.checked = false;
+  setRange("sim-burn-power", power);
+  setRange("sim-burn-feed", speed);
+  syncMaterialButtons();
+  burnView?.setMaterial(materialById(materialId));
+}
+
 export function openSimBurn(autoplay: boolean): void {
   const canvas = document.getElementById("sim-burn-stage") as HTMLCanvasElement | null;
   if (!canvas) return;

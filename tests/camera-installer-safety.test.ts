@@ -16,10 +16,12 @@ describe("camera installer safety", () => {
     expect(install).not.toMatch(/liveBoot\.startsWith\(original\.bootText/);
   });
 
-  it("stages boot.py and puts the original back if the live boot does not match", () => {
+  it("leaves a bootable boot.py unchanged when the boot write fails", () => {
     expect(install).toMatch(/boot\.py\.rdnew/);
     expect(install).toMatch(/writeBootKeepingCameraBootable/);
-    expect(install).toMatch(/original boot\.py was put back/);
+    expect(install).toMatch(/camera boot\.py was left unchanged/);
+    expect(install).toMatch(/phone backup still has the original boot\.py/);
+    expect(install).not.toMatch(/original boot\.py was put back/);
   });
 
   it("restores only from a saved original and does not guess the owner files", () => {

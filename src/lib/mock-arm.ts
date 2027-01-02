@@ -41,6 +41,7 @@ export class MockArmPort implements BytePort {
   private jobDesign: CameraJobDesign | null = null;
   private jobStop = false;
   private shapePoints: { x: number; y: number }[] = [];
+  private classLabels: string[] = [];
   cameraMoves: string[] = [];
   private scriptUp = true;
 
@@ -144,6 +145,33 @@ export class MockArmPort implements BytePort {
         if (parts[1] === "B") this.shapePoints = [];
         if (parts[1] === "P" && parts.length >= 5) this.shapePoints.push({ x: Number(parts[3]), y: Number(parts[4]) });
         return "CAMACK tpl\nok\n";
+      }
+      if (/^CAMCOLOR\b/i.test(payload)) {
+        if (!this.scriptUp) return "ok\n";
+        const prefer = (payload.split(/\s+/)[1] || "red").toLowerCase();
+        const name = ["red", "orange", "yellow", "green", "blue"].includes(prefer) ? prefer : "red";
+        return `ok\nCAMCO ${name} 84 48 36 70 54\n`;
+      }
+      if (/^CAMFACE\b/i.test(payload)) {
+        if (!this.scriptUp) return "ok\n";
+        return "ok\nCAMFA face 78 96 70 64 80\n";
+      }
+      if (/^CAMCLASS\b/i.test(payload)) {
+        if (!this.scriptUp) return "ok\n";
+        const parts = payload.split(/\s+/);
+        const op = (parts[1] || "RUN").toUpperCase();
+        if (op === "CLEAR") {
+          this.classLabels = [];
+          return "ok\nCAMACK class\n";
+        }
+        if (op === "ADD") {
+          const label = parts[2] || "object";
+          this.classLabels.push(label);
+          const count = this.classLabels.filter((item) => item === label).length;
+          return `ok\nCAMACK class ${label} ${count}\n`;
+        }
+        const label = this.classLabels[this.classLabels.length - 1] || "object";
+        return `ok\nCAMCI ${label} 81\n`;
       }
       if (/^CAMSHAPE\b/i.test(payload)) {
         if (!this.scriptUp) return "ok\n";

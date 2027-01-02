@@ -23,6 +23,11 @@ export function cameraBootNeedsHeal(bootText: string, pending: boolean): boolean
     || text.includes("Firmware then runs main.py");
 }
 
+/** MaixPy runs boot.py at power-on when that file still has text. */
+export function cameraBootCanStart(bootText: string): boolean {
+  return !!bootText.trim();
+}
+
 /** Installed boot keeps the saved stock text after the delayed launcher. */
 export function cameraBootKeepsStock(liveBoot: string, stockBoot: string): boolean {
   const stock = stockBoot.replace(/\s+$/, "");

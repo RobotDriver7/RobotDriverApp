@@ -1,3 +1,5 @@
+import { readAdvanced } from "./advanced";
+import { AI_PROJECTS, LASER_PROJECTS } from "./learn-projects";
 import {
   GUIDED_PROJECTS,
   TOOL_CARDS,
@@ -7,6 +9,8 @@ import {
   toolById,
   type ToolCard,
 } from "./tools-catalog";
+
+const ADVANCED_TOOL_IDS = new Set(["commands", "camera", "report"]);
 
 function icon(name: string): string {
   const stroke = "fill='none' stroke='#e2c56a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'";
@@ -29,7 +33,7 @@ function icon(name: string): string {
 }
 
 function cardButton(card: ToolCard): string {
-  return `<button class="tool-card" type="button" data-tool-open="${card.id}">
+  return `<button class="rd-tile tool-card" type="button" data-tool-open="${card.id}">
     ${icon(card.icon)}
     <strong>${card.title}</strong>
     <span class="note">${card.blurb}</span>
@@ -51,7 +55,7 @@ export function renderToolsHome(root: HTMLElement = document.getElementById("too
   const recentRoot = root.querySelector("#tools-recent");
   if (recentRoot) {
     recentRoot.innerHTML = recent.length
-      ? recent.map((card) => `<button type="button" data-tool-open="${card.id}">${card.title}</button>`).join("")
+      ? recent.map((card) => `<button class="rd-tile" type="button" data-tool-open="${card.id}">${card.title}</button>`).join("")
       : `<p class="empty-state" id="tools-recent-empty">Tools you open will show up here.</p>`;
   }
   const sections = root.querySelector("#tools-sections");
@@ -59,30 +63,59 @@ export function renderToolsHome(root: HTMLElement = document.getElementById("too
     const names = ["Create", "Dial in", "Camera", "Machine", "More"] as const;
     const learnOnly = new Set(["teach", "camera", "report", "assistant"]);
     sections.innerHTML = names.map((section) => {
-      const cards = TOOL_CARDS.filter((card) => card.section === section && !learnOnly.has(card.id));
+      const cards = TOOL_CARDS.filter((card) => card.section === section && !learnOnly.has(card.id) && (readAdvanced() || !ADVANCED_TOOL_IDS.has(card.id)));
       if (!cards.length) return "";
-      return `<h3 class="tools-heading">${section}</h3><div class="tools-grid">${cards.map(cardButton).join("")}</div>`;
+      return `<h3 class="tools-heading">${section}</h3><div class="tools-grid rd-tile-grid">${cards.map(cardButton).join("")}</div>`;
     }).join("");
   }
 }
 
 const LEARN_HOWTO_IDS = ["teach", "camera", "report", "assistant"] as const;
 
+function projectTile(id: string, title: string, blurb: string): string {
+  return `<button class="rd-tile tools-project" type="button" data-learn-project="${id}">
+      <strong>${title}</strong>
+      <span class="note">${blurb}</span>
+    </button>`;
+}
+
+export function renderAiHome(selectedId = ""): void {
+  const grid = document.getElementById("ai-project-grid");
+  if (!grid) return;
+  grid.innerHTML = AI_PROJECTS.map((project) => `<button class="rd-tile tools-project${project.id === selectedId ? " active" : ""}" type="button" data-ai-project="${project.id}">
+      <strong>${project.title}</strong>
+      <span class="note">${project.blurb}</span>
+    </button>`).join("");
+}
+
 export function renderLearnHome(): void {
+  const laser = document.getElementById("learn-laser-projects");
+  if (laser) laser.innerHTML = LASER_PROJECTS.map((project) => projectTile(project.id, project.title, project.blurb)).join("");
+  const ai = document.getElementById("learn-ai-projects");
+  if (ai) ai.innerHTML = AI_PROJECTS.map((project) => projectTile(project.id, project.title, project.blurb)).join("");
+  const hero = LASER_PROJECTS[0];
+  const heroButton = document.getElementById("learn-hero");
+  if (hero && heroButton) {
+    heroButton.dataset.learnProject = hero.id;
+    const title = document.getElementById("learn-hero-title");
+    const blurb = document.getElementById("learn-hero-blurb");
+    if (title) title.textContent = hero.title;
+    if (blurb) blurb.textContent = hero.blurb;
+  }
   const projects = document.getElementById("tools-projects");
   if (projects) {
-    projects.innerHTML = GUIDED_PROJECTS.map((project) => `<button class="tools-project" type="button" data-project="${project.id}">
+    projects.innerHTML = GUIDED_PROJECTS.map((project) => `<button class="rd-tile tools-project" type="button" data-project="${project.id}">
       <strong>${project.title}</strong>
       <span class="note">${project.blurb}</span>
     </button>`).join("");
   }
   const howtos = document.getElementById("learn-howtos");
   if (howtos) {
-    howtos.innerHTML = LEARN_HOWTO_IDS.map((id) => toolById(id)).filter((card): card is ToolCard => !!card).map(cardButton).join("");
+    howtos.innerHTML = LEARN_HOWTO_IDS.map((id) => toolById(id)).filter((card): card is ToolCard => !!card && (readAdvanced() || !ADVANCED_TOOL_IDS.has(card.id))).map(cardButton).join("");
   }
   const tours = document.getElementById("learn-tours");
   if (tours) {
-    tours.innerHTML = TOOL_CARDS.map((card) => `<button class="tools-project" type="button" data-learn-tour="${card.id}">
+    tours.innerHTML = TOOL_CARDS.filter((card) => readAdvanced() || !ADVANCED_TOOL_IDS.has(card.id)).map((card) => `<button class="rd-tile tools-project" type="button" data-learn-tour="${card.id}">
       <strong>${card.title}</strong>
       <span class="note">Replay the ${card.title} mini-tour.</span>
     </button>`).join("");

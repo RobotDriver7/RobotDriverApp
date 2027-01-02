@@ -30,7 +30,9 @@ describe("tools home and teach", () => {
     expect(html).toMatch(/Try this next/);
     expect(html).toMatch(/Recently used/);
     expect(html).toMatch(/id="tab-learn"/);
-    expect(html).toMatch(/Guided projects/);
+    expect(html).toMatch(/id="learn-laser-projects"/);
+    expect(html).toMatch(/id="learn-ai-projects"/);
+    expect(html).toMatch(/Laser projects/);
     expect(html).toMatch(/id="import-card"/);
     expect(html).toMatch(/Image\/Photo/);
     expect(html).toMatch(/SVG\/DXF/);
