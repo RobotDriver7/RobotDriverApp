@@ -108,18 +108,38 @@ export function fnv1a(text: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+/** Hash the whole file in small reads. A single f.read() can stop early on this camera. */
 export function cameraFileHashScript(path: string): string {
   return [
     `f=open(${JSON.stringify(path)},'rb')`,
-    "d=f.read()",
-    "f.close()",
     "n=2166136261",
-    "for b in d:",
-    "    n^=b",
-    "    n=(n*16777619)&0xffffffff",
-    "print(len(d))",
+    "size=0",
+    "while True:",
+    `    d=f.read(${CAMERA_CHUNK_BYTES})`,
+    "    if not d:",
+    "        break",
+    "    size+=len(d)",
+    "    for b in d:",
+    "        n^=b",
+    "        n=(n*16777619)&0xffffffff",
+    "f.close()",
+    "print(size)",
     "print('%08x'%n)",
   ].join("\n");
+}
+
+export function cameraFileSizeScript(path: string): string {
+  return [
+    `f=open(${JSON.stringify(path)},'rb')`,
+    "f.seek(0,2)",
+    "n=f.tell()",
+    "f.close()",
+    "print(n)",
+  ].join("\n");
+}
+
+export function cameraStagingPath(path: string): string {
+  return `${path}.rdpart`;
 }
 
 function latin1(bytes: Uint8Array): string {
@@ -179,6 +199,11 @@ export class RawRepl {
   paste: "unknown" | "yes" | "no" = "unknown";
 
   constructor(private readonly port: BytePort) {}
+
+  portPace(): number {
+    const pace = (this.port as BytePort & { paceMs?: number }).paceMs;
+    return typeof pace === "number" ? pace : 4;
+  }
 
   feed(chunk: Uint8Array): void {
     this.buffer += latin1(chunk);
@@ -321,6 +346,27 @@ export function cameraLooksHung(capture: string): boolean {
   return /10\s*%/.test(capture) || /loading/i.test(capture);
 }
 
+/** Stock HUENIT ignores Ctrl-C once the home screen is up. Catch the prompt during boot. */
+async function interruptDuringBoot(repl: RawRepl, fast: boolean, timeoutMs: number): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    await repl.write("\x03");
+    await sleep(fast ? 15 : 120);
+    const seen = repl.peek();
+    if (!seen.includes(">>>") && !seen.includes("raw REPL")) continue;
+    repl.clear();
+    await repl.write("\x01");
+    try {
+      await repl.waitFor("raw REPL", fast ? 200 : 1500);
+      repl.take();
+      return true;
+    } catch {
+      // Boot is still coming up. Keep sending Ctrl-C.
+    }
+  }
+  return false;
+}
+
 /** Interrupt a running K210/MaixPy main.py and enter raw REPL. Backup must not continue without this. */
 export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Promise<"paste" | "raw"> {
   const bauds = options.bauds ?? (options.fast ? CAMERA_REPL_BAUDS : [CAMERA_REPL_BAUD]);
@@ -350,17 +396,15 @@ export async function enterRaw(repl: RawRepl, options: RawEnterOptions = {}): Pr
       await sleep((fast ? 30 : 300) * (attempt + 1));
     }
     if (options.allowReset && options.reset) {
-      log(`camera REPL RTS reset at ${baud}, then DTR and RTS off`);
+      log(`camera REPL RTS reset at ${baud}, then Ctrl-C during boot`);
       try {
         await options.reset();
       } catch (error) {
         log(`camera reset failed: ${error instanceof Error ? error.message : "reset failed"}`);
       }
-      await waitForPromptOrOutput(repl, fast ? 40 : 12000);
-      log(`camera waiting for the home screen after reset. ${CAMERA_HANG_MESSAGE}`);
-      if (await tryRawBanner(repl, fast, bannerWait)) {
+      if (await interruptDuringBoot(repl, fast, fast ? 250 : 8000)) {
         repl.paste = "no";
-        log(`camera raw REPL ready at ${baud} after reset`);
+        log(`camera raw REPL ready at ${baud} after reset during boot`);
         return "raw";
       }
     }
@@ -564,7 +608,7 @@ async function rawWrite(repl: RawRepl, code: string): Promise<void> {
   const bytes = new TextEncoder().encode(code);
   for (let i = 0; i < bytes.length; i += 48) {
     await repl.writeBytes(bytes.subarray(i, i + 48));
-    await sleep(4);
+    await sleep(repl.portPace());
   }
   await repl.write("\x04");
 }
@@ -577,10 +621,12 @@ export async function execRaw(repl: RawRepl, code: string, timeoutMs = 8000, pas
     else await rawWrite(repl, code);
     const reply = await repl.waitFor("\x04>", timeoutMs);
     repl.take();
-    if (!reply.includes("OK")) {
+    const status = reply.indexOf("OK");
+    if (status < 0) {
       throw new Error(reply.slice(0, 180) || "Camera raw mode failed.");
     }
-    const body = reply.replace(/^[\s\S]*OK/, "");
+    // Only the raw-REPL status prefix is "OK". File bytes and base64 can contain those letters.
+    const body = reply.slice(status + 2);
     const [stdout, rest] = body.split("\x04");
     const stderr = (rest ?? "").split("\x04")[0] ?? "";
     if (stderr.trim()) throw new Error(stderr.trim());
@@ -639,7 +685,7 @@ export async function readCameraFile(
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       if (!(await cameraNameListed(repl, path, paste))) throw new Error(`Could not read ${path}. ENOENT`);
-      const sizeText = await execRaw(repl, `f=open(${JSON.stringify(path)},'rb')\nd=f.read()\nf.close()\nprint(len(d))`, CAMERA_FILE_TIMEOUT_MS, paste);
+      const sizeText = await execRaw(repl, cameraFileSizeScript(path), CAMERA_FILE_TIMEOUT_MS, paste);
       const size = parseCameraSize(sizeText);
       if (!Number.isFinite(size) || size < 0) throw new Error(`Could not read ${path}.`);
       if (size === 0) return "";
@@ -678,6 +724,95 @@ export async function readCameraFile(
   throw new Error(lastError.includes(path) ? lastError : `${path}: ${lastError}`);
 }
 
+async function readCameraSize(repl: RawRepl, path: string, paste: boolean): Promise<number> {
+  const sizeText = await execRaw(repl, cameraFileSizeScript(path), CAMERA_FILE_TIMEOUT_MS, paste);
+  const size = parseCameraSize(sizeText);
+  if (!Number.isFinite(size) || size < 0) throw new Error(`Could not read the size of ${path}.`);
+  return size;
+}
+
+async function appendCameraChunks(
+  repl: RawRepl,
+  path: string,
+  source: string,
+  paste: boolean,
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  await execRaw(repl, `f=open(${JSON.stringify(path)},'wb')\nf.close()`, CAMERA_FILE_TIMEOUT_MS, paste);
+  const bytes = new TextEncoder().encode(source);
+  const total = Math.max(1, Math.ceil(bytes.length / CAMERA_CHUNK_BYTES) || 1);
+  let part = 0;
+  let written = 0;
+  for (let i = 0; i < bytes.length; i += CAMERA_CHUNK_BYTES) {
+    const slice = bytes.subarray(i, i + CAMERA_CHUNK_BYTES);
+    const encoded = bytesToBase64(slice);
+    const reply = await execRaw(
+      repl,
+      `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\ntry:\n f.flush()\nexcept Exception:\n pass\nf.close()\nf=open(${JSON.stringify(path)},'rb')\nf.seek(0,2)\nn=f.tell()\nf.close()\nprint(len(d))\nprint(n)\nh=2166136261\nfor b in d:\n    h^=b\n    h=(h*16777619)&0xffffffff\nprint('%08x'%h)`,
+      CAMERA_FILE_TIMEOUT_MS,
+      paste,
+    );
+    const lines = reply.trim().split(/\s+/);
+    const size = Number(lines[0]);
+    const fileSize = Number(lines[1]);
+    const hash = (lines[2] || "").toLowerCase();
+    written += slice.length;
+    if (size !== slice.length || hash !== chunkHash(slice) || fileSize !== written) {
+      throw new Error(`${path} chunk ${part + 1} did not match after writing. File size ${Number.isFinite(fileSize) ? fileSize : "missing"}, expected ${written}.`);
+    }
+    part += 1;
+    onProgress?.(part, total);
+  }
+  const finalSize = bytes.length === 0 ? await readCameraSize(repl, path, paste) : written;
+  if (finalSize !== bytes.length) {
+    throw new Error(`${path} stopped at ${finalSize} of ${bytes.length} bytes.`);
+  }
+}
+
+async function recoverCameraPrevious(repl: RawRepl, path: string, paste: boolean): Promise<void> {
+  const previous = `${path}.rdprev`;
+  const live = await cameraNameListed(repl, path, paste);
+  const kept = await cameraNameListed(repl, previous, paste);
+  if (!live && kept) await renameCameraFile(repl, previous, path, paste);
+  else if (live && kept) await removeCameraFile(repl, previous, paste);
+}
+
+async function replaceCameraFile(repl: RawRepl, staging: string, path: string, paste: boolean): Promise<boolean> {
+  const previous = `${path}.rdprev`;
+  const hadLive = await cameraNameListed(repl, path, paste);
+  if (hadLive) {
+    await removeCameraFile(repl, previous, paste);
+    await renameCameraFile(repl, path, previous, paste);
+    if (await cameraNameListed(repl, path, paste)) {
+      throw new Error(`${path} could not be moved aside before the replacement.`);
+    }
+  }
+  try {
+    await renameCameraFile(repl, staging, path, paste);
+    if (!(await cameraNameListed(repl, path, paste))) {
+      throw new Error(`${path} was not replaced after the staged write.`);
+    }
+  } catch (error) {
+    if (hadLive && !(await cameraNameListed(repl, path, paste))) {
+      await renameCameraFile(repl, previous, path, paste);
+    }
+    throw error;
+  }
+  return hadLive;
+}
+
+async function restoreCameraPrevious(repl: RawRepl, path: string, paste: boolean): Promise<void> {
+  const previous = `${path}.rdprev`;
+  if (!(await cameraNameListed(repl, previous, paste))) return;
+  if (await cameraNameListed(repl, path, paste)) await removeCameraFile(repl, path, paste);
+  await renameCameraFile(repl, previous, path, paste);
+}
+
+/**
+ * Write the full file to a staging name, check every chunk against the bytes on
+ * flash, then replace the live file. A write that stops after the first 96-byte
+ * chunk must not leave that prefix as the installed file.
+ */
 export async function writeCameraFile(
   repl: RawRepl,
   path: string,
@@ -685,31 +820,29 @@ export async function writeCameraFile(
   paste = true,
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
+  const staging = cameraStagingPath(path);
+  const previous = `${path}.rdprev`;
   try {
     await ensureCameraParent(repl, path, paste);
     await listCameraNames(repl, cameraParentDir(path), paste);
-    await execRaw(repl, `f=open(${JSON.stringify(path)},'wb')\nf.close()`, CAMERA_FILE_TIMEOUT_MS, paste);
-    const bytes = new TextEncoder().encode(source);
-    const total = Math.max(1, Math.ceil(bytes.length / CAMERA_CHUNK_BYTES));
-    let part = 0;
-    for (let i = 0; i < bytes.length; i += CAMERA_CHUNK_BYTES) {
-      const slice = bytes.subarray(i, i + CAMERA_CHUNK_BYTES);
-      const encoded = bytesToBase64(slice);
-      const reply = await execRaw(
-        repl,
-        `import ubinascii\nd=ubinascii.a2b_base64('${encoded}')\nf=open(${JSON.stringify(path)},'ab')\nf.write(d)\nf.flush()\nf.close()\nprint(len(d))\nn=2166136261\nfor b in d:\n    n^=b\n    n=(n*16777619)&0xffffffff\nprint('%08x'%n)`,
-        CAMERA_FILE_TIMEOUT_MS,
-        paste,
-      );
-      const lines = reply.trim().split(/\s+/);
-      const size = Number(lines[0]);
-      const hash = (lines[1] || "").toLowerCase();
-      if (size !== slice.length || hash !== chunkHash(slice)) {
-        throw new Error(`${path} chunk ${part + 1} did not match after writing.`);
-      }
-      part += 1;
-      onProgress?.(part, total);
+    await recoverCameraPrevious(repl, path, paste);
+    await removeCameraFile(repl, staging, paste);
+    try {
+      await execRaw(repl, `f=open(${JSON.stringify(staging)},'wb')\nf.close()`, CAMERA_FILE_TIMEOUT_MS, paste);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "staging open failed";
+      throw new Error(`${path} could not open a staging file. The installed file was left unchanged. ${detail}`);
     }
+    await appendCameraChunks(repl, staging, source, paste, onProgress);
+    await verifyCameraFile(repl, staging, source, paste);
+    const hadLive = await replaceCameraFile(repl, staging, path, paste);
+    try {
+      await verifyCameraFile(repl, path, source, paste);
+    } catch (error) {
+      if (hadLive) await restoreCameraPrevious(repl, path, paste);
+      throw error;
+    }
+    await removeCameraFile(repl, previous, paste);
     await execRaw(
       repl,
       "import os\ntry:\n os.sync()\nexcept Exception:\n pass\nprint('synced')",
@@ -717,6 +850,11 @@ export async function writeCameraFile(
       paste,
     );
   } catch (error) {
+    try {
+      await removeCameraFile(repl, staging, paste);
+    } catch {
+      // The partial staging file is discarded on the next write.
+    }
     const message = error instanceof Error ? error.message : "write failed";
     throw new Error(message.includes(path) ? message : `${path}: ${message}`);
   }
@@ -741,6 +879,21 @@ export async function verifyCameraFile(
     throw new Error(`${path} did not match after writing. Size ${size}, hash ${hash || "missing"}.`);
   }
   return { size, hash };
+}
+
+/** Read the file back and require the same bytes that were written. */
+export async function readBackCameraFile(
+  repl: RawRepl,
+  path: string,
+  source: string,
+  paste = true,
+): Promise<void> {
+  const readBack = await readCameraFile(repl, path, paste);
+  const expectedSize = new TextEncoder().encode(source).length;
+  const actualSize = new TextEncoder().encode(readBack).length;
+  if (readBack !== source || actualSize !== expectedSize) {
+    throw new Error(`${path} read back ${actualSize} bytes, expected ${expectedSize}.`);
+  }
 }
 
 export function downloadText(filename: string, text: string): void {

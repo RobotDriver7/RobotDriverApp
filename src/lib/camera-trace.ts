@@ -96,7 +96,8 @@ export function formatCameraTrace(): string {
 export function traceCameraPort(port: BytePort, label: string, baud: number): BytePort {
   let currentBaud = baud;
   push({ kind: "open", label, baud: currentBaud });
-  const traced: BytePort = {
+  const traced: BytePort & { paceMs?: number } = {
+    paceMs: (port as BytePort & { paceMs?: number }).paceMs,
     async write(data) {
       push({ kind: "out", label, baud: currentBaud, bytes: data.length, hex: hexOf(data), text: new TextDecoder("utf-8", { fatal: false }).decode(data).replace(/\s+/g, " ").trim() });
       try {

@@ -54,6 +54,7 @@ function ownerPort(): MockCameraPort {
 
 class RecordingPort implements BytePort {
   readonly writes: string[] = [];
+  readonly paceMs = 0;
   constructor(readonly inner: MockCameraPort) {}
   get files() { return this.inner.files; }
   start(onChunk: (chunk: Uint8Array) => void) { return this.inner.start(onChunk); }
@@ -68,6 +69,7 @@ class RecordingPort implements BytePort {
 
 class RebootOnCtrlC implements BytePort {
   readonly writes: string[] = [];
+  readonly paceMs = 0;
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private armed = false;
   constructor(readonly inner: MockCameraPort) {}

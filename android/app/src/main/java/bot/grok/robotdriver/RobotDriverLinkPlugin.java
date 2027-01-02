@@ -575,10 +575,14 @@ public class RobotDriverLinkPlugin extends Plugin {
             return;
         }
         byte[] bytes = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
-        int wrote = usbConnection.bulkTransfer(endpoint, bytes, bytes.length, 1000);
-        if (wrote < 0) {
-            call.reject("USB write to the arm failed.");
-            return;
+        int offset = 0;
+        while (offset < bytes.length) {
+            int wrote = usbConnection.bulkTransfer(endpoint, bytes, offset, bytes.length - offset, 1000);
+            if (wrote <= 0) {
+                call.reject("USB write to the arm failed.");
+                return;
+            }
+            offset += wrote;
         }
         call.resolve();
     }

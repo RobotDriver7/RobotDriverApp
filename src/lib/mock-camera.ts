@@ -5,6 +5,8 @@ import { mockCameraJpeg } from "./mock-jpeg";
 /** In-memory camera REPL used by mock QA. It never talks to hardware. */
 export class MockCameraPort implements BytePort {
   readonly files = new Map<string, string>();
+  /** Mock replies immediately, so raw writes do not need the hardware gap. */
+  readonly paceMs = 0;
   private onChunk: ((chunk: Uint8Array) => void) | null = null;
   private closed = false;
   private raw = false;
@@ -16,6 +18,8 @@ export class MockCameraPort implements BytePort {
   private rtsHigh = false;
   /** Opening one of these file names returns ENOENT. */
   rejectWriteNames: string[] = [];
+  /** Appends stop once the file already has this many bytes. The decoded chunk still reports success. */
+  appendLimit: number | null = null;
   /** Setup can find the camera already sitting at the raw `>` prompt. */
   startRaw = false;
 
@@ -214,7 +218,11 @@ export class MockCameraPort implements BytePort {
       if (path && /a2b_base64\('([A-Za-z0-9+/=]+)'\)/.test(code)) {
         const encoded = code.match(/a2b_base64\('([A-Za-z0-9+/=]+)'\)/)![1]!;
         const chunk = atob(encoded);
-        this.files.set(path, (this.files.get(path) || "") + chunk);
+        const current = this.files.get(path) || "";
+        const currentSize = new TextEncoder().encode(current).length;
+        if (this.appendLimit == null || currentSize < this.appendLimit) {
+          this.files.set(path, current + chunk);
+        }
         if (/print\(len\(d\)\)/.test(code)) {
           const bytes = Uint8Array.from(chunk, (item) => item.charCodeAt(0));
           let hash = 0x811c9dc5;
@@ -222,7 +230,9 @@ export class MockCameraPort implements BytePort {
             hash ^= value;
             hash = Math.imul(hash, 0x01000193);
           }
-          return { stdout: `${bytes.length}\n${(hash >>> 0).toString(16).padStart(8, "0")}\n`, stderr: "" };
+          const fileSize = new TextEncoder().encode(this.files.get(path) || "").length;
+          const sizeLine = /f\.tell\(\)/.test(code) ? `${fileSize}\n` : "";
+          return { stdout: `${bytes.length}\n${sizeLine}${(hash >>> 0).toString(16).padStart(8, "0")}\n`, stderr: "" };
         }
         return { stdout: "", stderr: "" };
       }
@@ -258,17 +268,22 @@ export class MockCameraPort implements BytePort {
         const hex = [...bytes].map((item) => item.toString(16).padStart(2, "0")).join("");
         return { stdout: `${hex}\n`, stderr: "" };
       }
-      if (path && /print\(len\(d\)\)/.test(code) && /2166136261/.test(code)) {
+      if (path && /2166136261/.test(code) && /f\.read\(/.test(code)) {
         const data = this.files.get(path);
         if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${new TextEncoder().encode(data).length}\n${fnv1a(data)}\n`, stderr: "" };
+      }
+      if (path && /f\.tell\(\)/.test(code) && !/a2b_base64/.test(code)) {
+        const data = this.files.get(path);
+        if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
+        return { stdout: `${new TextEncoder().encode(data).length}\n`, stderr: "" };
       }
       if (path && /print\(len\(d\)\)/.test(code)) {
         const data = this.files.get(path);
         if (data == null) return { stdout: "", stderr: "OSError: [Errno 2] ENOENT\n" };
         return { stdout: `${new TextEncoder().encode(data).length}\n`, stderr: "" };
       }
-      if (/BRIDGE_VERSION/.test(code) || /bridge\.py/.test(code)) {
+      if (/BRIDGE_VERSION/.test(code) && /split\(/.test(code) && !/os\.rename|os\.remove|os\.listdir|a2b_base64|b2a_base64/.test(code)) {
         const bridgePath = [...this.files.keys()].find((name) => name.endsWith("/bridge.py") || name === "/bridge.py");
         const bridge = (bridgePath && this.files.get(bridgePath)) || "";
         const version = bridge.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1];
@@ -282,6 +297,9 @@ export class MockCameraPort implements BytePort {
         const moved = code.match(/os\.rename\((['"])(\/[^'"]+)\1,\s*(['"])(\/[^'"]+)\3\)/);
         const from = moved?.[2];
         const to = moved?.[4];
+        const dest = (to || "").split("/").pop() || "";
+        const restoring = (from || "").endsWith(".rdprev");
+        if (dest && this.rejectWriteNames.includes(dest) && !restoring) return this.enoent();
         if (from && !this.files.has(from) && !/except Exception/.test(code)) return this.enoent();
         if (from && to && this.files.has(from)) {
           this.files.set(to, this.files.get(from) || "");

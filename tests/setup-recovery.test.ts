@@ -85,9 +85,10 @@ describe("setup recovery", () => {
     expect(menu).not.toMatch(/def _icon/);
   });
 
-  it("does not reset the camera while entering the setup REPL", async () => {
-    expect(install).toMatch(/allowReset: false/);
-    expect(install).not.toMatch(/pulseCameraReset/);
+  it("resets once and catches Ctrl-C during boot when the stock screen ignores the interrupt", async () => {
+    expect(install).toMatch(/allowReset: !active\.info\.mock/);
+    expect(install).toMatch(/pulseCameraReset/);
+    expect(install).toMatch(/1_500_000/);
     const port = new MockCameraPort();
     const repl = new RawRepl(port);
     await port.start((chunk) => repl.feed(chunk));

@@ -14,6 +14,7 @@ import {
   ensureRawRepl,
   enterRaw,
   execRaw,
+  pulseCameraReset,
   listCameraNames,
   parseCameraListings,
   readCameraFile,
@@ -24,6 +25,7 @@ import {
   rememberedCameraBackup,
   rememberedCameraRoot,
   sleep,
+  readBackCameraFile,
   verifyCameraFile,
   writeCameraFile,
 } from "./camera-repl";
@@ -212,10 +214,11 @@ async function enterCameraRepl(active: CameraSession, onStatus: (text: string) =
   onStatus(`Connected to ${active.info.label}. Interrupting the camera app…`);
   logBle(`camera USB open ${active.info.label}`);
   await enterRaw(active.repl, {
-    bauds: [CAMERA_REPL_BAUD],
+    bauds: [CAMERA_REPL_BAUD, 1_500_000],
     fast: active.info.mock,
     attempts: active.info.mock ? 2 : 3,
-    allowReset: false,
+    allowReset: !active.info.mock,
+    reset: () => pulseCameraReset(active.port, active.info.mock),
     setBaud: (baud) => prepareCameraUart(active.port, baud),
     log: logBle,
   });
@@ -352,9 +355,13 @@ async function loadCameraText(path: string): Promise<string> {
 
 async function readBridgeVersion(repl: RawRepl, root: string): Promise<number> {
   const path = cameraFilePath(root, "bridge.py");
-  const text = (await execRaw(repl, `f=open(${JSON.stringify(path)})\ns=f.read()\nf.close()\nprint(s.split('BRIDGE_VERSION = ')[1].split()[0] if 'BRIDGE_VERSION = ' in s else '0')`, CAMERA_LIST_TIMEOUT_MS)).trim();
-  const version = Number(text.split(/\s+/).pop());
-  return Number.isFinite(version) ? version : 0;
+  try {
+    const text = await readCameraFile(repl, path);
+    const version = Number(text.match(/BRIDGE_VERSION\s*=\s*(\d+)/)?.[1] || 0);
+    return Number.isFinite(version) ? version : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function backupSummary(backup: OriginalStockBackup): string {
@@ -516,6 +523,7 @@ async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boole
     const expected = relocateCameraSource(await loadCameraText(`/camera/${name}`), root);
     try {
       await verifyCameraFile(repl, cameraFilePath(root, name), expected);
+      await readBackCameraFile(repl, cameraFilePath(root, name), expected);
     } catch {
       return false;
     }
@@ -562,7 +570,7 @@ export async function inspectInstalledCamera(onStatus: (text: string) => void, p
     bootText = "";
   }
   const { cameraBootNeedsHeal } = await import("./camera-boot");
-  const hashesMatch = version > 0 && await cameraFileHashesMatch(active.repl, root);
+  const hashesMatch = await cameraFileHashesMatch(active.repl, root);
   const bootCurrent = !cameraBootNeedsHeal(bootText, false);
   const filesCurrent = version >= CAMERA_BRIDGE_VERSION && stampVersion === bridgeVersion && hashesMatch && bootCurrent;
   noteCameraFile(cameraFilePath(root, "rd_version"), stampVersion ? `${stampVersion}\n` : "");
@@ -798,6 +806,9 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   if (!version) throw new Error("The camera did not report a bridge version after the write.");
   if (version < CAMERA_BRIDGE_VERSION) {
     throw new Error(`The camera bridge file read back as version ${version}, not ${CAMERA_BRIDGE_VERSION}.`);
+  }
+  if (!(await cameraFileHashesMatch(active.repl, root))) {
+    throw new Error("Camera files did not match after writing. The version stamp was not updated.");
   }
   await healCameraBootLauncher(onStatus);
   await removeCameraFile(active.repl, cameraFilePath(root, "rd_auto_pending"));

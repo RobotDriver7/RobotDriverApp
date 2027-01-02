@@ -33,6 +33,7 @@ export type CameraSimScenario =
 
 /** Serial stand-in that answers with the owner's real camera bytes. */
 export class CameraSerialSim implements BytePort {
+  readonly paceMs = 0;
   readonly armWrites: string[] = [];
   readonly cameraWrites: string[] = [];
   mode: CameraSimScenario;
