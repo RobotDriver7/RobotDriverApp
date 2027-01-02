@@ -1,6 +1,6 @@
 # RobotDriver camera launcher.
-# Stock HUENIT home loads first. This script runs after the delayed launcher.
-# Arm power is enough. No phone and no button press are required.
+# CanMV runs /flash/boot.py on a normal boot and starts this script.
+# The phone can also start this script over the camera USB cable.
 # A white LCD after launch is treated as a crash or LCD/sensor init failure.
 
 def _say(text):
@@ -26,22 +26,51 @@ def _say(text):
         pass
 
 
-def _write(path, text):
+def _close(handle):
     try:
-        f = open(path, "w")
-        f.write(text)
-        f.close()
+        if handle:
+            handle.close()
     except Exception:
         pass
 
 
+def _write(path, text):
+    f = None
+    try:
+        f = open(path, "w")
+        f.write(text)
+    except Exception:
+        pass
+    finally:
+        _close(f)
+
+
 def _exists(path):
+    f = None
     try:
         f = open(path)
-        f.close()
         return True
     except Exception:
         return False
+    finally:
+        _close(f)
+
+
+def _led_fault():
+    try:
+        import led
+        try:
+            led.init()
+        except Exception:
+            pass
+        for i in range(50):
+            try:
+                led.setColor(i, 150, 80, 0)
+            except Exception:
+                led.set_color(i, 150, 80, 0)
+        led.show()
+    except Exception:
+        pass
 
 
 def _fault(err):
@@ -63,14 +92,6 @@ def _fault(err):
             lcd.draw_string(16, 48, text[:28])
         except Exception:
             pass
-    _write("/flash/rd_session_stock", "1")
-    try:
-        import time
-        time.sleep(2)
-        import machine
-        machine.reset()
-    except Exception:
-        pass
 
 
 def _start():
@@ -78,7 +99,7 @@ def _start():
     gc.collect()
     try:
         import rd_heap
-        rd_heap.log("launch-manual")
+        rd_heap.log("launch-boot")
     except Exception:
         pass
     _write("/flash/rd_auto_pending", "1")
@@ -100,15 +121,8 @@ try:
 except Exception as e:
     try:
         import rd_heap
-        rd_heap.log("launch-manual-fail", e)
+        rd_heap.log("launch-fail", e)
     except Exception:
         pass
-    try:
-        import led
-        led.init()
-        for i in range(50):
-            led.setColor(i, 150, 80, 0)
-        led.show()
-    except Exception:
-        pass
+    _led_fault()
     _fault(e)

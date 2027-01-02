@@ -52,8 +52,9 @@ describe("camera truncated file repair", () => {
   it("stops at the first 96-byte chunk prefix of bridge.py", () => {
     const prefix = bridge.slice(0, CAMERA_CHUNK_BYTES);
     expect(CAMERA_CHUNK_BYTES).toBe(96);
-    expect(prefix.endsWith("imp")).toBe(true);
+    expect(prefix.length).toBe(96);
     expect(bridge.startsWith(prefix)).toBe(true);
+    expect(bridge.length).toBeGreaterThan(prefix.length);
     expect(new TextEncoder().encode(bridge).length).toBeGreaterThan(96);
   });
 

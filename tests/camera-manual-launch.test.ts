@@ -8,8 +8,8 @@ const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 
 describe("manual camera launch fallback", () => {
   it("keeps the prompt compact and offers Retry and Cancel", () => {
-    expect(CAMERA_MANUAL_PROMPT).toBe("1 Standby. 2 Wait ~10s for HUENIT. 3 Hold unlabeled button ~2s. Keep USB plugged in.");
-    expect(manualLaunchStatus(1000, 20_000)).toMatch(/HUENIT loading/);
+    expect(CAMERA_MANUAL_PROMPT).toBe("Keep the camera on the phone USB cable. CanMV starts RobotDriver from boot.py. The phone can also start the script.");
+    expect(manualLaunchStatus(1000, 20_000)).toMatch(/Waiting for RobotDriver/);
     expect(manualLaunchStatus(12_000, 20_000)).toMatch(/115200/);
     expect(manualLaunchStatus(12_000, 20_000, 1_500_000)).toMatch(/1500000/);
     expect(html).toContain('id="plug-manual-retry"');

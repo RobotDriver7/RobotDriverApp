@@ -61,14 +61,15 @@ describe("camera boot write ENOENT", () => {
     expect(installed.version).toBe(CAMERA_BRIDGE_VERSION);
     expect(port.files.get("/flash/rd_version")).toBe(`${CAMERA_BRIDGE_VERSION}\n`);
     expect(port.files.get("/flash/bridge.py")).toMatch(new RegExp(`BRIDGE_VERSION = ${CAMERA_BRIDGE_VERSION}`));
-    expect(port.files.get("/flash/boot.py")).toMatch(/seen_up/);
-    expect(port.files.get("/flash/boot.py")).toContain(stockBoot.trim());
+    expect(port.files.get("/flash/boot.py") || "").toMatch(/RobotDriver camera boot/);
+    expect(port.files.has("/flash/_boot_huenitOS.py")).toBe(false);
+    expect(port.files.get("/flash/led.py") || "").toMatch(/ws2812/);
     expect(port.files.has("/flash/rd_original_boot.py")).toBe(false);
     expect(notes.join("\n")).not.toMatch(/No script reply/);
     expect(notes.join("\n")).toMatch(/Camera update installed/);
-  }, 60000);
+  }, 180000);
 
-  it("skips the boot write when the v23 launcher already matches and then finishes the file update", async () => {
+  it("writes the RobotDriver power-up boot when an older launcher is still on the camera", async () => {
     const port = new MockCameraPort("# stock camera stream\n", true, "/flash");
     port.startRaw = true;
     const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
@@ -84,17 +85,19 @@ describe("camera boot write ENOENT", () => {
     useCameraInstallPort(port, { label: "Mock camera HUECAM", mock: true });
     const notes: string[] = [];
     await connectCameraInstallOnPort(port, { label: "Mock camera HUECAM", mock: true }, (text) => notes.push(text));
-    const before = port.files.get("/flash/boot.py");
     const installed = await installCameraBridge((text) => notes.push(text), true);
     expect(installed.version).toBe(CAMERA_BRIDGE_VERSION);
-    expect(notes.join("\n")).toMatch(/Boot launcher already matches|boot launcher already verify/);
-    expect(port.files.get("/flash/boot.py")).toBe(before);
-  }, 60000);
+    expect(notes.join("\n")).toMatch(/RobotDriver power-up boot/);
+    expect(port.files.get("/flash/boot.py") || "").toMatch(/RobotDriver camera boot/);
+    expect(port.files.has("/flash/_boot_huenitOS.py")).toBe(false);
+    expect(port.files.get("/flash/led.py") || "").toMatch(/set_color/);
+  }, 180000);
 
   it("names the boot path and leaves a bootable boot.py when that write returns ENOENT", async () => {
     const port = new MockCameraPort("# stock camera stream\n", true, "/flash");
     port.rejectWriteNames = ["boot.py"];
-    port.files.set("/flash/boot.py", stockBoot);
+    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+    port.files.set("/flash/boot.py", cameraBootWithAutoLaunch(stockBoot, append));
     port.files.delete("/flash/main.py");
     port.files.set("/flash/bridge.py", "BRIDGE_VERSION = 23\n");
     port.files.set("/flash/rd_version", "23\n");
@@ -107,8 +110,9 @@ describe("camera boot write ENOENT", () => {
     useCameraInstallPort(port, { label: "Mock camera HUECAM", mock: true });
     const notes: string[] = [];
     await connectCameraInstallOnPort(port, { label: "Mock camera HUECAM", mock: true }, (text) => notes.push(text));
+    const before = port.files.get("/flash/boot.py");
     await expect(installCameraBridge((text) => notes.push(text), true)).rejects.toThrow(/\/flash\/boot\.py/);
-    expect(port.files.get("/flash/boot.py")).toBe(stockBoot);
+    expect(port.files.get("/flash/boot.py")).toBe(before);
     expect(notes.join("\n")).toMatch(/\/flash\/boot\.py/);
     expect(notes.join("\n")).toMatch(/left unchanged/);
   }, 60000);

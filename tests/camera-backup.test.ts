@@ -82,7 +82,7 @@ describe("camera original backup", () => {
       writeMain: null,
       writeBoot: "# stock boot\n",
       removeMain: true,
-      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "rd_safe", "main.py.bak", "rd_boot.log"],
+      removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "_boot_huenitOS.py", "rd_safe", "main.py.bak", "rd_boot.log"],
     });
   });
 
@@ -138,16 +138,17 @@ describe("camera source and buttons", () => {
     expect(html).toMatch(/Restore original camera software/);
   });
 
-  it("names Standby and the unlabeled button in the app", () => {
-    expect(CAMERA_START_SCRIPT).toMatch(/wait about 10 seconds for the HUENIT software to load/);
-    expect(CAMERA_START_SCRIPT).toMatch(/hold the unlabeled button for about 2 seconds/);
+  it("says CanMV starts RobotDriver from boot.py", () => {
+    expect(CAMERA_START_SCRIPT).toMatch(/CanMV runs boot\.py on a normal boot and starts RobotDriver/);
+    expect(CAMERA_START_SCRIPT).toMatch(/start it over USB/);
     expect(CAMERA_START_SCRIPT).not.toMatch(/twice/);
     expect(cameraButtonForStep("reset")).not.toMatch(/power the arm off/);
     expect(CAMERA_START_SCRIPT).toMatch(/phone USB cable/);
     expect(CAMERA_START_SCRIPT).toMatch(/arm is not used/);
     expect(cameraButtonForStep("reset")).toMatch(/short-press Standby/);
     expect(html).toMatch(/id="camera-source"/);
-    expect(html).toMatch(/hold the unlabeled button for about 2 seconds/);
+    expect(html).toMatch(/CanMV runs boot\.py on a normal boot and starts RobotDriver/);
+    expect(html).toMatch(/CanMV starts RobotDriver from boot\.py/);
     expect(html).not.toMatch(/press the unlabeled button twice/);
     expect(html).toMatch(/id="camera-auto-launch"/);
     expect(html).toMatch(/id="lineup-preview"/);

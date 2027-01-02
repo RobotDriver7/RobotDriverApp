@@ -36,6 +36,10 @@ export class MockCameraPort implements BytePort {
     const boot = root === "/" ? "/boot.py" : `${root}/boot.py`;
     this.files.set(main, stockMain);
     this.files.set(boot, "# mock boot\n");
+    if (root === "/flash" || root === "/") {
+      const led = root === "/" ? "/led.py" : "/flash/led.py";
+      this.files.set(led, "# CanMV led.py\n# modules.ws2812(8, 50)\ndef init():\n    pass\ndef setColor(i, r, g, b):\n    pass\ndef set_color(i, r, g, b):\n    pass\ndef show():\n    pass\n");
+    }
   }
 
   private listDir(path: string): string[] | null {

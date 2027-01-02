@@ -914,7 +914,7 @@
                 <strong>Put the camera back</strong>
                 <button class="help-btn" type="button" data-help="Power the arm with DC before attaching the camera. Amber eyes mean the bridge did not start. Over Bluetooth with no replies, watch the frame trace. Stop still turns the laser off on the arm." aria-label="About putting the camera back">?</button>
               </div>
-              <p class="note">Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.</p>
+              <p class="note">CanMV runs boot.py on a normal boot and starts RobotDriver. If the script is quiet, connect the camera to the phone and start it over USB. The original boot.py stays in the backup.</p>
             </li>
           </ol>
           <button id="camera-zip" class="advanced-only" type="button">Download bridge files (.zip)</button>
@@ -1062,8 +1062,8 @@
             <summary>Advanced camera</summary>
             <p class="note">The camera can send a picture after its software starts. The optional camera update can find the workpiece through the arm.</p>
             <label class="check"><input id="use-bridge" type="checkbox" /> Use the installed camera bridge</label>
-            <p class="note">Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.</p>
-            <label class="check"><input id="camera-auto-launch" type="checkbox" disabled /> Auto-launch stays off until it is proven</label>
+            <p class="note">CanMV runs boot.py on a normal boot and starts RobotDriver. If the script is quiet, connect the camera to the phone and start it over USB. The original boot.py stays in the backup. /flash/led.py stays on the camera.</p>
+            <label class="check"><input id="camera-auto-launch" type="checkbox" checked disabled /> CanMV starts RobotDriver from boot.py</label>
             <button id="camera-open-tools" type="button">Open camera installer</button>
             <label>Camera baud <input id="cam-baud" type="number" value="1500000" /></label>
             <button id="cam-serial" type="button">Open camera USB</button>
@@ -1332,6 +1332,7 @@
             <canvas id="burn-sim" class="burn-sim" aria-label="Arm monitor"></canvas>
             <p id="burn-monitor-note" class="note">The arm picture follows the job.</p>
           </div>
+          <div id="burn-side">
           <div class="title-row">
             <h2>Burn</h2>
             <button class="help-btn" type="button" data-help="**Stay with the burn.** The pointer traces the outline, then the laser engraves. Stop stays on screen while the arm moves. *Wear goggles.* The green mat can release chlorine, so the burn stays inside the workpiece." aria-label="About burning">?</button>
@@ -1376,6 +1377,7 @@
             <button id="pause" class="hidden" type="button">Pause</button>
             <button id="resume" class="hidden" type="button">Resume</button>
             <button id="stop" class="hidden" type="button">Stop</button>
+          </div>
           </div>
         </div>
       </section>
@@ -1961,7 +1963,7 @@
         <div class="why-body"><div><p id="plug-backup-paths"></p></div></div>
       </details>
       <div id="plug-button-help" class="plug-button-help hidden">
-        <p id="plug-manual-prompt">1 Standby. 2 Wait ~10s for HUENIT. 3 Hold unlabeled button ~2s. Keep USB plugged in.</p>
+        <p id="plug-manual-prompt">Keep the camera on the phone USB cable. RobotDriver starts the script from the phone.</p>
         <div class="row">
           <button id="plug-manual-retry" class="primary" type="button">Retry</button>
           <button id="plug-manual-cancel" type="button">Cancel</button>

@@ -109,7 +109,7 @@ describe("camera install raw REPL", () => {
     await backupCameraMain(() => undefined, true);
     const before = port.writes.length;
     const installed = await installCameraBridge(() => undefined, true);
-    expect(installed.version).toBe(26);
+    expect(installed.version).toBe(30);
     const installWrites = port.writes.slice(before);
     expect(installWrites.some((chunk) => chunk === "\x02" || chunk === "\x03\x03" || chunk === "\x01")).toBe(false);
     expect(cameraInstallWroteFiles()).toBe(true);
@@ -143,9 +143,10 @@ describe("camera install raw REPL", () => {
     expect(setup).toMatch(/No camera file was written. The camera was left to return to the stock screen/);
     expect(setup).toMatch(/Stock camera software was restored so the screen does not stay white/);
     expect(mainPy).toMatch(/Camera error/);
-    expect(mainPy).toMatch(/rd_session_stock/);
+    expect(mainPy).not.toMatch(/rd_huenit_once/);
     expect(mainPy).toMatch(/rd_lcd\.error/);
-    expect(lcdPy).toMatch(/Returning to HUENIT/);
+    expect(lcdPy).toMatch(/Restart the camera/);
+    expect(lcdPy).toMatch(/fm\.register\(36/);
     expect(bridgePy).toMatch(/menu\.show_error/);
     expect(menuPy).toMatch(/Camera error/);
     expect(menuPy).toMatch(/def _blank\(/);

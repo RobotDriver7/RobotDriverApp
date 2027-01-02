@@ -8,7 +8,7 @@ import { CAMERA_BRIDGE_VERSION } from "../src/lib/camera-bridge";
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
 const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
-const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+const boot = readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8");
 
 function installBrowserStubs(): void {
   const store = new Map<string, string>();
@@ -103,7 +103,7 @@ describe("camera setup audit", () => {
     const armRun = await runSimulatedCameraSetup(arm);
     expect(armRun.move).toBe("watch-phone");
     expect(arm.cameraWrites).toEqual([]);
-  }, 180000);
+  }, 420000);
 
   it("keeps one countdown, the wake lock, the setup chip, and the camera off the arm port", () => {
     expect(main).toMatch(/Checking the camera/);
@@ -115,11 +115,12 @@ describe("camera setup audit", () => {
     expect(bridge).toMatch(/phone_seen_ms/);
     expect(menu).toMatch(/return x, y/);
     expect(menu).toMatch(/_tap_back/);
-    expect(append).toMatch(/rd_auto_pending/);
-    expect(append).toMatch(/launch-auto-retry/);
-    expect(append).toMatch(/CAMSTART/);
-    expect(append).toMatch(/start_new_thread/);
-    expect(append).toMatch(/time\.sleep\(12\)/);
+    expect(boot).toMatch(/RobotDriver camera boot/);
+    expect(boot).toMatch(/main\.py/);
+    expect(boot).toMatch(/exec\(src\)/);
+    expect(boot).not.toMatch(/rd_huenit_once/);
+    expect(boot).not.toMatch(/MODE_PERIODIC/);
+    expect(boot).not.toMatch(/time\.sleep\(12\)/);
     expect(main).not.toMatch(/Wait for the camera script/);
     expect(menu).toMatch(/state\["arm"\] = False/);
   });

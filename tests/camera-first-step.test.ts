@@ -37,13 +37,13 @@ describe("camera first step from the fix-19 log", () => {
   });
 
   it("asks for a boot repair when the launcher is missing or the pending flag is stale", () => {
+    const powerBoot = "# RobotDriver camera boot\nexec(src)\n# main.py\n";
     expect(cameraBootNeedsHeal("stock boot only", false)).toBe(true);
     expect(cameraBootNeedsHeal("stock\n# RobotDriver camera boot\n", false)).toBe(true);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nstock\n", true)).toBe(true);
+    expect(cameraBootNeedsHeal("stock boot only", true)).toBe(true);
     expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\n", false)).toBe(true);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nlaunch-auto-retry\nCAMSTART\n_rd_button_down\nlaunch-auto-button\nseen_up\nstock\n", false)).toBe(false);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nlaunch-auto-retry\nCAMSTART\nstock\n", false)).toBe(true);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\n_thread.start_new_thread\ntime.sleep(12)\nlaunch-auto-nothread\nStay on stock home this boot\nstock\n", false)).toBe(true);
-    expect(cameraBootNeedsHeal("# RobotDriver camera boot\nFirmware then runs main.py\n", false)).toBe(true);
+    expect(cameraBootNeedsHeal("exec(open('/flash/main.py').read())\n", false)).toBe(true);
+    expect(cameraBootNeedsHeal(powerBoot, false, powerBoot)).toBe(false);
+    expect(cameraBootNeedsHeal(powerBoot, true, powerBoot)).toBe(true);
   });
 });

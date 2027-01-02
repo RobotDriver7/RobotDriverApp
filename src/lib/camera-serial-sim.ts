@@ -49,6 +49,7 @@ export class CameraSerialSim implements BytePort {
   pendingLaunch = false;
   launcherBroken = false;
   stockLocked = false;
+  private launchBuf = "";
 
   constructor(scenario: CameraSimScenario, scriptVersion = CAMERA_BRIDGE_VERSION) {
     this.mode = scenario;
@@ -57,6 +58,7 @@ export class CameraSerialSim implements BytePort {
     this.repl = new MockCameraPort("# stock boot\n", true, "/flash");
     this.repl.files.set("/flash/boot.py", "repl = 1\n# stock boot\n");
     this.repl.files.delete("/flash/main.py");
+    this.repl.files.set("/flash/led.py", "# CanMV led.py\n# modules.ws2812(8, 50)\ndef init():\n    pass\ndef setColor(i, r, g, b):\n    pass\ndef set_color(i, r, g, b):\n    pass\ndef show():\n    pass\n");
   }
 
   get files(): Map<string, string> {
@@ -120,11 +122,17 @@ export class CameraSerialSim implements BytePort {
     if (text.includes("\x02") || text.includes("\x03")) this.raw = false;
     if ((text === "\x04" && this.inRepl() && !this.raw) || text.includes("machine.reset")) {
       this.stale = true;
+      this.pendingLaunch = false;
+      this.stockLocked = false;
+      // CanMV runs /flash/boot.py on a normal boot.
       const boot = this.files.get("/flash/boot.py") || "";
-      const bootStartsMain = boot.includes("time.sleep(12)") && boot.includes("_rd_start_main") && !boot.includes("sys.exit()");
-      this.pendingLaunch = !this.launcherBroken && bootStartsMain;
-      this.stockLocked = !this.pendingLaunch;
-      this.mode = "stock-home";
+      const main = this.files.get("/flash/main.py") || "";
+      if (boot.includes("RobotDriver camera boot") && boot.includes("main.py") && main.trim()) {
+        this.mode = "script-current";
+        this.scriptVersion = CAMERA_BRIDGE_VERSION;
+      } else {
+        this.mode = "stock-repl";
+      }
       return;
     }
     if (this.mode === "stock-home" && this.stockLocked && (text.includes("\x03") || text.includes("\x01"))) {
@@ -142,7 +150,10 @@ export class CameraSerialSim implements BytePort {
         this.mode = "stock-repl";
         if (this.onChunk && !this.repl.isOpen()) await this.repl.start(this.onChunk);
         await this.repl.write(data);
-        if (text.includes("main.py") && text.includes("exec")) {
+        if (text.includes("\x03") || text.includes("\x02")) this.launchBuf = "";
+        else this.launchBuf += text;
+        if (this.launchBuf.includes("/flash/main.py") && this.launchBuf.includes("exec(")) {
+          this.launchBuf = "";
           this.mode = "script-current";
           this.scriptVersion = CAMERA_BRIDGE_VERSION;
           this.emit(`RDCAM READY v${this.scriptVersion}\n`);

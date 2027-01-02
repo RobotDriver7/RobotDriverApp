@@ -176,7 +176,7 @@ for label, screen, index in (
     ("Link", "link", 2),
     ("Files", "files", 3),
     ("About", "about", 4),
-    ("HUENIT home", "homeout", 5),
+    ("Restore", "homeout", 5),
 ):
     box = menu._tile_box(index)
     tap(box[0] + 20, box[1] + 20)

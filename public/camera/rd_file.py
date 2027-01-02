@@ -37,17 +37,28 @@ def _sum_bytes(data):
     return total
 
 
+def _close(handle):
+    try:
+        if handle:
+            handle.close()
+    except Exception:
+        pass
+
+
 def _sum_file(path):
     total = 0
     size = 0
-    f = open(path, "rb")
-    while True:
-        chunk = f.read(64)
-        if not chunk:
-            break
-        size += len(chunk)
-        total = (total + _sum_bytes(chunk)) & 0xFFFF
-    f.close()
+    f = None
+    try:
+        f = open(path, "rb")
+        while True:
+            chunk = f.read(64)
+            if not chunk:
+                break
+            size += len(chunk)
+            total = (total + _sum_bytes(chunk)) & 0xFFFF
+    finally:
+        _close(f)
     return size, total
 
 
@@ -56,24 +67,30 @@ def _path(name):
 
 
 def _copy(src, dst):
-    incoming = open(src, "rb")
-    outgoing = open(dst, "wb")
-    while True:
-        chunk = incoming.read(64)
-        if not chunk:
-            break
-        outgoing.write(chunk)
-    outgoing.close()
-    incoming.close()
+    incoming = None
+    outgoing = None
+    try:
+        incoming = open(src, "rb")
+        outgoing = open(dst, "wb")
+        while True:
+            chunk = incoming.read(64)
+            if not chunk:
+                break
+            outgoing.write(chunk)
+    finally:
+        _close(outgoing)
+        _close(incoming)
 
 
 def _exists(path):
+    f = None
     try:
         f = open(path, "rb")
-        f.close()
         return True
     except Exception:
         return False
+    finally:
+        _close(f)
 
 
 def handle(line):
@@ -167,6 +184,12 @@ def handle(line):
                 pass
             return "CAMFILE OK U " + name
     except Exception as e:
+        try:
+            if _part:
+                _part.close()
+        except Exception:
+            pass
+        _part = None
         return "CAMERR file " + str(e)[:40].replace(" ", "_")
     return "CAMERR file"
 

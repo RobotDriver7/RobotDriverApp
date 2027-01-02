@@ -80,7 +80,7 @@ describe("setup recovery", () => {
     expect(menu).toMatch(/lcd\.rotation\(0\)/);
     expect(menu).toMatch(/Preview/);
     expect(menu).toMatch(/Snap test/);
-    expect(menu).toMatch(/HUENIT home/);
+    expect(menu).toMatch(/Restore/);
     expect(menu).not.toMatch(/Robot Control/);
     expect(menu).not.toMatch(/def _icon/);
   });

@@ -48,9 +48,15 @@ def clear_eyes():
     if not _led:
         return
     try:
-        _led.init()
+        try:
+            _led.init()
+        except Exception:
+            pass
         for i in range(50):
-            _led.setColor(i, 0, 0, 0)
+            try:
+                _led.setColor(i, 0, 0, 0)
+            except Exception:
+                _led.set_color(i, 0, 0, 0)
         _led.show()
     except Exception:
         pass

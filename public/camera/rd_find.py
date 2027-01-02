@@ -330,23 +330,35 @@ def _load_json(path):
         import ujson as json
     except Exception:
         import json
+    f = None
     try:
         f = open(path)
         text = f.read()
-        f.close()
         return json.loads(text)
     except Exception:
         return None
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
 
 
 def _save_text(path, text):
+    f = None
     try:
         f = open(path, "w")
         f.write(text)
-        f.close()
         return True
     except Exception:
         return False
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
 
 
 def load_lab():
@@ -360,15 +372,21 @@ def save_reg(ox, oy, ang, scale):
 
 
 def load_reg():
+    f = None
     try:
         f = open("/flash/camreg.txt")
         parts = f.read().split()
-        f.close()
         if len(parts) != 4:
             return None
         return (float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
     except Exception:
         return None
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
 
 
 def sample_lab():

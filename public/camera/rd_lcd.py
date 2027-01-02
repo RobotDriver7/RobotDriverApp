@@ -1,5 +1,5 @@
-# HUENIT K210 LCD and sensor helpers.
-# The panel is 320x240. QVGA RGB565 matches that size.
+# CanMV K210 LCD and sensor helpers.
+# The panel is 320x240 on pins 36-39. QVGA RGB565 matches that size.
 # Keep a single QVGA frame. Two frames cost about 384 KiB and can white-screen this board.
 # lcd.init() with no picture leaves the panel white, so every init draws a dark frame.
 
@@ -20,8 +20,22 @@ def collect():
         pass
 
 
+def lcd_pins():
+    # CanMV maps LCD_CS, LCD_RST, LCD_RS, and LCD_WR to pins 36-39 at boot.
+    # sensor.reset can remux those pins, so restore them before lcd.init().
+    try:
+        from fpioa_manager import fm
+        fm.register(36, fm.fpioa.SPI0_SS3, force=True)
+        fm.register(37, fm.fpioa.GPIOHS30, force=True)
+        fm.register(38, fm.fpioa.GPIOHS31, force=True)
+        fm.register(39, fm.fpioa.SPI0_SCLK, force=True)
+    except Exception:
+        pass
+
+
 def lcd_on():
     collect()
+    lcd_pins()
     import lcd
     try:
         lcd.init()
@@ -78,10 +92,11 @@ def logo():
 def error(text):
     msg = str(text).replace("\n", " ")
     try:
-        paint("Camera error", (msg[:28], msg[28:56], msg[56:84]), "Returning to HUENIT")
+        paint("Camera error", (msg[:28], msg[28:56], msg[56:84]), "Restart the camera")
     except Exception:
         try:
             import lcd
+            lcd_pins()
             lcd.init()
             lcd.draw_string(16, 16, "Camera error", RED, BG)
             lcd.draw_string(16, 48, msg[:28], INK, BG)

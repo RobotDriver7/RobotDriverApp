@@ -28,20 +28,25 @@ describe("camera install reboot", () => {
 
   afterEach(async () => { await closeSimulatedSetup(); });
 
-  it("installs, soft-resets, waits for the launcher reply, and takes the test picture", async () => {
+  it("installs, resets through CanMV boot.py, starts RobotDriver, and takes the test picture", async () => {
     const sim = new CameraSerialSim("stock-home");
+    const led = sim.files.get("/flash/led.py");
     const result = await runSimulatedCameraSetup(sim, "auto");
     expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
+    expect(sim.cameraWrites.join("")).toMatch(/main\.py/);
     expect(sim.cameraWrites.some((line) => line.includes("\x03"))).toBe(true);
     expect(result.pictureBytes).toBeGreaterThan(100);
     expect(result.bootHealed).toBe(true);
-  }, 60000);
+    expect(sim.files.get("/flash/boot.py") || "").toMatch(/RobotDriver camera boot/);
+    expect(sim.files.has("/flash/_boot_huenitOS.py")).toBe(false);
+    expect(sim.files.get("/flash/led.py")).toBe(led);
+  }, 180000);
 
-  it("reopens a stale handle and retries launch even if the pending flag was set", async () => {
+  it("reopens a stale handle after reset and CanMV starts RobotDriver from boot.py", async () => {
     const sim = new CameraSerialSim("stock-repl");
     sim.pendingFlag = true;
-    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
-    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
+    sim.files.set("/flash/boot.py", readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8"));
+    sim.files.set("/flash/main.py", "print('main')\n");
     await sim.start(() => undefined);
     await sim.write(new TextEncoder().encode("\x02"));
     await sim.write(new TextEncoder().encode("machine.reset()"));
@@ -54,51 +59,62 @@ describe("camera install reboot", () => {
     expect(sim.mode).toBe("script-current");
   });
 
-  it("does not reinstall a power-cycled camera that is on stock home with current files", async () => {
+  it("does not reinstall a camera that already has current RobotDriver boot files", async () => {
     const sim = new CameraSerialSim("stock-home");
-    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
+    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "boot.py"];
     for (const name of names) {
       sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
     }
-    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
-    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "26\n");
-    const result = await runSimulatedCameraSetup(sim, "auto");
-    expect(result.reinstalled).toBe(false);
-    expect(result.pictureBytes).toBeGreaterThan(100);
-  }, 60000);
-
-  it("relaunches from the REPL when reset leaves the launcher unfired", async () => {
-    const sim = new CameraSerialSim("stock-home");
-    sim.launcherBroken = true;
-    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
-    for (const name of names) {
-      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
-    }
-    const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
-    sim.files.set("/flash/boot.py", `${append}\n# stock boot\n`);
-    sim.files.set("/flash/rd_version", "26\n");
-    await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock/i);
-    expect(sim.cameraWrites.join("")).toMatch(/machine\.reset/);
-  }, 60000);
-
-  it("replays the fix-26 hang: sys.exit boot leaves stock running and Ctrl-C does not stop it", async () => {
-    const sim = new CameraSerialSim("stock-home");
-    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
-    for (const name of names) {
-      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
-    }
-    sim.files.set("/flash/boot.py", "# RobotDriver camera boot\n# MaixPy runs boot.py, then main.py\nimport sys\nsys.exit()\n# stock viewPage loop\n");
-    sim.files.set("/flash/rd_version", "26\n");
-    sim.launcherBroken = true;
+    sim.files.set("/flash/rd_version", "30\n");
     saveOriginalStockBackup({
       root: "/flash",
       files: [{ path: "/flash/boot.py", text: "repl = 1\n# stock boot\n" }],
       mainText: null,
       bootText: "repl = 1\n# stock boot\n",
     });
-    await expect(runSimulatedCameraSetup(sim, "auto")).rejects.toThrow(/script did not start|raw REPL|did not answer|stock|ENOENT|backup|backed up/i);
-  }, 60000);
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(result.reinstalled).toBe(false);
+    expect(result.pictureBytes).toBeGreaterThan(100);
+    expect(sim.files.get("/flash/boot.py") || "").toMatch(/RobotDriver camera boot/);
+    expect(sim.files.has("/flash/_boot_huenitOS.py")).toBe(false);
+  }, 180000);
+
+  it("updates an older camera and starts RobotDriver from CanMV boot.py", async () => {
+    const sim = new CameraSerialSim("stock-home");
+    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
+    for (const name of names) {
+      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
+    }
+    sim.files.set("/flash/boot.py", "repl = 1\n# stock boot\n");
+    sim.files.set("/flash/rd_version", "28\n");
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(result.pictureBytes).toBeGreaterThan(100);
+    expect(result.reinstalled).toBe(true);
+    expect(sim.files.get("/flash/boot.py") || "").toMatch(/RobotDriver camera boot/);
+    expect(sim.cameraWrites.join("")).toMatch(/main\.py/);
+    expect(sim.mode).toBe("script-current");
+    expect(sim.files.has("/flash/_boot_huenitOS.py")).toBe(false);
+  }, 180000);
+
+  it("repairs a sys.exit boot and starts main.py from CanMV boot.py", async () => {
+    const sim = new CameraSerialSim("stock-home");
+    const names = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
+    for (const name of names) {
+      sim.files.set(`/flash/${name}`, readFileSync(new URL(`../public/camera/${name}`, import.meta.url), "utf8"));
+    }
+    sim.files.set("/flash/boot.py", "# RobotDriver camera boot\n# MaixPy runs boot.py, then main.py\nimport sys\nsys.exit()\n# stock viewPage loop\n");
+    sim.files.set("/flash/rd_version", "28\n");
+    saveOriginalStockBackup({
+      root: "/flash",
+      files: [{ path: "/flash/boot.py", text: "repl = 1\n# stock boot\n" }],
+      mainText: null,
+      bootText: "repl = 1\n# stock boot\n",
+    });
+    const result = await runSimulatedCameraSetup(sim, "auto");
+    expect(result.pictureBytes).toBeGreaterThan(100);
+    expect(sim.files.get("/flash/boot.py") || "").toMatch(/exec\(src\)/);
+    expect(sim.files.get("/flash/boot.py") || "").not.toMatch(/sys\.exit/);
+  }, 180000);
 
   it("keeps the original backup unchanged on a later install", () => {
     const store = new Map<string, string>();

@@ -3,13 +3,13 @@ import { CAMERA_SCRIPT_BAUDS, cameraProbeLog, cameraScriptHeard, type CameraScri
 
 /** Compact prompt for the known-good manual launch. The camera has no battery and resets on power loss. */
 export const CAMERA_MANUAL_PROMPT =
-  "1 Standby. 2 Wait ~10s for HUENIT. 3 Hold unlabeled button ~2s. Keep USB plugged in.";
+  "Keep the camera on the phone USB cable. CanMV starts RobotDriver from boot.py. The phone can also start the script.";
 
 export function manualLaunchStatus(elapsedMs: number, remainingMs: number, baud = 115200): string {
   const left = Math.max(0, Math.ceil(remainingMs / 1000));
   if (elapsedMs < 10_000) {
     const loadLeft = Math.max(0, Math.ceil((10_000 - elapsedMs) / 1000));
-    return `HUENIT loading, ${loadLeft} s. Then hold the unlabeled button.`;
+    return `Waiting for RobotDriver, ${loadLeft} s.`;
   }
   return `Listening at ${baud}, ${left} s. Waiting for the script banner or heartbeat.`;
 }

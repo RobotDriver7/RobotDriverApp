@@ -1,11 +1,11 @@
 # Stock camera stream reconstructed from the public community camera dump notes.
-# The factory screen starts first. This script runs after the camera button is pressed.
+# This script runs after the camera button is pressed.
 # It streams QVGA JPEG frames on the camera USB port at 1,500,000 baud.
+# Do not remap USB pins 4 and 5.
 import sensor
 import image
 import time
 from machine import UART
-from fpioa_manager import fm
 
 sensor.reset()
 sensor.set_pixformat(sensor.RGB565)
@@ -14,9 +14,11 @@ sensor.skip_frames(time=200)
 sensor.set_auto_gain(False)
 sensor.set_auto_whitebal(False)
 
-fm.register(4, fm.fpioa.UART1_TX)
-fm.register(5, fm.fpioa.UART1_RX)
-repl = UART(UART.UART1, 1500000, 8, 0, 0, timeout=1000, read_buf_len=4096)
+repl = UART.repl_uart()
+try:
+    repl.init(1500000, 8, 0, 0, timeout=1000, read_buf_len=4096)
+except Exception:
+    pass
 
 clock = time.clock()
 while True:

@@ -58,6 +58,7 @@ export function looksLikeBridgeFile(path: string, text: string): boolean {
   const name = path.split("/").pop() || path;
   if (name === "bridge.py" || name === "menu.py" || name === "rd_find.py" || name === "rd_job.py" || name === "rd_ai.py" || name === "rd_heap.py" || name === "rd_uart.py" || name === "rd_link.py" || name === "rd_file.py" || name === "rd_lcd.py" || name === "safe_main.py") return true;
   if (name === "boot.py" && /RobotDriver camera boot/.test(text)) return true;
+  if (name === "_boot_huenitOS.py") return true;
   if (name === "main.py" && looksLikeBridgeMain(text)) return true;
   return /BRIDGE_VERSION\s*=/.test(text) && /CAMREADY/.test(text);
 }
@@ -235,7 +236,7 @@ export function restorePlan(backup: OriginalStockBackup): {
     writeMain: backup.hadMain ? backup.mainText : null,
     writeBoot: backup.bootText.trim() ? backup.bootText : null,
     removeMain: !backup.hadMain,
-    removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "rd_safe", "main.py.bak", "rd_boot.log"],
+    removeBridgeFiles: ["bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "_boot_huenitOS.py", "rd_safe", "main.py.bak", "rd_boot.log"],
   };
 }
 

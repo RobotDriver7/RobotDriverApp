@@ -40,21 +40,21 @@ describe("camera connect flow", () => {
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
     expect(menu).toMatch(/show_error/);
     expect(menu).toMatch(/gc\.collect/);
-    expect(boot).toMatch(/Stock HUENIT loads first/);
+    expect(boot).toMatch(/CanMV runs this file on a normal boot/);
   });
 
   it("does not reset the camera during install or restore", () => {
     expect(install).not.toMatch(/softResetCamera\(active/);
     expect(install).toMatch(/original boot\.py/i);
-    expect(boot).toMatch(/Stock HUENIT loads first/);
-    expect(boot).toMatch(/runs \/flash\/main\.py/);
+    expect(boot).toMatch(/CanMV runs this file on a normal boot/);
+    expect(boot).toMatch(/main\.py/);
     const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
-    expect(main).toMatch(/launch-manual/);
-    expect(install).toMatch(/cameraBootWithAutoLaunch/);
+    expect(main).toMatch(/launch-boot/);
+    expect(install).toMatch(/Writing the RobotDriver power-up boot/);
     expect(install).not.toMatch(/Writing the camera boot launcher/);
     const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
-    expect(menu).toMatch(/rd_session_stock/);
-    expect(menu).toMatch(/Hold unlabeled button 2 seconds/);
+    expect(menu).toMatch(/Restore original camera/);
+    expect(menu).not.toMatch(/rd_huenit_once/);
     expect(menu).not.toMatch(/twice/);
     expect(menu).not.toMatch(/open\([^\)]*boot\.py/);
   });

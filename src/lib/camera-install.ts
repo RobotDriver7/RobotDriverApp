@@ -55,7 +55,7 @@ import {
 import { readSharedBackup, saveSharedBackup } from "./native-link";
 import { bundledOwnerOriginal } from "./stock-original";
 import { CAMERA_RESET_STANDBY, CAMERA_START_SCRIPT } from "./camera-buttons";
-import { cameraBootCanStart, cameraBootKeepsStock, cameraBootWithAutoLaunch } from "./camera-boot";
+import { CAMERA_HUENIT_BOOT_NAME, cameraBootCanStart, cameraBootKeepsStock, cameraBootStartsRobotDriver } from "./camera-boot";
 
 export interface CameraPortInfo {
   label: string;
@@ -516,7 +516,23 @@ export async function backupCameraMain(onStatus: (text: string) => void, preferM
   return backupDiscoveredFiles(active.repl, onStatus);
 }
 
-const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py"];
+const CAMERA_HASH_FILES = ["bridge.py", "menu.py", "main.py", "safe_main.py", "rd_lcd.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_file.py", "rd_find.py", "rd_job.py", "rd_ai.py", "boot.py"];
+const CAMERA_LED_NAME = "led.py";
+
+async function readOptionalCameraFile(repl: RawRepl, path: string): Promise<string | null> {
+  try {
+    return await readCameraFile(repl, path);
+  } catch {
+    return null;
+  }
+}
+
+async function keepCameraLedFile(repl: RawRepl, root: string, before: string | null): Promise<void> {
+  const after = await readOptionalCameraFile(repl, cameraFilePath(root, CAMERA_LED_NAME));
+  if (before !== after) {
+    throw new Error("Install stopped. /flash/led.py changed. The CanMV LED file was left as it was found.");
+  }
+}
 
 async function cameraFileHashesMatch(repl: RawRepl, root: string): Promise<boolean> {
   for (const name of CAMERA_HASH_FILES) {
@@ -571,7 +587,7 @@ export async function inspectInstalledCamera(onStatus: (text: string) => void, p
   }
   const { cameraBootNeedsHeal } = await import("./camera-boot");
   const hashesMatch = await cameraFileHashesMatch(active.repl, root);
-  const bootCurrent = !cameraBootNeedsHeal(bootText, false);
+  const bootCurrent = cameraBootStartsRobotDriver(bootText) && !cameraBootNeedsHeal(bootText, false);
   const filesCurrent = version >= CAMERA_BRIDGE_VERSION && stampVersion === bridgeVersion && hashesMatch && bootCurrent;
   noteCameraFile(cameraFilePath(root, "rd_version"), stampVersion ? `${stampVersion}\n` : "");
   noteCameraFile(cameraFilePath(root, "bridge.py"), bridgeVersion ? `BRIDGE_VERSION = ${bridgeVersion}\n` : "");
@@ -630,6 +646,7 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   const root = writableCameraRoot(found.listing, found.root || cameraRoot || rememberedCameraRoot() || "/flash");
   cameraRoot = root;
   rememberCameraRoot(root);
+  const ledBefore = await readOptionalCameraFile(active.repl, cameraFilePath(root, CAMERA_LED_NAME));
   const mainPath = cameraFilePath(root, "main.py");
   let original = readOriginalStockBackup();
   if (!original) throw new Error("Install stopped. The original stock backup is missing.");
@@ -690,8 +707,8 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   } catch {
     liveBoot = "";
   }
-  const liveIsOriginal = liveBoot === original.bootText;
-  const liveIsInstalled = cameraBootKeepsStock(liveBoot, original.bootText);
+  const liveIsOriginal = liveBoot.trim() === original.bootText.trim();
+  const liveIsInstalled = cameraBootKeepsStock(liveBoot, original.bootText) || cameraBootStartsRobotDriver(liveBoot) || liveBoot.includes("main.py");
   if (liveBoot && !liveIsOriginal && !liveIsInstalled) {
     throw new Error("Install stopped. The camera boot.py does not match the saved original.");
   }
@@ -699,14 +716,10 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   if (!phoneBackup?.bootText.trim() || phoneBackup.bootText !== original.bootText) {
     throw new Error("Install stopped. The phone backup of the original boot.py is missing.");
   }
-  const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-  const { cameraBootNeedsHeal } = await import("./camera-boot");
   const filesAlreadyMatch = await cameraFileHashesMatch(active.repl, root);
-  const launcherAlreadyMatches = !!liveBoot
-    && cameraBootKeepsStock(liveBoot, phoneBackup.bootText)
-    && (liveBoot === autoBoot || !cameraBootNeedsHeal(liveBoot, false));
-  if (filesAlreadyMatch && launcherAlreadyMatches) {
-    onStatus("Camera files and the boot launcher already verify. Boot write skipped.");
+  const bootAlreadyStarts = cameraBootStartsRobotDriver(liveBoot);
+  if (filesAlreadyMatch && bootAlreadyStarts) {
+    onStatus("Camera files and the RobotDriver boot files already verify. Boot write skipped.");
   } else {
   onStatus("Original boot.py is backed up. Writing the camera update…");
   installWroteFiles = true;
@@ -775,31 +788,20 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
     onStatus(`Writing the camera starter, part ${done} of ${total}…`);
   });
   await verifyCameraFile(active.repl, mainPath, main);
-  let bootNow = "";
-  try {
-    bootNow = await readCameraFile(active.repl, bootPath);
-  } catch {
-    bootNow = "";
-  }
-  if (
-    bootNow
-    && cameraBootKeepsStock(bootNow, phoneBackup.bootText)
-    && (bootNow === autoBoot || !cameraBootNeedsHeal(bootNow, false))
-  ) {
-    onStatus("Boot launcher already matches. Boot write skipped.");
-  } else {
-    onStatus("Keeping stock boot.py and starting the delayed launcher first.");
-    await writeBootKeepingCameraBootable(active.repl, root, bootPath, autoBoot, phoneBackup.bootText, onStatus);
-  }
+  const powerBoot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
+  onStatus("Writing the RobotDriver power-up boot. The original boot.py stays in the phone backup.");
+  await writeBootKeepingCameraBootable(active.repl, root, bootPath, powerBoot, phoneBackup.bootText, onStatus);
+  await removeCameraFile(active.repl, cameraFilePath(root, CAMERA_HUENIT_BOOT_NAME));
+  await removeCameraFile(active.repl, cameraFilePath(root, "rd_huenit_once"));
+  await removeCameraFile(active.repl, cameraFilePath(root, "rd_session_stock"));
   }
   const writtenBoot = await readCameraFile(active.repl, bootPath);
-  const bootVerified = cameraBootKeepsStock(writtenBoot, phoneBackup.bootText)
-    && (writtenBoot === autoBoot || !cameraBootNeedsHeal(writtenBoot, false));
-  if (!bootVerified) {
-    await writeCameraFile(active.repl, bootPath, autoBoot, true);
+  const expectedBoot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
+  if (!cameraBootStartsRobotDriver(writtenBoot) || writtenBoot.trim() !== expectedBoot.trim()) {
+    await writeCameraFile(active.repl, bootPath, expectedBoot, true);
     const again = await readCameraFile(active.repl, bootPath);
-    if (again !== autoBoot || !cameraBootKeepsStock(again, phoneBackup.bootText)) {
-      throw new Error("Install stopped. Stock boot.py was not kept with the delayed launcher.");
+    if (!cameraBootStartsRobotDriver(again)) {
+      throw new Error("Install stopped. The RobotDriver boot.py was not written.");
     }
   }
   const version = await readBridgeVersion(active.repl, root);
@@ -812,13 +814,15 @@ export async function installCameraBridge(onStatus: (text: string) => void, pref
   }
   await healCameraBootLauncher(onStatus);
   await removeCameraFile(active.repl, cameraFilePath(root, "rd_auto_pending"));
+  await removeCameraFile(active.repl, cameraFilePath(root, CAMERA_HUENIT_BOOT_NAME));
+  await keepCameraLedFile(active.repl, root, ledBefore);
   await writeCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${CAMERA_BRIDGE_VERSION}\n`, true);
   await verifyCameraFile(active.repl, cameraFilePath(root, "rd_version"), `${CAMERA_BRIDGE_VERSION}\n`);
   const checked = await inspectInstalledCamera(onStatus, preferMock);
   if (!checked.filesCurrent) {
     throw new Error(`Camera files read back as version ${checked.version || 0}, not ${CAMERA_BRIDGE_VERSION}.`);
   }
-  onStatus(`Camera update installed. Version ${checked.version}. Stock boot.py is kept.`);
+  onStatus(`Camera update installed. Version ${checked.version}. CanMV starts RobotDriver from boot.py on the next boot. /flash/led.py was left unchanged.`);
   return { version: checked.version, backup: current };
 }
 
@@ -861,7 +865,7 @@ async function writeBootKeepingCameraBootable(
     const listed = await listCameraNames(repl, root);
     onStatus(`Camera root ${root} lists ${listed ? listed.join(", ") || "no files" : "missing"}.`);
     await writeCameraFile(repl, bootPath, nextBoot, true, (done, total) => {
-      onStatus(`Writing the delayed camera launcher, part ${done} of ${total}…`);
+      onStatus(`Writing the RobotDriver boot, part ${done} of ${total}…`);
     });
     await verifyCameraFile(repl, bootPath, nextBoot);
   } catch (error) {
@@ -884,7 +888,7 @@ async function writeBootKeepingCameraBootable(
   await removeCameraFile(repl, cameraFilePath(root, "boot.py.rdnew"));
 }
 
-/** Re-append the delayed launcher if it is missing, and clear a stale auto-start flag. */
+/** Write the RobotDriver power-up boot if it is missing, and clear a stale auto-start flag. */
 export async function healCameraBootLauncher(onStatus: (text: string) => void): Promise<void> {
   if (!session?.replReady) return;
   const root = rememberedCameraRoot() || "/flash";
@@ -903,18 +907,20 @@ export async function healCameraBootLauncher(onStatus: (text: string) => void): 
     pending = false;
   }
   const { cameraBootNeedsHeal } = await import("./camera-boot");
+  const original = readOriginalStockBackup();
   if (!cameraBootNeedsHeal(bootText, pending)) {
-    onStatus("Boot launcher is present and the auto-start flag is clear.");
+    await removeCameraFile(session.repl, cameraFilePath(root, CAMERA_HUENIT_BOOT_NAME));
+    onStatus("RobotDriver boot.py is on the camera. CanMV starts RobotDriver on a normal boot.");
     return;
   }
-  if (cameraBootNeedsHeal(bootText, false)) {
-    const original = readOriginalStockBackup();
-    if (original?.bootText.trim()) {
-      const autoBoot = cameraBootWithAutoLaunch(original.bootText, await loadCameraText("/camera/rd_boot_append.py"));
-      onStatus("Boot launcher was missing. Writing the delayed launcher before stock boot.");
-      await writeBootKeepingCameraBootable(session.repl, root, bootPath, autoBoot, original.bootText, onStatus);
-    }
+  if (!original?.bootText.trim()) {
+    onStatus("The original boot.py backup is missing, so the power-up boot was left unchanged.");
+    return;
   }
+  const powerBoot = relocateCameraSource(await loadCameraText("/camera/boot.py"), root);
+  onStatus("Writing the RobotDriver power-up boot. The original boot.py stays in the phone backup.");
+  await writeBootKeepingCameraBootable(session.repl, root, bootPath, powerBoot, original.bootText, onStatus);
+  await removeCameraFile(session.repl, cameraFilePath(root, CAMERA_HUENIT_BOOT_NAME));
   await removeCameraFile(session.repl, cameraFilePath(root, "rd_auto_pending"));
   onStatus("Cleared the stale camera auto-start flag.");
 }
@@ -951,7 +957,7 @@ export async function restoreCameraBridge(onStatus: (text: string) => void, pref
     });
     await verifyCameraFile(active.repl, cameraFilePath(root, "main.py"), plan.writeMain);
   }
-  for (const name of [...plan.removeBridgeFiles, "rd_auto_pending", "rd_session_stock", "boot.py.rdnew", "rdboot.py"]) {
+  for (const name of [...plan.removeBridgeFiles, CAMERA_HUENIT_BOOT_NAME, "rd_auto_pending", "rd_session_stock", "rd_huenit_once", "boot.py.rdnew", "rdboot.py"]) {
     await removeCameraFile(active.repl, cameraFilePath(root, name));
   }
   await disconnectCameraInstall();
@@ -1024,8 +1030,8 @@ export async function captureCameraTestPicture(onStatus: (text: string) => void,
 /** Start main.py from the raw REPL, the same way the boot launcher hands off to firmware. */
 export async function relaunchCameraScript(onStatus: (text: string) => void, preferMock = false): Promise<void> {
   const active = await requireSession(onStatus, preferMock);
-  onStatus("Launcher did not start the script. Starting main.py from the REPL.");
-  logBle("setup: launcher did not start the script after reset; relaunching main.py from the REPL");
+  onStatus("Starting main.py from the phone over the camera USB cable.");
+  logBle("setup: starting main.py from the camera USB REPL");
   try {
     await execRaw(active.repl, "import gc\ngc.collect()\nf=open('/flash/main.py')\ns=f.read()\nf.close()\nexec(s)", preferMock ? 1000 : 4000);
   } catch {
@@ -1035,31 +1041,22 @@ export async function relaunchCameraScript(onStatus: (text: string) => void, pre
 }
 
 export async function startCameraSoftware(onStatus: (text: string) => void, preferMock = false): Promise<void> {
-  const active = await requireSession(onStatus, preferMock);
-  onStatus("Restarting the camera so HUENIT can load, then the delayed start runs main.py.");
-  try {
-    await execRaw(active.repl, "import machine\nmachine.reset()", preferMock ? 1000 : 4000);
-  } catch {
-    // A full reset drops the serial port.
-  }
-  await disconnectCameraInstall(false);
-  await sleep(preferMock ? 20 : 1500);
+  onStatus("Starting RobotDriver. CanMV also starts it from boot.py on a normal boot.");
+  await relaunchCameraScript(onStatus, preferMock);
 }
 
-/** Files for an arm-relay update. boot.py keeps the saved stock text and the delayed launcher. */
+/** Files for an arm-relay update. The phone backup keeps the original boot.py. */
 export async function cameraArmInstallPayload(): Promise<Array<{ name: string; text: string }>> {
   const original = readOriginalStockBackup();
   if (!original?.bootText.trim()) {
     throw new Error("Save the original camera backup on this phone before an arm update.");
   }
   const root = original.root || rememberedCameraRoot() || "/flash";
-  const names = ["rd_file.py", "bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "main.py"];
+  const names = ["rd_file.py", "bridge.py", "menu.py", "rd_heap.py", "rd_uart.py", "rd_link.py", "rd_find.py", "rd_job.py", "rd_ai.py", "rd_lcd.py", "safe_main.py", "main.py", "boot.py"];
   const files: Array<{ name: string; text: string }> = [];
   for (const name of names) {
     files.push({ name, text: relocateCameraSource(await loadCameraText(`/camera/${name}`), root) });
   }
-  const append = await loadCameraText("/camera/rd_boot_append.py");
-  files.push({ name: "boot.py", text: cameraBootWithAutoLaunch(original.bootText, append) });
   files.push({ name: "rd_version", text: `${CAMERA_BRIDGE_VERSION}\n` });
   return files;
 }

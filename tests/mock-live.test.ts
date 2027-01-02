@@ -43,6 +43,7 @@ describe("mock and live", () => {
     expect(css).toMatch(/bottom: calc\(148px \+ env\(safe-area-inset-bottom\)\)/);
     expect(css).toMatch(/\.estop \{[\s\S]*bottom: calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     expect(main).toMatch(/navRoot === "laser" \|\| navRoot === "jog"/);
+    expect(main).toMatch(/function showToolsPage[\s\S]*refreshModePill\(\)/);
     expect(main).toMatch(/function requestLiveMode/);
     expect(main).toMatch(/offerConnectPopup\("Live uses the real HUENIT. Connect the arm."\)/);
   });

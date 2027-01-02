@@ -4443,7 +4443,7 @@ function resetPageScroll(): void {
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
   document.querySelector("main")?.scrollTo(0, 0);
-  for (const id of ["laser-side", "jog-card", "laser-card"]) {
+  for (const id of ["laser-side", "jog-card", "laser-card", "burn-side", "preview-card"]) {
     const pane = document.getElementById(id);
     if (pane) pane.scrollTop = 0;
   }
@@ -4525,6 +4525,7 @@ function showToolsPage(page: string): void {
     resetPageScroll();
     tutorial?.dismissTip();
     markScreenEnter($("tab-tools"));
+    refreshModePill();
     if (!page) renderToolsHome();
   }, () => {
     syncSimTools(page);
@@ -7757,6 +7758,7 @@ let lastCoinTally: CoinTally | null = null;
 function paintCoinPanel(show: boolean): void {
   const panel = document.getElementById("ai-coin-panel");
   panel?.classList.toggle("hidden", !show);
+  document.getElementById("ai-hero")?.classList.toggle("coin-open", show);
   if (!show) return;
   const select = document.getElementById("ai-coin-teach-kind") as HTMLSelectElement | null;
   if (!select) return;
@@ -11958,7 +11960,7 @@ async function finishCameraFrame(mock: boolean): Promise<void> {
 }
 
 async function trySoftwareCameraLaunch(): Promise<boolean> {
-  plugStatus("Starting the camera script over USB. The unlabeled button is not required yet.");
+  plugStatus("Starting RobotDriver. CanMV also starts it from boot.py on a normal boot.");
   noteCameraTrace("launch", "launch path: USB REPL exec of main.py");
   cameraLaunchAttempted = true;
   logBle("setup: software launch from the camera REPL");
@@ -12224,13 +12226,13 @@ async function runCameraSetup(mock: boolean): Promise<void> {
     paintPlugSteps();
     if (plan === "skip-install") {
       plugStatus("Camera files read back as current. Starting the script.");
-      noteCameraTrace("launch", "launch path: delayed boot start after file read-back");
+      noteCameraTrace("launch", "launch path: USB main.py after file read-back");
       cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
     } else if (plan === "start-only") {
       plugStatus("Camera files are current. Starting the script.");
       logBle("setup: files current, starting script without install");
-      noteCameraTrace("launch", "launch path: delayed boot start after reset");
+      noteCameraTrace("launch", "launch path: USB main.py after file check");
       cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
     } else {
@@ -12293,7 +12295,7 @@ async function runCameraSetup(mock: boolean): Promise<void> {
         }
         throw new Error(report);
       }
-      noteCameraTrace("launch", "launch path: delayed boot start after install");
+      noteCameraTrace("launch", "launch path: USB main.py after install");
       cameraLaunchAttempted = true;
       await startCameraSoftware(plugStatus, mock);
     }

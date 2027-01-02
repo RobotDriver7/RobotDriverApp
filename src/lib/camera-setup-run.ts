@@ -138,10 +138,11 @@ export async function runSimulatedCameraSetup(
       await confirmCameraFilesPersisted(note, true);
       reinstalled = true;
     }
+    await connectCameraInstallOnPort(sim, { label: "Simulator HUECAM", mock: true }, note);
     await startCameraSoftware(note, true);
     let heard = cameraScriptHeard(await readFor(sim, 15));
     if (!heard) {
-      note("script was not up after reset; launcher did not start it");
+      note("script was not up after the USB start");
       await connectCameraInstallOnPort(sim, { label: "Simulator HUECAM", mock: true }, note);
       await relaunchCameraScript(note, true);
       heard = cameraScriptHeard(await readFor(sim, 15));
@@ -155,7 +156,7 @@ export async function runSimulatedCameraSetup(
       pictureBytes,
       installedVersion: CAMERA_BRIDGE_VERSION,
       reinstalled,
-      bootHealed: boot.includes("RobotDriver camera boot") && !sim.files.has("/flash/rd_auto_pending"),
+      bootHealed: boot.includes("RobotDriver camera boot") && boot.includes("main.py") && !sim.files.has("/flash/_boot_huenitOS.py") && !sim.files.has("/flash/rd_auto_pending"),
       armWrites: sim.armWrites.length,
       log,
     };

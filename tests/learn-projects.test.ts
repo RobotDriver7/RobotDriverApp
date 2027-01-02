@@ -44,7 +44,7 @@ describe("learn projects and camera AI", () => {
   });
 
   it("runs color, face, and teach on the camera software without a kmodel", () => {
-    expect(bridge).toMatch(/BRIDGE_VERSION = 26/);
+    expect(bridge).toMatch(/BRIDGE_VERSION = 30/);
     expect(bridge).toMatch(/CAMCOLOR/);
     expect(bridge).toMatch(/CAMFACE/);
     expect(bridge).toMatch(/CAMCLASS/);

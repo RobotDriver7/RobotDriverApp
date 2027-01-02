@@ -12,13 +12,15 @@ for name in ("boot.py", "main.py", "safe_main.py", "bridge.py", "menu.py", "rd_f
     if size > LIMIT:
         raise SystemExit("%s is %d bytes; compile one module under %d" % (name, size, LIMIT))
 
-boot = open(os.path.join(CAM, "rd_boot_append.py")).read()
+boot = open(os.path.join(CAM, "boot.py")).read()
 bridge = open(os.path.join(CAM, "bridge.py")).read()
 menu = open(os.path.join(CAM, "menu.py")).read()
-assert "time.sleep(12)" in boot and "exec(src)" in boot
-assert "start_new_thread" in boot
-later = boot.split("def _rd_later", 1)[1]
-assert later.index("time.sleep(12)") < later.index("_rd_start_main()")
+assert "RobotDriver camera boot" in boot and "exec(src)" in boot
+assert "UART2" not in boot
+assert "rd_huenit_once" not in boot
+assert "led.py" in boot
+assert "set_color" in bridge
+assert "register(4" not in bridge and "register(5" not in bridge
 assert "to_bytes" not in bridge and "to_bytes" not in menu
 assert "dual_buff=True" not in bridge
 assert "stage" in menu
@@ -30,6 +32,7 @@ assert "set_framesize(sensor.QVGA)" in lcd
 assert "dual_buff=True" not in bridge and "dual_buff=True" not in lcd
 assert "lcd.init()" in lcd
 assert "sensor.reset()" in lcd
+assert "fm.register(36" in lcd and "fm.register(39" in lcd
 assert "buf +=" not in bridge and "usb_bufs" not in bridge
 assert "read_chunk" in bridge
 loop = __import__("subprocess").run([sys.executable, "tests/maixpy_loop_mock.py"], cwd=ROOT, capture_output=True, text=True)

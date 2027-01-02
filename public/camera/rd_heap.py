@@ -32,27 +32,39 @@ def line(stage):
     return "stage %s gc %s sys %s gcsz %s" % (stage, gc_free, sys_free, gc_size)
 
 
+def _close(handle):
+    try:
+        if handle:
+            handle.close()
+    except Exception:
+        pass
+
+
 def log(stage, extra=""):
     text = line(stage)
     if extra:
         text = text + " " + str(extra).replace("\n", " ")[:80]
     try:
         old = ""
+        handle = None
         try:
-            f = open(LOG)
-            old = f.read()
-            f.close()
+            handle = open(LOG)
+            old = handle.read()
             if not isinstance(old, str):
                 old = old.decode()
         except Exception:
             old = ""
+        finally:
+            _close(handle)
         # Keep the last few stage lines so a later crash still shows the heap.
         rows = [row for row in old.split("\n") if row]
         rows.append(text)
         rows = rows[-8:]
-        f = open(LOG, "w")
-        f.write("\n".join(rows)[:700])
-        f.close()
+        handle = open(LOG, "w")
+        try:
+            handle.write("\n".join(rows)[:700])
+        finally:
+            _close(handle)
     except Exception:
         pass
     return text
@@ -60,22 +72,28 @@ def log(stage, extra=""):
 
 def backup_freq_once():
     # Write-once copy only. Do not change freq.conf or the GC heap size.
+    handle = None
     try:
-        f = open("/flash/freq.conf.bak")
-        f.close()
+        handle = open("/flash/freq.conf.bak")
         return "kept"
     except Exception:
         pass
+    finally:
+        _close(handle)
+    src = None
     try:
         src = open("/flash/freq.conf")
         data = src.read()
-        src.close()
     except Exception:
         return "missing"
+    finally:
+        _close(src)
+    dst = None
     try:
         dst = open("/flash/freq.conf.bak", "w")
         dst.write(data)
-        dst.close()
         return "saved"
     except Exception:
         return "failed"
+    finally:
+        _close(dst)

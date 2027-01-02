@@ -48,13 +48,13 @@ class FakeCameraPort implements BytePort {
 describe("camera script wait", () => {
   it("uses the owner launch wording and a 90 second countdown", () => {
     expect(CAMERA_LAUNCH_SEQUENCE).toBe(
-      "Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.",
+      "CanMV runs boot.py on a normal boot and starts RobotDriver. If the script is quiet, connect the camera to the phone and start it over USB.",
     );
     expect(cameraLaunchWaitText(90_000)).toContain("waiting 1:30");
     expect(cameraLaunchWaitText(45_000)).toContain("waiting 0:45");
     expect(bridge).toMatch(/RDCAM READY v%d/);
     expect(bridge).toMatch(/banner_on/);
-    expect(install).toMatch(/Restarting the camera so HUENIT can load, then the delayed start runs main\.py/);
+    expect(install).toMatch(/Starting RobotDriver. CanMV also starts it from boot\.py on a normal boot/);
     expect(install).toMatch(/machine\.reset/);
     expect(main).toMatch(/probeCameraBeforeSetup/);
     const setup = main.slice(main.indexOf("async function runCameraSetup"));

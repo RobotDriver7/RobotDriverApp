@@ -1,11 +1,11 @@
-# Bridge UART1 6/7 115200.
+# UART1 6/7.
 import time
 from machine import UART
 from fpioa_manager import fm
 import led
 
-BRIDGE_VERSION = 26
-COLORS = {"blue": (0, 0, 120), "green": (0, 120, 0), "orange": (160, 60, 0)}
+BRIDGE_VERSION = 30
+COLORS = {"blue":(0,0,120),"green":(0,120,0),"orange":(160,60,0)}
 GREEN_LAB = (15, 90, -80, -8, -25, 55)
 WHITE_LAB = (70, 100, -25, 25, -25, 25)
 OPEN = []
@@ -14,14 +14,33 @@ for k in (1, 2, 3):
 OPEN += [25 + p for p in OPEN]
 SHUT = [10, 11, 12, 13, 14, 35, 36, 37, 38, 39]
 
+def _close(h):
+    try:
+        h and h.close()
+    except Exception:
+        pass
+
+_led_ready = 0
+
+def _px(i,r,g,b):
+    (getattr(led,"setColor",None) or led.set_color)(i,r,g,b)
+
+def ensure_led():
+    global _led_ready
+    if _led_ready: return
+    try: led.init()
+    except Exception: pass
+    _led_ready=1
+
 def draw(c, shut, rec, dot, scale=1):
+    ensure_led()
     for i in range(50):
-        led.setColor(i, 0, 0, 0)
+        _px(i, 0, 0, 0)
     for i in (SHUT if shut else OPEN):
-        led.setColor(i, int(c[0] * scale), int(c[1] * scale), int(c[2] * scale))
+        _px(i, int(c[0] * scale), int(c[1] * scale), int(c[2] * scale))
     if rec and dot:
-        led.setColor(12, int(160 * scale), 0, 0)
-        led.setColor(37, int(160 * scale), 0, 0)
+        _px(12, int(160 * scale), 0, 0)
+        _px(37, int(160 * scale), 0, 0)
     led.show()
 
 u = None
@@ -29,13 +48,14 @@ try:
     fm.register(6, fm.fpioa.UART1_TX, force=True)
     fm.register(7, fm.fpioa.UART1_RX, force=True)
     u = UART(UART.UART1, 115200, 8, 1, 0, timeout=20, read_buf_len=2048)
-    led.init()
 except Exception as e:
     try:
         import menu
         menu.show_error(e, "uart")
     except Exception:
         pass
+
+ensure_led()
 
 try:
     import gc
@@ -51,12 +71,14 @@ except Exception as e:
         import rd_heap
         rd_heap.log("import-menu", e)
     except Exception:
+        f = None
         try:
             f = open("/flash/rd_crash.txt", "w")
             f.write("import menu: " + str(e))
-            f.close()
         except Exception:
             pass
+        finally:
+            _close(f)
     try:
         import menu
         menu.show_error(e, "menu")
@@ -72,12 +94,6 @@ try:
     except Exception:
         pass
     usb_ports.append(repl)
-except Exception:
-    pass
-try:
-    fm.register(4, fm.fpioa.UART2_TX, force=True)
-    fm.register(5, fm.fpioa.UART2_RX, force=True)
-    usb_ports.append(UART(UART.UART2, 115200, 8, 0, 0, timeout=20, read_buf_len=2048))
 except Exception:
     pass
 def send(text):
@@ -137,20 +153,19 @@ def _save_jpeg(img, quality):
     img = None
 
 def _jpeg_size():
-    f = open("/flash/rd.jpg", "rb")
-    f.seek(0, 2)
-    n = f.tell()
-    f.close()
-    return n
+    f = None
+    try:
+        f = open("/flash/rd.jpg", "rb")
+        f.seek(0, 2)
+        return f.tell()
+    finally:
+        _close(f)
 
 def snap(q, half):
     import sensor, ubinascii
-    if menu:
-        try:
-            menu.release_for_capture()
-        except Exception:
-            pass
     try:
+        if menu:
+            menu.release_for_capture()
         import gc
         gc.collect()
     except Exception:
@@ -167,31 +182,30 @@ def snap(q, half):
     size = _jpeg_size()
     n = (size + 44) // 45
     total = 0
-    f = open("/flash/rd.jpg", "rb")
-    while True:
-        piece = f.read(45)
-        if not piece:
-            break
-        for b in piece:
-            total = (total + b) & 0xFFFF
-        piece = None
-    f.close()
-    send_wait("CAMIMG %d %d %d" % (size, n, total))
-    f = open("/flash/rd.jpg", "rb")
-    for i in range(n):
-        piece = f.read(45)
-        c = ubinascii.b2a_base64(piece).strip().decode()
-        send_wait("CAMD %d %s" % (i, c))
-        piece = None
-        c = None
-    f.close()
+    f = None
+    try:
+        f = open("/flash/rd.jpg", "rb")
+        while True:
+            piece = f.read(45)
+            if not piece:
+                break
+            for b in piece:
+                total = (total + b) & 0xFFFF
+            piece = None
+        send_wait("CAMIMG %d %d %d" % (size, n, total))
+        f.seek(0)
+        for i in range(n):
+            piece = f.read(45)
+            c = ubinascii.b2a_base64(piece).strip().decode()
+            send_wait("CAMD %d %s" % (i, c))
+            piece = None
+            c = None
+    finally:
+        _close(f)
     send_wait("CAMEND")
     try:
         import gc
         gc.collect()
-    except Exception:
-        pass
-    try:
         import rd_heap
         rd_heap.log("snap-done")
     except Exception:
@@ -279,13 +293,14 @@ def ai_owns(text):
     return text[:7] in ("CAMFACE", "CAMCOIN") or text[:8] in ("CAMCOLOR", "CAMCLASS")
 
 def crash_text():
+    f = None
     try:
         f = open("/flash/rd_crash.txt")
-        text = f.read().replace("\n", " ").strip()
-        f.close()
-        return text
+        return f.read().replace("\n", " ").strip()
     except Exception:
         return ""
+    finally:
+        _close(f)
 
 def pong_line(token):
     note = crash_text()
@@ -356,12 +371,14 @@ while True:
                     elif usb_text.startswith("CAMLOG"):
                         text = ""
                         for path in ("/flash/rd_crash.txt", "/flash/rd_boot.log"):
+                            f = None
                             try:
                                 f = open(path)
                                 text += path + " " + f.read()[:360] + " | "
-                                f.close()
                             except Exception:
                                 pass
+                            finally:
+                                _close(f)
                         send("CAMLOG " + (text or "none").replace("\n", " ")[:400])
                     elif usb_text.startswith("CAMCOUNT"):
                         try:
@@ -499,10 +516,13 @@ while True:
                 try:
                     import ubinascii
                     i = int(s.split()[1])
-                    f = open("/flash/rd.jpg", "rb")
-                    f.seek(i * 45)
-                    piece = f.read(45)
-                    f.close()
+                    f = None
+                    try:
+                        f = open("/flash/rd.jpg", "rb")
+                        f.seek(i * 45)
+                        piece = f.read(45)
+                    finally:
+                        _close(f)
                     send_wait("CAMD %d %s" % (i, ubinascii.b2a_base64(piece).strip().decode()))
                 except Exception:
                     send("CAMERR get")
@@ -555,7 +575,7 @@ while True:
             phone_age = time.ticks_diff(now, phone_seen_ms) if phone_seen_ms else 999999
             phone_on = bool(phone_seen_ms) and phone_age < 6000
             seen = "never" if not phone_seen_ms else ("%d s ago" % (phone_age // 1000))
-            menu.set_status(phone=phone_on, phone_seen=seen, model="Bridge" if rec else "", version="v%d" % BRIDGE_VERSION, arm=rd_link.is_linked())
+            menu.set_status(phone=phone_on,phone_seen=seen,model="Bridge" if rec else "",version="v%d"%BRIDGE_VERSION,arm=rd_link.is_linked())
             menu.tick()
         try:
             import gc

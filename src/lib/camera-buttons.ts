@@ -1,8 +1,6 @@
 /**
- * HUENIT AI camera buttons. The owner launch is:
- * press Standby, wait about 10 seconds for the HUENIT software to load,
- * then hold the unlabeled button for about 2 seconds.
- * Stock firmware then starts /flash/main.py. Auto-launch stays off.
+ * CanMV camera start. A normal boot runs /flash/boot.py and starts RobotDriver.
+ * The phone can also start the script over the camera USB cable when it connects.
  */
 
 export const CAMERA_STANDBY_BUTTON = "Standby";
@@ -15,10 +13,10 @@ export const CAMERA_LOAD_WAIT_MS = 10000;
 export const CAMERA_RUN_HOLD_MS = 2000;
 
 export const CAMERA_LAUNCH_SEQUENCE =
-  "Press Standby, wait about 10 seconds for the HUENIT software to load, then hold the unlabeled button for about 2 seconds.";
+  "CanMV runs boot.py on a normal boot and starts RobotDriver. If the script is quiet, connect the camera to the phone and start it over USB.";
 
 export const CAMERA_BUTTON_GUIDE =
-  `${CAMERA_LAUNCH_SEQUENCE} Stock firmware starts the camera script.`;
+  `${CAMERA_LAUNCH_SEQUENCE} The original boot.py stays in the backup.`;
 
 export const CAMERA_START_SCRIPT =
   `${CAMERA_LAUNCH_SEQUENCE} The picture is taken over the phone USB cable. The arm is not used.`;
@@ -27,7 +25,7 @@ export const CAMERA_RESET_STANDBY =
   "If the loading screen stays stuck, short-press Standby once.";
 
 export const CAMERA_STOP_SCRIPT =
-  `Short-press Standby to return to HUENIT home. ${CAMERA_LAUNCH_SEQUENCE}`;
+  "The original camera software returns from Restore original camera software.";
 
 export function cameraButtonForStep(step: "start-script" | "reset" | "stop-script" | "home"): string {
   if (step === "start-script") return CAMERA_START_SCRIPT;

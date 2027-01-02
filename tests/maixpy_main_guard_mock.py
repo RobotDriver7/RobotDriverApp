@@ -130,5 +130,7 @@ except Exception as exc:
 assert any("CAMERR" in line for line in printed), printed
 assert any("RDCAM BOOT" in line for line in printed), printed
 assert "display" in drawn or "text" in drawn or "paint" in drawn, drawn
-assert files.get("/flash/rd_session_stock") == "1"
+assert "/flash/rd_huenit_once" not in files
+assert "/flash/rd_session_stock" not in files
+assert "reset" not in printed
 sys.stdout.write("main guard ok\n")

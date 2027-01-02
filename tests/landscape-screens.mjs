@@ -147,6 +147,24 @@ for (const [name, sel, tabSel] of tabs) {
     }, name);
     check(`${name} first tiles are on screen`, first.w > 40 && Math.abs(first.w - first.h) < 3 && first.top >= 70 && first.bottom <= first.mainBottom + 1, JSON.stringify(first));
   }
+  if (name === "help") {
+    const helpTiles = await page.evaluate(() => {
+      const main = document.querySelector("main")?.getBoundingClientRect();
+      return [...document.querySelectorAll("#tab-help .help-actions .rd-tile")].map((tile) => {
+        const box = tile.getBoundingClientRect();
+        return {
+          id: tile.id,
+          w: box.width,
+          h: box.height,
+          top: box.top,
+          bottom: box.bottom,
+          mainBottom: main?.bottom ?? 0,
+        };
+      });
+    });
+    const helpFit = helpTiles.length >= 5 && helpTiles.every((tile) => tile.w > 40 && Math.abs(tile.w - tile.h) < 3 && tile.top >= 70 && tile.bottom <= tile.mainBottom + 1);
+    check("help action tiles are all on screen", helpFit, JSON.stringify(helpTiles));
+  }
 }
 
 await page.locator('[data-root="tools"]').click({ force: true });
@@ -275,12 +293,14 @@ const jog = await page.evaluate(() => {
   const stop = box(document.getElementById("estop"));
   const hits = (a, b) => !!a && !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   const padBox = box(document.querySelector("#tab-arm .xy-pad"));
+  const padSize = padBox ? Math.min(padBox.width, padBox.height) : 0;
   const zBox = box(document.querySelector("#tab-arm .z-rocker"));
   const jogStop = box(document.getElementById("jog-stop"));
   return {
     pose: visible(document.getElementById("jog-pose")),
     step: visible(document.getElementById("step-seg")),
     pad: visible(document.querySelector("#tab-arm .xy-pad")),
+    padSize,
     power: document.getElementById("laser-power-out")?.textContent ?? "",
     powerVisible: visible(document.getElementById("laser-power-out")),
     laserOn: visible(document.getElementById("laser-on")),
@@ -299,7 +319,7 @@ const jog = await page.evaluate(() => {
     view,
   };
 });
-check("jog position, steps, and pad are visible", jog.pose && jog.step && jog.pad, JSON.stringify(jog));
+check("jog position, steps, and pad are visible", jog.pose && jog.step && jog.pad && jog.padSize >= 96, JSON.stringify(jog));
 check("jog stop, home, and motors stay visible", jog.stopBtn && jog.home && jog.motorsOff && jog.motorsOn, JSON.stringify(jog));
 check("jog stop stays clear of the pad", !jog.jogStopCoversPad, JSON.stringify(jog));
 check("jog laser percent, buttons, and warning are visible", jog.powerVisible && /%/.test(jog.power) && jog.laserOn && jog.warn, JSON.stringify(jog));
@@ -353,9 +373,174 @@ if (tourVisible) {
     return getComputedStyle(pill).visibility === "hidden";
   });
   check("tutorial covers the mock pill", pillHidden);
+  await page.locator("#tour-skip").click({ force: true }).catch(() => {});
+  await page.waitForTimeout(200);
 } else {
   check("tutorial card visible in landscape", false, "tour card not shown");
 }
+
+await page.locator('[data-root="ai"]').click({ force: true });
+await dismiss();
+await page.locator('[data-ai-project="ai-coin-sorter"]').scrollIntoViewIfNeeded();
+await page.locator('[data-ai-project="ai-coin-sorter"]').click({ force: true });
+await page.waitForTimeout(250);
+await dismiss();
+if (await page.locator("#mode-pill").isVisible().catch(() => false)) {
+  await page.locator("#mode-pill").click({ force: true });
+}
+await page.locator("#ai-run").click({ force: true });
+await page.waitForTimeout(1200);
+await dismiss();
+await page.screenshot({ path: `${outDir}/landscape_coin.png` });
+const coin = await page.evaluate(() => {
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  const box = (node) => node?.getBoundingClientRect();
+  const inside = (node) => {
+    const rect = box(node);
+    return !!rect && !!main && rect.width > 8 && rect.height > 8 && rect.top >= main.top - 1 && rect.bottom <= main.bottom + 1;
+  };
+  const map = box(document.getElementById("ai-coin-map"));
+  const hits = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+  const run = box(document.getElementById("ai-run"));
+  const tallyBox = box(document.getElementById("ai-coin-tally"));
+  const teachBox = box(document.getElementById("ai-coin-teach"));
+  const pointBox = box(document.getElementById("ai-coin-point"));
+  return {
+    tally: document.getElementById("ai-coin-tally")?.textContent ?? "",
+    map: inside(document.getElementById("ai-coin-map")),
+    tallyVisible: inside(document.getElementById("ai-coin-tally")),
+    point: inside(document.getElementById("ai-coin-point")),
+    teach: inside(document.getElementById("ai-coin-teach")),
+    runClear: !hits(run, map) && !hits(run, tallyBox),
+    controlsClear: !hits(pointBox, map) && !hits(teachBox, map) && !hits(teachBox, tallyBox),
+    mapBox: map,
+    run,
+    main,
+  };
+});
+check("coin map and tally stay on screen", coin.map && coin.tallyVisible && /Total/.test(coin.tally), JSON.stringify(coin));
+check("coin point and teach stay on screen", coin.point && coin.teach, JSON.stringify(coin));
+check("coin controls stay clear of the map and tally", coin.runClear && coin.controlsClear, JSON.stringify(coin));
+
+await page.locator('[data-root="laser"]').click({ force: true });
+await page.waitForTimeout(250);
+await dismiss();
+await page.locator('[data-flow="preview"]').click({ force: true });
+await page.waitForTimeout(300);
+await dismiss();
+await page.screenshot({ path: `${outDir}/landscape_preview.png` });
+const preview = await page.evaluate(() => {
+  const stage = document.getElementById("preview-stage")?.getBoundingClientRect();
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  return {
+    stage,
+    fillsLeft: !!stage && !!main && stage.left <= main.left + 16 && stage.width >= 470 && stage.height >= 160 && stage.bottom <= main.bottom + 1,
+  };
+});
+check("preview fills the left pane", preview.fillsLeft, JSON.stringify(preview));
+const previewControls = await page.evaluate(() => {
+  const card = document.getElementById("preview-card")?.getBoundingClientRect();
+  const center = document.querySelector('#place-anchor [data-anchor="center"]')?.getBoundingClientRect();
+  const corner = document.querySelector('#place-anchor [data-anchor="corner"]')?.getBoundingClientRect();
+  const inside = (rect) => !!rect && !!card && rect.top >= card.top - 1 && rect.bottom <= card.bottom + 1 && rect.height > 8;
+  return { centerInside: inside(center), cornerInside: inside(corner), card, center, corner };
+});
+check("preview Center and Corner stay inside the right pane", previewControls.centerInside && previewControls.cornerInside, JSON.stringify(previewControls));
+
+await page.locator('[data-flow="burn"]').click({ force: true });
+await page.waitForTimeout(300);
+await dismiss();
+await page.evaluate(() => {
+  const side = document.getElementById("burn-side");
+  if (side) side.scrollTop = 0;
+});
+await page.screenshot({ path: `${outDir}/landscape_burn.png` });
+const burn = await page.evaluate(() => {
+  const side = document.getElementById("burn-side")?.getBoundingClientRect();
+  const title = document.querySelector("#burn-side h2")?.getBoundingClientRect();
+  const btn = document.getElementById("run")?.getBoundingClientRect();
+  const monitor = document.getElementById("burn-monitor")?.getBoundingClientRect();
+  const inside = (rect) => !!rect && !!side && rect.top >= side.top - 1 && rect.bottom <= side.bottom + 1 && rect.height > 8;
+  return {
+    titleInside: inside(title),
+    burnInside: inside(btn) && (btn?.height ?? 0) >= 32,
+    monitorFill: !!monitor && monitor.height > 140 && monitor.width > 470,
+    side,
+    title,
+    btn,
+    monitor,
+  };
+});
+check("burn title and Burn button stay inside the right pane", burn.titleInside && burn.burnInside, JSON.stringify(burn));
+check("burn monitor fills the left pane", burn.monitorFill, JSON.stringify(burn));
+
+const safe = await page.context().newCDPSession(page);
+try {
+  await safe.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 24, left: 44, bottom: 21, right: 44 } });
+} catch {
+  await safe.send("Emulation.setSafeAreaInsetsOverride", { top: 24, left: 44, bottom: 21, right: 44 });
+}
+await page.locator('[data-root="laser"]').click({ force: true });
+await page.waitForTimeout(250);
+await dismiss();
+await page.locator('[data-flow="design"]').click({ force: true });
+await page.waitForTimeout(250);
+await dismiss();
+await page.screenshot({ path: `${outDir}/landscape_safe_laser.png` });
+const safeLaser = await page.evaluate(() => {
+  const side = document.getElementById("laser-side")?.getBoundingClientRect();
+  const tile = document.querySelector("#sample-gallery .rd-tile")?.getBoundingClientRect();
+  const body = getComputedStyle(document.body);
+  return {
+    padLeft: body.paddingLeft,
+    padTop: body.paddingTop,
+    sideBottom: side?.bottom ?? 0,
+    top: tile?.top ?? 0,
+    bottom: tile?.bottom ?? 0,
+    w: tile?.width ?? 0,
+    h: tile?.height ?? 0,
+  };
+});
+check("safe-area insets stay applied", safeLaser.padLeft === "44px" && safeLaser.padTop === "24px", JSON.stringify(safeLaser));
+check("safe-area laser tiles stay square and inside the pane", safeLaser.w >= 100 && Math.abs(safeLaser.w - safeLaser.h) < 3 && safeLaser.bottom <= safeLaser.sideBottom + 1, JSON.stringify(safeLaser));
+
+await page.locator('[data-root="help"]').click({ force: true });
+await page.waitForTimeout(250);
+await dismiss();
+await page.evaluate(() => document.querySelector("main")?.scrollTo(0, 0));
+await page.screenshot({ path: `${outDir}/landscape_safe_help.png` });
+const safeHelp = await page.evaluate(() => {
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  const tiles = [...document.querySelectorAll("#tab-help .help-actions .rd-tile")].map((tile) => tile.getBoundingClientRect());
+  const tops = tiles.map((tile) => tile.top);
+  return {
+    count: tiles.length,
+    aligned: tops.length > 1 && Math.max(...tops) - Math.min(...tops) < 2,
+    fit: tiles.every((tile) => tile.width > 40 && Math.abs(tile.width - tile.height) < 3 && tile.bottom <= (main?.bottom ?? 0) + 1),
+  };
+});
+check("safe-area help tiles stay aligned and on screen", safeHelp.count >= 5 && safeHelp.aligned && safeHelp.fit, JSON.stringify(safeHelp));
+
+await page.locator('[data-root="jog"]').click({ force: true });
+await dismiss();
+await page.screenshot({ path: `${outDir}/landscape_safe_jog.png` });
+const safeJog = await page.evaluate(() => {
+  const visible = (node) => {
+    const rect = node?.getBoundingClientRect();
+    const pane = node?.closest("#jog-card, #laser-card")?.getBoundingClientRect();
+    return !!rect && !!pane && rect.height > 8 && rect.top >= pane.top - 1 && rect.bottom <= pane.bottom + 1;
+  };
+  return {
+    stop: visible(document.getElementById("jog-stop")),
+    home: visible(document.getElementById("home")),
+    motorsOff: visible(document.getElementById("motors-off")),
+    motorsOn: visible(document.getElementById("motors-on")),
+    warn: visible(document.querySelector("#laser-card .warn")),
+    pad: visible(document.querySelector("#tab-arm .xy-pad")),
+    laserOn: visible(document.getElementById("laser-on")),
+  };
+});
+check("safe-area jog keeps stop, home, motors, and the laser warning visible", safeJog.stop && safeJog.home && safeJog.motorsOff && safeJog.motorsOn && safeJog.warn && safeJog.pad && safeJog.laserOn, JSON.stringify(safeJog));
 
 await browser.close();
 if (failures.length) {

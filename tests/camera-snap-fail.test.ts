@@ -19,8 +19,8 @@ describe("camera capture failure handling", () => {
       pong: state.pong,
     });
     expect(diagnosis.kind).toBe("no-pong");
-    expect(diagnosis.message).toMatch(/phone USB cable/);
-    expect(diagnosis.message).toMatch(/Standby/);
+    expect(diagnosis.message).toMatch(/CanMV starts RobotDriver from boot\.py/);
+    expect(diagnosis.message).toMatch(/start it over USB/);
     await session.detach();
   });
 

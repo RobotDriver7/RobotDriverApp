@@ -543,7 +543,8 @@ export class Tutorial {
   private settle(card: HTMLElement, target: HTMLElement): void {
     this.dockCard(card, boxOf(target));
     this.reserve(card);
-    if (getComputedStyle(target).position !== "fixed") {
+    const landscape = document.documentElement.dataset.landscape === "on" && window.innerWidth > window.innerHeight;
+    if (!landscape && getComputedStyle(target).position !== "fixed") {
       target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" });
     }
     this.dockCard(card, boxOf(target));

@@ -94,7 +94,8 @@ describe("camera white LCD guard", () => {
     expect(main).toMatch(/except Exception as e/);
     expect(main).toMatch(/CAMERR/);
     expect(main).toMatch(/rd_lcd/);
-    expect(main).toMatch(/rd_session_stock/);
+    expect(main).toMatch(/CAMERR/);
+    expect(main).not.toMatch(/rd_huenit_once/);
     expect(main).toMatch(/repl_uart/);
     expect(main).toMatch(/UART1/);
     expect(safe).toMatch(/CAMOK/);

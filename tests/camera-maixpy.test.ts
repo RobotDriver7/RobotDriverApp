@@ -79,8 +79,9 @@ describe("MaixPy camera scripts", () => {
     expect(heap).toMatch(/freq\.conf\.bak/);
     expect(heap).not.toMatch(/gc_heap_size\([^)]/);
     const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
-    expect(boot).toMatch(/Stock HUENIT loads first/);
-    expect(main).toMatch(/launch-manual/);
+    expect(boot).toMatch(/CanMV runs this file on a normal boot/);
+    expect(main).toMatch(/launch-boot/);
+    expect(boot).toMatch(/led\.py/);
     expect(boot).not.toMatch(/gc_heap_size\(/);
     expect(main).not.toMatch(/gc_heap_size\(/);
   });

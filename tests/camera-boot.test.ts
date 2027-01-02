@@ -1,50 +1,45 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CAMERA_BOOT_APPEND_MARK, cameraBootWithAutoLaunch } from "../src/lib/camera-boot";
+import { CAMERA_BOOT_APPEND_MARK, cameraBootNeedsHeal, cameraBootStartsRobotDriver } from "../src/lib/camera-boot";
 
 const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8");
 const main = readFileSync(new URL("../public/camera/main.py", import.meta.url), "utf8");
-const append = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+const boot = readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8");
 
-describe("delayed camera auto launch", () => {
-  it("starts the delayed launcher before the stock boot text", () => {
-    const stock = "repl = UART.repl_uart()\nrepl.init(1500000)\n";
-    const boot = cameraBootWithAutoLaunch(stock, append);
-    expect(boot.startsWith(append.trim().slice(0, 24))).toBe(true);
-    expect(boot.indexOf(stock.trim())).toBeGreaterThan(boot.indexOf(CAMERA_BOOT_APPEND_MARK));
-    expect(append).toMatch(/time\.sleep\(12\)/);
-    expect(append).toMatch(/start_new_thread/);
-    expect(append).toMatch(/exec\(src\)/);
-    const later = append.slice(append.indexOf("def _rd_later"));
-    expect(later.indexOf("time.sleep(12)")).toBeLessThan(later.indexOf("_rd_start_main()"));
-    expect(append).toMatch(/launch-auto/);
-    expect(append).toMatch(/rd_auto_pending/);
-    expect(append).toMatch(/launch-auto-retry/);
-    expect(append).toMatch(/CAMSTART/);
-    expect(append).toMatch(/rd_session_stock/);
-    expect(install).toMatch(/cameraBootWithAutoLaunch/);
-    expect(install).toMatch(/rd_boot_append\.py/);
-    expect(install).not.toMatch(/Restoring stock boot\.py so the camera opens HUENIT home/);
-    expect(main).toMatch(/launch-manual/);
-    expect(main).toMatch(/rd_auto_pending/);
+describe("RobotDriver CanMV boot", () => {
+  it("starts main.py directly from boot.py and does not reinstall HUENIT startup", () => {
+    expect(boot).toMatch(new RegExp(CAMERA_BOOT_APPEND_MARK));
+    expect(boot).toMatch(/exec\(src\)/);
+    expect(boot).toMatch(/\/flash\/main\.py/);
+    expect(boot).toMatch(/led\.py/);
+    expect(boot).not.toMatch(/rd_huenit_once/);
+    expect(boot).not.toMatch(/_boot_huenitOS/);
+    expect(boot).not.toMatch(/time\.sleep\(12\)/);
+    expect(boot).not.toMatch(/MODE_PERIODIC/);
+    expect(boot).not.toMatch(/UART2/);
+    expect(cameraBootStartsRobotDriver(boot)).toBe(true);
+    expect(cameraBootNeedsHeal("repl = 1\n# stock boot\n", false)).toBe(true);
+    expect(cameraBootNeedsHeal(boot, false)).toBe(false);
+    expect(install).toMatch(/Writing the RobotDriver power-up boot/);
+    expect(install).toMatch(/removeCameraFile\(.*CAMERA_HUENIT_BOOT_NAME/);
+    expect(install).not.toMatch(/loadCameraText\("\/camera\/_boot_huenitOS\.py"\)/);
+    expect(install).not.toMatch(/Writing the HUENIT boot override/);
+    expect(install).toMatch(/keepCameraLedFile/);
+    expect(install).toMatch(/CanMV starts RobotDriver from boot\.py/);
+    expect(main).toMatch(/launch-boot/);
+    expect(main).not.toMatch(/rd_huenit_once/);
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
     expect(setup).toMatch(/Installed, launch sent/);
     expect(setup).toMatch(/checkCameraReplyInBackground/);
     expect(setup).not.toMatch(/await waitForScriptOrRelaunch/);
-    expect(append).toMatch(/launch-auto-nothread/);
   });
 
-  it("retries when the previous auto start never became ready", () => {
-    expect(append).toMatch(/Retry on this boot/);
-    expect(append).not.toMatch(/Stay on stock home this boot/);
-    expect(append).toMatch(/_rd_remove\("\/flash\/rd_auto_pending"\)/);
-    expect(append).toMatch(/_rd_button_down/);
-    expect(append).toMatch(/launch-auto-button/);
-    expect(append).toMatch(/seen_up/);
-    expect(append).toMatch(/time\.sleep\(12\)/);
+  it("keeps restore on the phone and does not rewrite boot from the camera menu", () => {
+    const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
+    expect(menu).toMatch(/Restore original camera/);
+    expect(menu).not.toMatch(/rd_huenit_once/);
+    expect(menu).not.toMatch(/Hold unlabeled button 2 seconds/);
     const setup = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    expect(setup).toMatch(/CAMERA_START_COMMAND/);
-    expect(setup).toMatch(/relaunchCameraThroughArm/);
-    expect(setup).toMatch(/CAMSTART/);
+    expect(setup).toMatch(/USB main.py after install/);
   });
 });

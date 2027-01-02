@@ -27,7 +27,7 @@ TILES = (
     ("Link", "link"),
     ("Files", "files"),
     ("About", "about"),
-    ("HUENIT home", "homeout"),
+    ("Restore", "homeout"),
 )
 
 BACK_BOX = (208, 2, 96, 52)
@@ -355,12 +355,18 @@ def show_error(text, stage="menu"):
     except Exception:
         heap = "stage " + str(stage)
     log = "%s screen %s\n%s" % (heap, state.get("screen"), _trace(text) if not isinstance(text, str) else message)
+    f = None
     try:
         f = open("/flash/rd_crash.txt", "w")
         f.write(log[:700])
-        f.close()
     except Exception:
         pass
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
     try:
         canvas = _blank()
         canvas.draw_string(LEFT, 8, "Camera error", color=(220, 90, 70), scale=2)
@@ -431,9 +437,15 @@ def _hit(x, y, box):
 def _flash_eyes():
     try:
         import led
-        led.init()
+        try:
+            led.init()
+        except Exception:
+            pass
         for i in range(50):
-            led.setColor(i, 180, 0, 0)
+            try:
+                led.setColor(i, 180, 0, 0)
+            except Exception:
+                led.set_color(i, 180, 0, 0)
         led.show()
         import time
         time.sleep_ms(120)
@@ -537,10 +549,17 @@ def _take_snap():
         img.compress(quality=35)
         img.save("/flash/rd.jpg")
         img = None
-        f = open("/flash/rd.jpg", "rb")
-        f.seek(0, 2)
-        state["last_snap"] = f.tell()
-        f.close()
+        f = None
+        try:
+            f = open("/flash/rd.jpg", "rb")
+            f.seek(0, 2)
+            state["last_snap"] = f.tell()
+        finally:
+            try:
+                if f:
+                    f.close()
+            except Exception:
+                pass
         state["note"] = "Saved %d bytes" % state["last_snap"]
         state["status"] = "Ready"
     except Exception:
@@ -567,19 +586,8 @@ def _sensor():
 
 
 def _leave_to_stock():
-    # Session only. The launcher file is left unchanged.
-    try:
-        f = open("/flash/rd_session_stock", "w")
-        f.write("1")
-        f.close()
-    except Exception:
-        state["note"] = "Could not open HUENIT home"
-        return
-    try:
-        import machine
-        machine.reset()
-    except Exception:
-        state["note"] = "Unplug and reconnect for HUENIT home"
+    # CanMV keeps RobotDriver as the boot software. Restore from the phone app.
+    state["note"] = "Use Restore on the phone"
 
 
 def _handle_tap(screen, x, y):
@@ -645,16 +653,16 @@ def tick():
                 except Exception:
                     canvas.draw_rectangle(max(0, dot[0] - 4), max(0, dot[1] - 4), 8, 8, color=RIPPLE, fill=True)
         elif screen == "homeout":
-            _draw_text(canvas, "HUENIT home", (
-                "Opens the stock HUENIT app now.",
-                "Press Standby.",
-                "Wait about 10 seconds.",
-                "Hold unlabeled button 2 seconds.",
+            _draw_text(canvas, "Restore", (
+                "Restore original camera",
+                "software from the phone.",
+                "RobotDriver stays the",
+                "boot software until then.",
                 state["note"],
             ))
             fill = TILE_PRESS if _pressed(STOCK_BOX) else TILE
             canvas.draw_rectangle(STOCK_BOX[0], STOCK_BOX[1], STOCK_BOX[2], STOCK_BOX[3], color=fill, fill=True)
-            canvas.draw_string(LEFT + 10, 200, "Open HUENIT", color=INK, scale=1)
+            canvas.draw_string(LEFT + 10, 200, "Phone restore", color=INK, scale=1)
         else:
             _draw_home(canvas)
         _draw_ripple(canvas)

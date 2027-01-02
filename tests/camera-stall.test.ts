@@ -6,7 +6,7 @@ import { waitForCameraScriptPassive } from "../src/lib/camera-wait";
 const install = readFileSync(new URL("../src/lib/camera-install.ts", import.meta.url), "utf8");
 const menu = readFileSync(new URL("../public/camera/menu.py", import.meta.url), "utf8");
 const bridge = readFileSync(new URL("../public/camera/bridge.py", import.meta.url), "utf8");
-const boot = readFileSync(new URL("../public/camera/rd_boot_append.py", import.meta.url), "utf8");
+const boot = readFileSync(new URL("../public/camera/boot.py", import.meta.url), "utf8");
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 
 class ScriptPort implements BytePort {
@@ -68,11 +68,12 @@ describe("camera script wait stall", () => {
   });
 
   it("launches the script on arm power with no phone attached", () => {
-    expect(boot).not.toMatch(/CAMPING|USB/i);
-    expect(boot).toMatch(/Arm power is enough/);
-    expect(boot).toMatch(/time\.sleep\(12\)/);
-    expect(boot).toMatch(/_rd_start_main/);
-    expect(boot).toMatch(/CAMSTART/);
+    expect(boot).not.toMatch(/CAMPING/);
+    expect(boot).toMatch(/CanMV runs this file on a normal boot/);
+    expect(boot).toMatch(/starts RobotDriver directly/);
+    expect(boot).not.toMatch(/time\.sleep\(12\)/);
+    expect(boot).toMatch(/exec\(src\)/);
+    expect(boot).not.toMatch(/rd_huenit_once/);
     expect(boot).not.toMatch(/Stay on stock home this boot/);
     expect(boot).toMatch(/main\.py/);
     expect(bridge).toMatch(/UART1/);
