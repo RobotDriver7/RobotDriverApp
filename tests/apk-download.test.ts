@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { APK_DOWNLOAD_URL, APK_SHA256, APK_SIZE_BYTES } from "../src/lib/apk-download";
+import { APK_DOWNLOAD_URL, APK_RELEASE_TAG, APK_SHA256, APK_SIZE_BYTES } from "../src/lib/apk-download";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
@@ -18,7 +18,8 @@ describe("android apk download", () => {
     expect(vercel).toContain(APK_DOWNLOAD_URL);
     expect(vercel).toContain("/download/RobotDriver.apk");
     expect(redirects).toContain(APK_DOWNLOAD_URL);
-    expect(APK_SHA256).toBe("daf37a53d6a04d51da68bb8bfc4f30842d92d636e1318a8abe989bc6c78e141b");
-    expect(APK_SIZE_BYTES).toBe(4983711);
+    expect(APK_SHA256).toBe("625c5ba6097a6139db31589a498c8e90f993a8d1742c52bb4aed6bb4f86e7930");
+    expect(APK_RELEASE_TAG).toBe("1.31");
+    expect(APK_SIZE_BYTES).toBe(4989044);
   });
 });
